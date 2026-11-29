@@ -6,6 +6,7 @@ export const HLS_RECOVERY_LIMITS = Object.freeze({
   retryDelaysMs: Object.freeze([1000, 3000]),
   offlineWaitMs: 30000,
   scriptLoadTimeoutMs: 12000,
+  startupTimeoutMs: 45000,
 });
 
 export function getHlsRecoveryAction({
