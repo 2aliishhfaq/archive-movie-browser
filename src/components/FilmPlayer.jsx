@@ -5,6 +5,7 @@ import { playableFiles, videoUrl, shortcutFor, resumeTime, rememberPosition, rea
 import { track, screenType } from '../services/analytics';
 import useWatchReport from '../hooks/useWatchReport';
 import useSubtitles, { SubtitleTracks, subtitleNote } from '../hooks/useSubtitles';
+import { ARCHIVE_STREAM_PROXY, getArchiveStreamUrl } from '../services/archiveStream';
 
 
 const clock = (seconds) => {
@@ -24,6 +25,7 @@ export default function FilmPlayer({ movie, files }) {
   const [hover, setHover] = useState(null); // { x (0..1), seconds } while the pointer is on the scrub strip
   const videoRef = useRef(null);
   const queue = useRef([]); // files still to try, best first, after the one playing
+  const directSource = useRef(null); // direct Archive URL used if the edge proxy cannot stream this file
   const lastSaved = useRef(0);
   const watched = useRef({ seconds: 0, lastTick: 0, reported: false, reached: new Set() });
   const subtitlesOn = () => ([...(videoRef.current?.textTracks || [])].some(t => t.mode === 'showing') ? { subs: true } : {});
@@ -48,16 +50,30 @@ export default function FilmPlayer({ movie, files }) {
         const names = files || playableFiles(data.files).map(file => file.name);
         const [first, ...rest] = names.map(name => videoUrl(movie.identifier, name));
         queue.current = rest;
-        setSource(first || null);
+        directSource.current = first || null;
+        setSource(first ? getArchiveStreamUrl(first) : null);
         setFrames(previewFrames(movie.identifier, data.files));
       })
       .catch(() => { if (!cancelled) setSource(null); });
     return () => { cancelled = true; };
   }, [movie.identifier, files?.join('|')]);
 
-  // The file would not play, or played sound over a black picture (a codec the browser has
-  // no decoder for): the next file, or Archive.org's player when there is none left
-  const nextFile = () => { track('Copy failed', { film: movie.identifier }); setSource(queue.current.shift() || null); };
+  // Prefer the range-aware edge proxy for Archive MP4s. If that route fails for a particular
+  // item, retry the exact same file directly before abandoning it or trying another derivative.
+  // This keeps the optimization fail-open: a proxy outage cannot make a playable source fail.
+  const nextFile = () => {
+    const proxyPrefix = ARCHIVE_STREAM_PROXY + '/stream?';
+    if (typeof source === 'string' && source.startsWith(proxyPrefix) && directSource.current) {
+      const direct = directSource.current;
+      directSource.current = null;
+      setSource(direct);
+      return;
+    }
+    track('Copy failed', { film: movie.identifier });
+    const next = queue.current.shift() || null;
+    directSource.current = next;
+    setSource(next ? getArchiveStreamUrl(next) : null);
+  };
 
   const loaded = () => {
     if (videoRef.current.videoWidth === 0) return nextFile();
@@ -162,6 +178,7 @@ export default function FilmPlayer({ movie, files }) {
       <video
         ref={videoRef}
         src={source}
+        preload="auto"
         controls
         autoPlay
         playsInline
