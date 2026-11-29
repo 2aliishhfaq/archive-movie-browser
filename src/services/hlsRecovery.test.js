@@ -46,6 +46,7 @@ test('recovery budgets and timers stay deliberately bounded', () => {
   assert.deepEqual(HLS_RECOVERY_LIMITS.retryDelaysMs, [1000, 3000]);
   assert.equal(HLS_RECOVERY_LIMITS.offlineWaitMs, 30000);
   assert.equal(HLS_RECOVERY_LIMITS.scriptLoadTimeoutMs, 12000);
+  assert.equal(HLS_RECOVERY_LIMITS.startupTimeoutMs, 45000);
 });
 
 test('native HLS retries one network error and waits for connectivity when offline', () => {
@@ -150,4 +151,17 @@ test('controller cleanup cancels pending retries and ignores late events', () =>
   h.controller.handleError(fatalNetwork(503));
   assert.equal(h.calls.startLoad, 0);
   assert.equal(h.calls.fallback, 0);
+});
+
+test('controller falls back if the HLS loader throws during a bounded retry', () => {
+  const h = makeRecoveryHarness();
+  h.controller.cleanup();
+  const throwing = createHlsRecoveryController({
+    hls: { startLoad() { throw new Error('loader unavailable'); } },
+    networkErrorType: types.network, mediaErrorType: types.media,
+    isOnline: () => true, onFallback: () => { h.calls.fallback += 1; },
+    schedule: (callback) => { callback(); return 1; }, cancel: () => {},
+  });
+  throwing.handleError(fatalNetwork(503));
+  assert.equal(h.calls.fallback, 1);
 });
