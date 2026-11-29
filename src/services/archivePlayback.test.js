@@ -1,0 +1,72 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  buildArchivePlaybackSources,
+  getArchiveDatanodeSources,
+  getArchiveItemFileName,
+  getArchiveItemIdentifier,
+  getArchiveVideoCandidates,
+  groupArchiveSeasons,
+} from './archivePlayback.js';
+
+test('extracts identifiers only from HTTPS Internet Archive item URLs', () => {
+  assert.equal(getArchiveItemIdentifier('https://archive.org/details/series_item'), 'series_item');
+  assert.equal(getArchiveItemIdentifier('https://ia801.us.archive.org/download/series_item/S01E01.mp4'), 'series_item');
+  assert.equal(getArchiveItemIdentifier('https://example.com/download/series_item/a.mp4'), null);
+  assert.equal(getArchiveItemIdentifier('http://archive.org/details/series_item'), null);
+});
+
+test('extracts nested file names from Archive download links without losing spaces', () => {
+  assert.equal(getArchiveItemFileName('https://archive.org/download/series_item/Season%201/Episode%2001%20-%20A%20%26%20B.ia.mp4?download=0'), 'Season 1/Episode 01 - A & B.ia.mp4');
+  assert.equal(getArchiveItemFileName('https://example.com/download/series_item/S01E01.mp4'), null);
+});
+
+test('ranks browser-compatible Archive files with the fast-start derivative first', () => {
+  const files = [
+    { name: 'film.mp4', format: 'MPEG4', size: '9000' },
+    { name: 'film.ia.mp4', format: 'MPEG4', size: '7000' },
+    { name: 'film.webm', format: 'VP9', size: '8000' },
+  ];
+  assert.deepEqual(getArchiveVideoCandidates(files).map(file => file.name), ['film.ia.mp4', 'film.mp4']);
+});
+
+test('builds safe D1 and D2 direct storage URLs for the same Archive file', () => {
+  const metadata = { d1: 'ia600709.us.archive.org', d2: 'ia800709.us.archive.org', dir: '/21/items/ff062013-2026' };
+  const sources = buildArchivePlaybackSources(metadata, 'ff062013-2026', 'Season 1/Episode 01 - A & B.mp4');
+  assert.deepEqual(sources.map(source => source.server), ['D1', 'D2', 'ARCHIVE']);
+  assert.equal(sources[0].url, 'https://ia600709.us.archive.org/21/items/ff062013-2026/Season%201/Episode%2001%20-%20A%20%26%20B.mp4');
+  assert.equal(sources[1].url, 'https://ia800709.us.archive.org/21/items/ff062013-2026/Season%201/Episode%2001%20-%20A%20%26%20B.mp4');
+  assert.equal(sources[2].url, 'https://archive.org/download/ff062013-2026/Season%201/Episode%2001%20-%20A%20%26%20B.mp4');
+});
+
+test('rejects untrusted datanodes and metadata paths that point at another item', () => {
+  assert.deepEqual(getArchiveDatanodeSources({
+    d1: 'attacker.example', d2: 'ia800709.us.archive.org', dir: '/21/items/other-item',
+  }, 'ff062013-2026', 'film.mp4'), []);
+  assert.deepEqual(getArchiveDatanodeSources({
+    d1: 'ia600709.us.archive.org', d2: 'ia600709.us.archive.org', dir: '/21/items/ff062013-2026',
+  }, 'ff062013-2026', 'film.mp4').map(source => source.server), ['D1']);
+});
+
+test('groups episodes into seasons from S01E01, 1x02 and Season folder names', () => {
+  const files = [
+    { name: 'Show.S01E02.The.Second.mp4', format: 'MPEG4', size: '1000' },
+    { name: 'Show.S01E01.Pilot.mp4', format: 'MPEG4', size: '1000' },
+    { name: 'Season 2/03 - Finale.mp4', format: 'MPEG4', size: '1000' },
+    { name: 'Show.2x01.Return.mp4', format: 'MPEG4', size: '1000' },
+    { name: 'feature-film.mp4', format: 'MPEG4', size: '1000' },
+    { name: 'poster.jpg', format: 'JPEG', size: '500' },
+  ];
+  const seasons = groupArchiveSeasons(files);
+  assert.deepEqual(seasons.map(season => season.season), [1, 2]);
+  assert.deepEqual(seasons[0].episodes.map(episode => [episode.episode, episode.title]), [[1, 'Show Pilot'], [2, 'Show The Second']]);
+  assert.deepEqual(seasons[1].episodes.map(episode => episode.episode), [1, 3]);
+});
+
+test('prefers the best derivative when Archive has duplicate files for one episode', () => {
+  const seasons = groupArchiveSeasons([
+    { name: 'S01E01.mp4', format: 'MPEG4', source: 'original', size: '9000' },
+    { name: 'S01E01.ia.mp4', format: 'MPEG4', source: 'derivative', size: '5000' },
+  ]);
+  assert.equal(seasons[0].episodes[0].file, 'S01E01.ia.mp4');
+});

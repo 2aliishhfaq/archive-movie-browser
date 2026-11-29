@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { getArchiveStreamUrl, isFmp4FileName } from './services/archiveStream.js';
+import { getArchiveStreamUrl } from './services/archiveStream.js';
 import { normalizeMovieCategories } from './services/movieCategories.js';
+import { buildArchivePlaybackSources, getArchiveDatanodeSources, getArchiveItemFileName, getArchiveItemIdentifier, getArchiveVideoCandidates, groupArchiveSeasons } from './services/archivePlayback.js';
 
 const imageFallback = 'https://placehold.co/480x720/171717/f5f5f5?text=No+Poster';
 const INSTALL_CHECK_INTERVAL = 24 * 60 * 60 * 1000;
@@ -200,56 +201,37 @@ function HlsVideoPlayer({ source, poster, onPlaybackError }) {
     onError={() => errorCallbackRef.current?.()} />;
 }
 
-function getArchiveItemIdentifier(source) {
-  try {
-    const url = new URL(source);
-    const host = url.hostname.toLowerCase();
-    if (host !== 'archive.org' && !host.endsWith('.archive.org')) return null;
-    const parts = url.pathname.split('/').filter(Boolean);
-    if (!['download', 'details', 'embed'].includes(parts[0]) || !parts[1]) return null;
-    return decodeURIComponent(parts[1]);
-  } catch { return null; }
-}
-
-function getArchiveVideoCandidates(files = []) {
-  return files
-    .filter(file => file && typeof file.name === 'string' && file.name.length < 500 && isFmp4FileName(file.name))
-    .map(file => {
-      const extension = file.name.split('.').pop().toLowerCase();
-      const name = file.name.toLowerCase();
-      const format = String(file.format || '').toLowerCase();
-      let score = 0;
-      if (extension === 'mp4' || extension === 'm4v' || extension === 'mpeg4') {
-        score = 1000;
-        if (name.endsWith('.ia.mp4')) score += 240;
-        else if (format.includes('h.264') || format.includes('h264')) score += 150;
-        else if (/_512kb\.mp4$/.test(name)) score += 80;
-        if (file.source && file.source !== 'original') score += 10;
-      }
-      return { file, score, size: Number(file.size || 0) };
-    })
-    .filter(item => item.score > 0)
-    .sort((left, right) => right.score - left.score || right.size - left.size)
-    .map(item => item.file);
-}
-
-function pickArchiveVideoFile(files = []) {
-  return getArchiveVideoCandidates(files)[0] || null;
-}
-
 async function resolveArchivePlaybackSources(source, signal) {
-  if (isHlsSource(source)) return [source];
+  if (isHlsSource(source)) {
+    return { sources: [{ server: 'HLS', url: source }], identifier: null, metadata: null, seasons: [], selectedEpisode: null, serverOptions: [] };
+  }
   const directSource = isDirectVideoUrl(source) ? source : null;
   const identifier = getArchiveItemIdentifier(source);
-  if (!identifier) return directSource ? [directSource] : [];
-
-  // A previously selected IA fast-start derivative is already the best low-latency option.
-  if (directSource && (/\.ia\.mp4(?:$|\?)/i.test(directSource) || /_512kb\.mp4(?:$|\?)/i.test(directSource))) {
-    return [directSource];
+  if (!identifier) {
+    return { sources: directSource ? [{ server: 'DIRECT', url: directSource }] : [], identifier: null, metadata: null, seasons: [], selectedEpisode: null, serverOptions: [] };
   }
 
+  // Keep Archive's fast-start derivatives instant: start the file now, then discover
+  // its D1/D2 alternatives in the background so metadata lookup never delays playback.
+  if (directSource && (/\\.ia\\.mp4(?:$|\\?)/i.test(directSource) || /_512kb\\.mp4(?:$|\\?)/i.test(directSource))) {
+    const fileName = getArchiveItemFileName(directSource);
+    const metadataPromise = fetch('https://archive.org/metadata/' + encodeURIComponent(identifier), {
+      headers: { Accept: 'application/json' },
+      cache: 'force-cache',
+      signal,
+    }).then(response => response.ok ? response.json() : null).catch(() => null);
+    return {
+      sources: [{ server: 'ARCHIVE', url: directSource, fileName }],
+      identifier, metadata: null, metadataPromise, seasons: [], selectedEpisode: null, serverOptions: [],
+    };
+  }
+
+  // One cached item-metadata request is needed to discover the D1/D2 hosts and any episodes.
+
   try {
-    const metadataUrl = 'https://archive.org/metadata/' + encodeURIComponent(identifier) + '/files?start=0&count=500';
+    // The item-level metadata response contains its file list plus d1/d2 and dir, so one request
+    // provides the episode catalogue and both direct storage-server routes.
+    const metadataUrl = 'https://archive.org/metadata/' + encodeURIComponent(identifier);
     const response = await fetch(metadataUrl, {
       headers: { Accept: 'application/json' },
       cache: 'force-cache',
@@ -257,14 +239,46 @@ async function resolveArchivePlaybackSources(source, signal) {
     });
     if (!response.ok) throw new Error('Archive metadata unavailable');
     const metadata = await response.json();
-    const files = Array.isArray(metadata.result) ? metadata.result : (Array.isArray(metadata.files) ? metadata.files : []);
-    const candidates = getArchiveVideoCandidates(files)
-      .slice(0, 5)
-      .map(file => makeArchiveDownloadUrl(identifier, file.name));
-    if (directSource && !candidates.includes(directSource)) candidates.push(directSource);
-    return candidates.slice(0, 6);
+    const files = Array.isArray(metadata.files) ? metadata.files : [];
+    const seasons = groupArchiveSeasons(files);
+
+    if (seasons.length) {
+      const selectedEpisode = seasons[0].episodes[0];
+      const serverOptions = getArchiveDatanodeSources(metadata, identifier, selectedEpisode.file);
+      return {
+        sources: buildArchivePlaybackSources(metadata, identifier, selectedEpisode.file),
+        identifier,
+        metadata,
+        seasons,
+        selectedEpisode,
+        serverOptions,
+      };
+    }
+
+    const candidates = getArchiveVideoCandidates(files).slice(0, 3);
+    const sources = candidates.flatMap(file => buildArchivePlaybackSources(metadata, identifier, file.name));
+    if (directSource && !sources.some(item => item.url === directSource)) {
+      sources.push({ server: 'DIRECT', url: directSource, fileName: null });
+    }
+    if (sources.length) {
+      return {
+        sources: sources.slice(0, 10),
+        identifier,
+        metadata,
+        seasons: [],
+        selectedEpisode: null,
+        serverOptions: candidates.length ? getArchiveDatanodeSources(metadata, identifier, candidates[0].name) : [],
+      };
+    }
+    return {
+      sources: directSource ? [{ server: 'ARCHIVE', url: directSource }] : [],
+      identifier, metadata, seasons: [], selectedEpisode: null, serverOptions: [],
+    };
   } catch {
-    return directSource ? [directSource] : [];
+    return {
+      sources: directSource ? [{ server: 'ARCHIVE', url: directSource }] : [],
+      identifier, metadata: null, seasons: [], selectedEpisode: null, serverOptions: [],
+    };
   }
 }
 
@@ -310,7 +324,7 @@ async function fetchArchiveCatalog(searchParams) {
           });
           if (metadataResponse.ok) {
             const metadataData = await metadataResponse.json();
-            const file = pickArchiveVideoFile(metadataData.files);
+            const file = getArchiveVideoCandidates(metadataData.files)[0] || null;
             if (file) movieLink = makeArchiveDownloadUrl(identifier, file.name);
           }
         } catch { /* Details embed remains playable if file metadata is unavailable. */ }
@@ -377,6 +391,9 @@ function MovieBrowser() {
   const [total, setTotal] = useState(0);
   const [selected, setSelected] = useState(null);
   const [playback, setPlayback] = useState({ status: 'idle', sources: [], index: 0 });
+  const [archiveMedia, setArchiveMedia] = useState({ identifier: null, metadata: null, seasons: [], selectedSeason: '', selectedEpisodeKey: '', serverOptions: [] });
+  const videoElementRef = useRef(null);
+  const playbackResumeRef = useRef(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [cache, setCache] = useState('');
@@ -392,6 +409,47 @@ function MovieBrowser() {
     if (category) p.set('category', category);
     return p.toString();
   }, [query, category, page]);
+
+  const activeSeason = archiveMedia.seasons.find(item => String(item.season) === archiveMedia.selectedSeason) || null;
+
+  function startEpisode(episode) {
+    if (!archiveMedia.metadata || !archiveMedia.identifier || !episode) return;
+    const serverOptions = getArchiveDatanodeSources(archiveMedia.metadata, archiveMedia.identifier, episode.file);
+    playbackResumeRef.current = 0;
+    setArchiveMedia(current => ({
+      ...current,
+      selectedSeason: String(episode.season),
+      selectedEpisodeKey: String(episode.season) + ':' + episode.episode,
+      serverOptions,
+    }));
+    setPlayback({
+      status: 'ready',
+      sources: buildArchivePlaybackSources(archiveMedia.metadata, archiveMedia.identifier, episode.file),
+      index: 0,
+    });
+  }
+
+  function changeSeason(value) {
+    const season = archiveMedia.seasons.find(item => String(item.season) === value);
+    if (season?.episodes[0]) startEpisode(season.episodes[0]);
+  }
+
+  function changeEpisode(value) {
+    const episode = activeSeason?.episodes.find(item => String(item.season) + ':' + item.episode === value);
+    if (episode) startEpisode(episode);
+  }
+
+  function switchArchiveServer(server) {
+    const option = archiveMedia.serverOptions.find(item => item.server === server);
+    if (!option || !archiveMedia.identifier) return;
+    const resumeAt = Number(videoElementRef.current?.currentTime || 0);
+    playbackResumeRef.current = resumeAt;
+    const sources = [
+      ...archiveMedia.serverOptions,
+      { server: 'ARCHIVE', fileName: option.fileName, url: makeArchiveDownloadUrl(archiveMedia.identifier, option.fileName) },
+    ];
+    setPlayback({ status: 'ready', sources, index: Math.max(0, sources.findIndex(item => item.server === server)) });
+  }
 
   useEffect(() => {
     let active = true;
@@ -530,13 +588,44 @@ function MovieBrowser() {
     }
     const controller = new AbortController();
     let active = true;
+    setArchiveMedia({ identifier: null, metadata: null, seasons: [], selectedSeason: '', selectedEpisodeKey: '', serverOptions: [] });
+    playbackResumeRef.current = 0;
     setPlayback({ status: 'resolving', sources: [], index: 0 });
     resolveArchivePlaybackSources(selected.movie_link, controller.signal)
-      .then(sources => {
+      .then(media => {
         if (!active) return;
-        setPlayback(sources.length
-          ? { status: 'ready', sources, index: 0 }
+        const episode = media.selectedEpisode;
+        setArchiveMedia({
+          identifier: media.identifier,
+          metadata: media.metadata,
+          seasons: media.seasons,
+          selectedSeason: episode ? String(episode.season) : '',
+          selectedEpisodeKey: episode ? String(episode.season) + ':' + episode.episode : '',
+          serverOptions: media.serverOptions,
+        });
+        setPlayback(media.sources.length
+          ? { status: 'ready', sources: media.sources, index: 0 }
           : { status: 'fallback', sources: [], index: 0 });
+        if (media.metadataPromise && media.identifier) {
+          media.metadataPromise.then(metadata => {
+            if (!active || !Array.isArray(metadata?.files)) return;
+            const fileName = media.sources[0]?.fileName;
+            if (!fileName || !metadata.files.some(file => file.name === fileName)) return;
+            const alternatives = buildArchivePlaybackSources(metadata, media.identifier, fileName);
+            setArchiveMedia(current => ({
+              ...current,
+              metadata,
+              serverOptions: getArchiveDatanodeSources(metadata, media.identifier, fileName),
+            }));
+            // Keep the fast-start URL first, then append D1/D2 and the canonical fallback.
+            // A first-source failure can therefore fail over without waiting for a second click.
+            setPlayback(current => {
+              const retained = current.sources.slice(0, current.index + 1);
+              const extra = alternatives.filter(option => !retained.some(item => item.url === option.url));
+              return { ...current, status: 'ready', sources: [...retained, ...extra], index: retained.length ? current.index : 0 };
+            });
+          });
+        }
       })
       .catch(() => {
         if (active) setPlayback({ status: 'fallback', sources: [], index: 0 });
@@ -618,17 +707,46 @@ function MovieBrowser() {
         {playback.status === 'idle' || playback.status === 'resolving'
           ? <div className="player-loading" role="status"><span className="player-spinner" /><strong>Preparing fast-start video…</strong><small>Finding the best browser-compatible Archive file</small></div>
           : activeVideoSource
-            ? isHlsSource(activeVideoSource)
-              ? <HlsVideoPlayer key={activeVideoSource} source={activeVideoSource} poster={selected.poster}
+            ? isHlsSource(activeVideoSource.url)
+              ? <HlsVideoPlayer key={activeVideoSource.url} source={activeVideoSource.url} poster={selected.poster}
                   onPlaybackError={() => setPlayback(current => ({ ...current, status: 'fallback', sources: [], index: 0 }))} />
-              : <video key={activeVideoSource} controls autoPlay playsInline crossOrigin="anonymous" preload="metadata" poster={selected.poster || undefined} onError={() => setPlayback(current => current.index + 1 < current.sources.length ? { ...current, index: current.index + 1 } : { ...current, status: 'fallback', sources: [], index: 0 })}>
-                  <source src={getArchiveStreamUrl(activeVideoSource)} type="video/mp4" />
-                  <a href={activeVideoSource}>Open video source</a>
+              : <video ref={videoElementRef} key={activeVideoSource.url} controls autoPlay playsInline crossOrigin="anonymous" preload="metadata" poster={selected.poster || undefined}
+                  onLoadedMetadata={event => {
+                    const resumeAt = playbackResumeRef.current;
+                    if (resumeAt > 0 && Number.isFinite(resumeAt)) {
+                      try { event.currentTarget.currentTime = resumeAt; } catch {}
+                      playbackResumeRef.current = 0;
+                    }
+                  }}
+                  onError={() => setPlayback(current => current.index + 1 < current.sources.length ? { ...current, index: current.index + 1 } : { ...current, status: 'fallback', sources: [], index: 0 })}>
+                  <source src={getArchiveStreamUrl(activeVideoSource.url)} type="video/mp4" />
+                  <a href={activeVideoSource.url}>Open video source</a>
                 </video>
             : archivePlayerUrl
               ? <iframe key={archivePlayerUrl} title={selected.movie_name + ' — Internet Archive fallback player'} src={archivePlayerUrl} width="640" height="480" allow="autoplay; fullscreen; picture-in-picture; encrypted-media" allowFullScreen loading="eager" referrerPolicy="strict-origin-when-cross-origin" />
               : <div className="player-unavailable"><strong>No browser-compatible video file was found.</strong><a href={selected.movie_link} target="_blank" rel="noreferrer">Open the Archive source</a></div>}
       </div>
+      {archiveMedia.seasons.length > 0 && activeSeason && <div className="episode-controls" aria-label="Season and episode selection">
+        <label>SEASON
+          <select value={archiveMedia.selectedSeason} onChange={event => changeSeason(event.target.value)} aria-label="Select season">
+            {archiveMedia.seasons.map(item => <option key={item.season} value={String(item.season)}>Season {item.season}</option>)}
+          </select>
+        </label>
+        <label>EPISODE
+          <select value={archiveMedia.selectedEpisodeKey} onChange={event => changeEpisode(event.target.value)} aria-label="Select episode">
+            {activeSeason.episodes.map(episode => <option key={String(episode.season) + ':' + episode.episode} value={String(episode.season) + ':' + episode.episode}>
+              E{String(episode.episode).padStart(2, '0')} · {episode.title}
+            </option>)}
+          </select>
+        </label>
+      </div>}
+      {archiveMedia.serverOptions.length > 1 && <div className="player-switch" aria-label="Internet Archive data server">
+        <span>ARCHIVE DATA SERVER</span>
+        {archiveMedia.serverOptions.map(option => <button key={option.server} type="button"
+          className={activeVideoSource?.url === option.url ? 'active' : ''}
+          aria-pressed={activeVideoSource?.url === option.url}
+          onClick={() => switchArchiveServer(option.server)}>{option.server}</button>)}
+      </div>}
       <div className="player-info"><div><h2>{selected.movie_name}</h2></div><span className="download-caption">CLICK HERE TO DOWNLOAD DUAL AUDIO MOVIE (ENGLISH + HINDI)</span><a className="download-button" href={getDownloadUrl(selected.movie_link, selected.movie_name, selected.direct_archive)} aria-label={'Download ' + selected.movie_name} download>DOWNLOAD NOW ↓</a></div>
     </section></div>}
   </main>;
@@ -812,7 +930,8 @@ function AdminPanel() {
               <label>CATEGORY<input list="reelbox-category-options" value={manualMovie.category} onChange={e => setManualMovie({...manualMovie, category:e.target.value})} placeholder="e.g. Action, Romantic, Animation, Kids Cartoon" maxLength={100} /></label>
               <label>POSTER IMAGE URL<input value={manualMovie.poster} onChange={e => setManualMovie({...manualMovie, poster:e.target.value})} placeholder="https://..." type="url" /></label>
             </div>
-            <label>INTERNET ARCHIVE VIDEO URL<input value={manualMovie.movie_link} onChange={e => setManualMovie({...manualMovie, movie_link:e.target.value})} placeholder="https://archive.org/download/..." type="url" required /></label>
+            <label>INTERNET ARCHIVE VIDEO URL<input value={manualMovie.movie_link} onChange={e => setManualMovie({...manualMovie, movie_link:e.target.value})} placeholder="https://archive.org/details/your-series-item" type="url" required /></label>
+            <p className="admin-security">For a series, add one Archive.org item/details link containing episode files named S01E01 or Season 1/Episode 1. Seasons and episodes are detected in the player automatically.</p>
             <button className="admin-submit" type="submit" disabled={manualBusy}>{manualBusy ? 'SAVING…' : editingId ? 'SAVE MOVIE CHANGES ↗' : 'PUBLISH TO USER CATALOG ↗'}</button>
             {editingId && <button className="admin-clear" type="button" onClick={() => { setEditingId(null); setManualMovie({ movie_name: '', category: '', poster: '', movie_link: '' }); }}>CANCEL EDIT</button>}
           </form>
