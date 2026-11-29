@@ -281,7 +281,7 @@ async function resolveArchivePlaybackSources(source, signal) {
 
 async function fetchArchiveCatalog(searchParams) {
   if (searchParams.get('categories') === '1') {
-    return { data: { categories: ['Archive.org'] }, cache: 'ARCHIVE-FALLBACK' };
+    return { data: { categories: ['Archive.org'] } };
   }
 
   const limit = Math.min(24, Math.max(1, Number.parseInt(searchParams.get('limit') || '24', 10) || 24));
@@ -338,10 +338,7 @@ async function fetchArchiveCatalog(searchParams) {
     movies.push(...batch.filter(Boolean));
   }
 
-  return {
-    data: { movies, total: Number(searchData?.response?.numFound || movies.length), limit, offset },
-    cache: 'ARCHIVE-FALLBACK',
-  };
+  return { data: { movies, total: Number(searchData?.response?.numFound || movies.length), limit, offset } };
 }
 
 async function fetchCatalogData(searchParams) {
@@ -355,10 +352,7 @@ async function fetchCatalogData(searchParams) {
       signal: AbortSignal.timeout(7000),
     });
     if (response.ok) {
-      return {
-        data: await response.json(),
-        cache: response.headers.get('X-Cache') || response.headers.get('X-Edge-Cache') || 'EDGE',
-      };
+      return { data: await response.json() };
     }
   } catch { /* Cloudflare quota/network failures fall through to Vercel, then Archive.org. */ }
 
@@ -369,10 +363,7 @@ async function fetchCatalogData(searchParams) {
     });
     if (response.ok) {
       const data = await response.json();
-      return {
-        data: data.movies ? { ...data, movies: data.movies.map(movie => ({ ...movie, direct_archive: true })) } : data,
-        cache: 'VERCEL-DIRECT',
-      };
+      return { data: data.movies ? { ...data, movies: data.movies.map(movie => ({ ...movie, direct_archive: true })) } : data };
     }
   } catch { /* Vercel Hobby limits/outages fall through to Archive.org. */ }
 
@@ -391,7 +382,6 @@ function MovieBrowser() {
   const [archiveMedia, setArchiveMedia] = useState({ identifier: null, metadata: null, seasons: [], selectedSeason: '', selectedEpisodeKey: '' });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [cache, setCache] = useState('');
   const [catalogRefresh, setCatalogRefresh] = useState(0);
   const [installPrompt, setInstallPrompt] = useState(null);
   const [showInstallNotice, setShowInstallNotice] = useState(false);
@@ -467,12 +457,10 @@ function MovieBrowser() {
     setLoading(true);
     setError('');
     fetchCatalogData(new URLSearchParams(params))
-      .then(({ data, cache }) => ({ data, cache }))
-      .then(({ data, cache: cacheStatus }) => {
+      .then(({ data }) => {
         if (!active) return;
         setMovies(data.movies || []);
         setTotal(data.total || 0);
-        setCache(cacheStatus);
       })
       .catch(e => { if (active) setError(e.message); })
       .finally(() => { if (active) setLoading(false); });
@@ -649,7 +637,7 @@ function MovieBrowser() {
       <label className="search-box"><span aria-hidden="true">⌕</span><input value={query} onChange={e => updateSearch(e.target.value)} placeholder="Search movies..." aria-label="Search movies"/></label>
     </section>
     <section className="catalog">
-      <div className="section-heading"><div><p className="eyebrow">THE COLLECTION</p><h2>{category || 'Browse films'}</h2></div><span className="count">{total.toLocaleString()} FILMS {cache ? '· CACHE ' + cache : ''}</span></div>
+      <div className="section-heading"><div><p className="eyebrow">THE COLLECTION</p><h2>{category || 'Browse films'}</h2></div></div>
       {error && <div className="notice error">{error}. Please try again shortly.</div>}
       {loading ? <div className="grid">{Array.from({length:12},(_,i)=><div className="skeleton-card" key={i}/>)}</div>
       : movies.length ? <div className="grid">{movies.map(movie=><button className="movie-card" key={movie.id} onClick={()=>setSelected(movie)}>
