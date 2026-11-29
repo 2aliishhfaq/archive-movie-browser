@@ -593,7 +593,7 @@ function withFixedLengthStream(body, length) {
   return fixed.readable;
 }
 
-export async function createFmp4CacheBlock(request) {
+export async function createFmp4CacheBlock(request, ctx) {
   if (request.method !== "GET") return new Response(null, { status: 405, headers: { Allow: "GET" } });
   const url = new URL(request.url);
   const raw = url.searchParams.get("url");
@@ -601,6 +601,14 @@ export async function createFmp4CacheBlock(request) {
   let target;
   try { target = new URL(raw); } catch { return new Response("Invalid Archive source", { status: 400, headers: { "Cache-Control": "no-store" } }); }
   if (!isAllowedArchiveUrl(target)) return new Response("Archive host is not allowed", { status: 403, headers: { "Cache-Control": "no-store" } });
+  const cacheKey = new Request(url.toString(), { method: "GET" });
+  const cache = globalThis.caches?.default;
+  if (cache) {
+    try {
+      const cached = await cache.match(cacheKey);
+      if (cached) return withHeaders(cached, { "X-Range-Cache": "HIT" });
+    } catch { /* The byte-range cache is an optimization; origin streaming remains available. */ }
+  }
   const chunkStart = Number(url.searchParams.get("start"));
   if (!Number.isSafeInteger(chunkStart) || chunkStart < 0 ||
       (chunkStart !== 0 && (chunkStart < FMP4_FIRST_CHUNK_BYTES ||
@@ -630,40 +638,74 @@ export async function createFmp4CacheBlock(request) {
     "Cache-Control": "public, max-age=" + FMP4_RANGE_CACHE_TTL,
     "X-Range-Chunk-Start": String(chunkStart),
     "X-Range-Chunk-Length": String(range.end - range.start + 1),
-    "X-Range-Total": String(range.total)
+    "X-Range-Total": String(range.total),
+    "X-Range-Cache": "MISS"
   });
   const etag = upstream.headers.get("ETag");
   const lastModified = upstream.headers.get("Last-Modified");
   if (etag) headers.set("ETag", etag);
   if (lastModified) headers.set("Last-Modified", lastModified);
-  return new Response(upstream.body, { status: 200, headers });
+  const response = new Response(upstream.body, { status: 200, headers });
+  if (cache) {
+    const write = cache.put(cacheKey, response.clone()).catch(() => {});
+    if (ctx?.waitUntil) ctx.waitUntil(write);
+    else await write;
+  }
+  return response;
 }
 
 async function fetchFmp4RangeBlock(request, target, ctx, chunkStart) {
-  try {
-    const blockUrl = new URL("/__fmp4_cache_block_v3", request.url);
-    blockUrl.searchParams.set("url", target.toString());
-    blockUrl.searchParams.set("start", String(chunkStart));
-    const blockRequest = new Request(blockUrl.toString(), { method: "GET" });
-    const response = await ctx.exports.Fmp4RangeCache.fetch(blockRequest);
-    if (response.status !== 200) { try { await response.body?.cancel(); } catch {} return null; }
+  const blockUrl = new URL("/__fmp4_cache_block_v4", request.url);
+  blockUrl.searchParams.set("url", target.toString());
+  blockUrl.searchParams.set("start", String(chunkStart));
+  const blockRequest = new Request(blockUrl.toString(), { method: "GET" });
+  const maxLength = chunkStart === 0 ? FMP4_FIRST_CHUNK_BYTES : FMP4_RANGE_CHUNK_BYTES;
+
+  // Retry one transient cache-subrequest/network failure without multiplying origin load.
+  // In-flight coalescing still makes concurrent viewers share this bounded retry.
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    let response;
+    try {
+      response = await ctx.exports.Fmp4RangeCache.fetch(blockRequest.clone());
+    } catch {
+      if (attempt === 0) continue;
+      return null;
+    }
+
+    if (response.status !== 200) {
+      const retryable = response.status >= 500 && response.status <= 599;
+      try { await response.body?.cancel(); } catch {}
+      if (retryable && attempt === 0) continue;
+      return null;
+    }
+
     const total = Number(response.headers.get("X-Range-Total"));
     const length = Number(response.headers.get("X-Range-Chunk-Length") || response.headers.get("Content-Length"));
-    const maxLength = chunkStart === 0 ? FMP4_FIRST_CHUNK_BYTES : FMP4_RANGE_CHUNK_BYTES;
     if (!Number.isSafeInteger(total) || total <= chunkStart || !Number.isSafeInteger(length) || length < 1 || length > maxLength) {
       try { await response.body?.cancel(); } catch {}
       return null;
     }
-    const bytes = new Uint8Array(await response.arrayBuffer());
-    if (bytes.byteLength !== length) return null;
-    return {
-      bytes, total, chunkStart,
-      contentType: response.headers.get("Content-Type") || "video/mp4",
-      etag: response.headers.get("ETag"),
-      lastModified: response.headers.get("Last-Modified"),
-      cacheStatus: response.headers.get("CF-Cache-Status") === "HIT" ? "HIT" : "MISS"
-    };
-  } catch { return null; }
+
+    try {
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      if (bytes.byteLength !== length) {
+        if (attempt === 0) continue;
+        return null;
+      }
+      return {
+        bytes, total, chunkStart,
+        contentType: response.headers.get("Content-Type") || "video/mp4",
+        etag: response.headers.get("ETag"),
+        lastModified: response.headers.get("Last-Modified"),
+        cacheStatus: response.headers.get("X-Range-Cache") === "HIT" ? "HIT" : "MISS"
+      };
+    } catch {
+      try { await response.body?.cancel(); } catch {}
+      if (attempt === 0) continue;
+      return null;
+    }
+  }
+  return null;
 }
 
 async function loadFmp4RangeBlock(request, target, ctx, chunkStart) {
