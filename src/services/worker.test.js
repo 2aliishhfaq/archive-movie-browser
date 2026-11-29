@@ -97,7 +97,7 @@ test('share pages fetch the site shell and show the first poster', async () => {
   const { createProfile, createChannel, setFavourite } = await import('../../api/_community.js');
   const { default: posterIndex } = await import('../../public/poster-index.json', { with: { type: 'json' } });
   const { isTakenDown, isForbidden } = await import('./policy.js');
-  const [withPoster, entry] = Object.entries(posterIndex.films).find(([id, e]) => e.p && /^[A-Za-z0-9._-]+$/.test(id) && !isTakenDown(id) && !isForbidden({ title: e.t }));
+  const [withPoster] = Object.entries(posterIndex.films).find(([id, e]) => e.p && /^[A-Za-z0-9._-]+$/.test(id) && !isTakenDown(id) && !isForbidden({ title: e.t }));
   const page = '<!doctype html><html><head><meta property="og:image" content="x.jpg" /><title>Orphaned Films</title></head><body></body></html>';
   const asked = [];
   const db = await openTestDb();
@@ -105,7 +105,7 @@ test('share pages fetch the site shell and show the first poster', async () => {
   const get = path => worker.fetch(new Request(`https://www.orphanedfilms.com${path}`), env, { waitUntil() {} });
   const { id: owner } = await createProfile(db, { now: 1 });
   const id = await createChannel(db, owner, { name: 'Posters', films: [{ film: 'no-poster-here' }, { film: withPoster }] }, { now: 1, flag: async () => false });
-  const image = `https://image.tmdb.org/t/p/w500${entry.p}`;
+  const image = `https://archive.org/services/img/${encodeURIComponent(withPoster)}`;
 
   let html = await (await get(`/c/${id}`)).text();
   assert.deepEqual(asked, ['/']);

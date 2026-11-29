@@ -3,7 +3,7 @@ import { UPLOAD_NOISE, FILM_YEAR } from './archive.js';
 const NOISE = new RegExp(UPLOAD_NOISE.source, 'gi');
 const SUBTITLE_NOISE = /\b(eng(lish)?\s+(hard\s*)?sub(s|titles?)?|hard\s*subs?|legendado|dublado|dubbed|doblada( al espa[nñ]ol)?)\b/gi;
 const SEPARATOR = /\s+-\s+|:\s+|\s+\|\s+|\s+aka\s+/i;
-// One-word notes that are also film titles on TMDB ("Unrated", "Trailer")
+// One-word notes that are also generic film titles ("Unrated", "Trailer")
 const GENERIC = /^(unrated|trailer|version|episode|complete|original|classic|movie|film|part|silent)$/i;
 // Upload catalogue IDs, not numeric film titles. A bare number without its
 // own separator only counts before an ALL-CAPS series label and separator.
@@ -23,7 +23,7 @@ export function filmYearFromTitle(title) {
 
 // Archive.org titles bury the film's name in upload notes: "Nosferatu_DVD_quality",
 // "Nekromantik(1987) ENGLISH HARD SUB", "Das Kabinett ... ( The Cabinet of Dr. Caligari )",
-// "Fright Night: House on Haunted Hill". Returns up to four TMDB queries: the tidied title,
+// "Fright Night: House on Haunted Hill". Returns up to four title candidates: the tidied title,
 // then `strict` guesses at the real title, which only count on an exact or close match.
 export function titleCandidates(title) {
   const tidy = text => text
@@ -84,8 +84,7 @@ export function candidateQueries(title, limit = 12) {
   return queries;
 }
 
-// Among films that all matched, the one closest to the known year; the oldest when it is unknown,
-// because this archive is mostly classics and TMDB lists remakes first. Archive.org years run
+// Among title candidates, the one closest to the known year; the oldest when it is unknown, Archive.org years run
 // late (re-release, VHS date) but a film cannot be newer than its upload claims, so later
 // releases are rejected rather than shown as a wrong poster.
 function closest(movies, year) {
@@ -129,7 +128,7 @@ export function selectMovieMatch(results, title, year = null, { strict = false }
   }).map(c => c.movie);
   if (close.length) return closest(close, known);
 
-  // TMDB's top result still counts when one title contains the other as whole words
+  // A top result still counts when one title contains the other as whole words
   // ("The Pawnshop" for "Charlie Chaplin's The Pawnshop"); an unrelated first result does not.
   // A strict query is already a guess at the real title, so it gets no fallback at all.
   if (strict || !results[0].poster_path) return null;
@@ -138,20 +137,4 @@ export function selectMovieMatch(results, title, year = null, { strict = false }
   // people know: "Silver Stars" (a city TV gala) is not "Silver Stars on Red Velvet" (1 vote)
   if (shorter === searchTitle && shorter !== longer && (results[0].vote_count || 0) < 10) return null;
   return shorter.length >= 4 && wholeWords(shorter, longer) ? results[0] : null;
-}
-
-// One query for a strict title search (OMDb): the quoted phrase if there is one, else the first
-// title candidate, with noise words removed, and the year when the title states it.
-export function omdbQuery(title) {
-  const raw = String(title || '');
-  const year = Number((raw.match(/\((18|19|20)\d{2}\)/) || [])[0]?.slice(1, 5)) || null;
-  const quoted = raw.match(/["\u201c]([^"\u201d]{2,})["\u201d]/);
-  const clean = (text) => text
-    .replace(/\((18|19|20)\d{2}\)/g, ' ')
-    .replace(/\b(movie|film|trailer|teaser|hq|hd|upgrade|full|version|remastered|restored)\b/gi, ' ')
-    .replace(/\s+/g, ' ').trim();
-  // "Baran - Hamsay-e khoda": the part before a separator is the title, the rest an alternate
-  const beforeSeparator = raw.split(/\s+[-|:]\s+/)[0];
-  const guess = quoted ? clean(quoted[1]) : clean(titleCandidates(beforeSeparator)[0]?.query || '');
-  return guess ? { title: guess, year } : null;
 }
