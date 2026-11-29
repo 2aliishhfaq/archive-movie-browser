@@ -5,7 +5,9 @@ import {
   getArchiveDatanodeSources,
   getArchiveItemFileName,
   getArchiveItemIdentifier,
+  isFastStartArchiveFileName,
   getArchiveVideoCandidates,
+  getFailoverResumeTime,
   groupArchiveSeasons,
 } from './archivePlayback.js';
 
@@ -19,6 +21,24 @@ test('extracts identifiers only from HTTPS Internet Archive item URLs', () => {
 test('extracts nested file names from Archive download links without losing spaces', () => {
   assert.equal(getArchiveItemFileName('https://archive.org/download/series_item/Season%201/Episode%2001%20-%20A%20%26%20B.ia.mp4?download=0'), 'Season 1/Episode 01 - A & B.ia.mp4');
   assert.equal(getArchiveItemFileName('https://example.com/download/series_item/S01E01.mp4'), null);
+});
+
+test('recognizes fast-start Archive derivatives by decoded filename, not URL text', () => {
+  assert.equal(isFastStartArchiveFileName('Film.ia.mp4'), true);
+  assert.equal(isFastStartArchiveFileName('Season 1/Film.IA.MP4'), true);
+  assert.equal(isFastStartArchiveFileName('Film_512kb.mp4'), true);
+  assert.equal(isFastStartArchiveFileName('Film.mp4'), false);
+  assert.equal(isFastStartArchiveFileName('Film.ia.mp4?download=1'), true);
+  assert.equal(isFastStartArchiveFileName('Film.ia.mp4.exe'), false);
+});
+
+test('keeps the playback position when a source fails over, clamped to the new file', () => {
+  assert.equal(getFailoverResumeTime(125.8, 600), 125.8);
+  assert.equal(getFailoverResumeTime(125.8, 100), 99);
+  assert.equal(getFailoverResumeTime(125.8, 0), 125.8);
+  assert.equal(getFailoverResumeTime(0, 600), 0);
+  assert.equal(getFailoverResumeTime(-1, 600), 0);
+  assert.equal(getFailoverResumeTime(Number.NaN, 600), 0);
 });
 
 test('ranks browser-compatible Archive files with the fast-start derivative first', () => {

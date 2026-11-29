@@ -1,7 +1,7 @@
 import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { getArchiveStreamUrl } from './services/archiveStream.js';
 import { CATALOG_EDGE_URL, MOVIE_CHANGE_KEY, fetchCategoryOptions } from './services/catalogClient.js';
-import { buildArchivePlaybackSources, getArchiveItemFileName, getArchiveItemIdentifier, getArchiveVideoCandidates, groupArchiveSeasons } from './services/archivePlayback.js';
+import { buildArchivePlaybackSources, getArchiveItemFileName, getArchiveItemIdentifier, getArchiveVideoCandidates, groupArchiveSeasons, getFailoverResumeTime, isFastStartArchiveFileName } from './services/archivePlayback.js';
 
 const imageFallback = 'https://placehold.co/480x720/171717/f5f5f5?text=No+Poster';
 const INSTALL_CHECK_INTERVAL = 24 * 60 * 60 * 1000;
@@ -93,9 +93,22 @@ function loadHlsJs() {
     script.src = 'https://cdn.jsdelivr.net/npm/hls.js@1.7.4/dist/hls.min.js';
     script.async = true;
     script.crossOrigin = 'anonymous';
-    script.onload = () => window.Hls ? resolve(window.Hls) : reject(new Error('HLS.js failed to initialize'));
-    script.onerror = () => reject(new Error('Could not load HLS playback engine'));
+    script.onload = () => {
+      if (window.Hls) resolve(window.Hls);
+      else {
+        script.remove();
+        reject(new Error('HLS.js failed to initialize'));
+      }
+    };
+    script.onerror = () => {
+      script.remove();
+      reject(new Error('Could not load HLS playback engine'));
+    };
     document.head.appendChild(script);
+  }).catch(error => {
+    // Do not pin a transient CDN failure for the lifetime of this page.
+    hlsLibraryPromise = null;
+    throw error;
   });
   return hlsLibraryPromise;
 }
@@ -175,7 +188,7 @@ async function resolveArchivePlaybackSources(source, signal) {
 
   // Keep Archive's fast-start derivatives instant: start the file now, then discover
   // its alternate storage sources in the background so metadata lookup never delays playback.
-  if (directSource && (/\\.ia\\.mp4(?:$|\\?)/i.test(directSource) || /_512kb\\.mp4(?:$|\\?)/i.test(directSource))) {
+  if (directSource && isFastStartArchiveFileName(getArchiveItemFileName(directSource))) {
     const fileName = getArchiveItemFileName(directSource);
     const metadataPromise = fetch('https://archive.org/metadata/' + encodeURIComponent(identifier), {
       headers: { Accept: 'application/json' },
@@ -390,6 +403,7 @@ function MovieBrowser() {
       status: 'ready',
       sources: buildArchivePlaybackSources(archiveMedia.metadata, archiveMedia.identifier, episode.file),
       index: 0,
+      resumeAt: 0,
     });
   }
 
@@ -624,7 +638,7 @@ function MovieBrowser() {
       {error && <div className="notice error">{error}. Please try again shortly.</div>}
       {loading ? <div className="grid">{Array.from({length:12},(_,i)=><div className="skeleton-card" key={i}/>)}</div>
       : movies.length ? <div className="grid">{movies.map(movie=><button className="movie-card" key={movie.id} onClick={()=>setSelected(movie)}>
-        <span className="poster-wrap"><img src={movie.poster || imageFallback} alt="" loading="lazy" decoding="async" onError={e=>{e.currentTarget.src=imageFallback}}/><span className="play-badge">▶</span></span>
+        <span className="poster-wrap"><img src={movie.poster || imageFallback} alt="" width="480" height="720" loading="lazy" decoding="async" onError={e=>{e.currentTarget.src=imageFallback}}/><span className="play-badge">▶</span></span>
         <span className="movie-meta"><strong>{movie.movie_name}</strong><small>{movie.category || 'UNCATEGORIZED'}</small></span>
       </button>)}</div>
       : !error && <div className="empty"><span>✳</span><h3>No films found</h3><p>Try another title or category.</p></div>}
@@ -656,7 +670,15 @@ function MovieBrowser() {
               ? <HlsVideoPlayer key={activeVideoSource.url} source={activeVideoSource.url} poster={selected.poster}
                   onPlaybackError={() => setPlayback(current => ({ ...current, status: 'fallback', sources: [], index: 0 }))} />
               : <video key={activeVideoSource.url} controls autoPlay playsInline crossOrigin="anonymous" preload="metadata" poster={selected.poster || undefined}
-                  onError={() => setPlayback(current => current.index + 1 < current.sources.length ? { ...current, index: current.index + 1 } : { ...current, status: 'fallback', sources: [], index: 0 })}>
+                  onLoadedMetadata={event => {
+                    if (playback.resumeAt > 0) {
+                      event.currentTarget.currentTime = getFailoverResumeTime(playback.resumeAt, event.currentTarget.duration);
+                      setPlayback(current => ({ ...current, resumeAt: 0 }));
+                    }
+                  }}
+                  onError={event => setPlayback(current => current.index + 1 < current.sources.length
+                    ? { ...current, index: current.index + 1, resumeAt: getFailoverResumeTime(event.currentTarget.currentTime, event.currentTarget.duration) }
+                    : { ...current, status: 'fallback', sources: [], index: 0, resumeAt: 0 })}>
                   <source src={getArchiveStreamUrl(activeVideoSource.url)} type="video/mp4" />
                   <a href={activeVideoSource.url}>Open video source</a>
                 </video>
