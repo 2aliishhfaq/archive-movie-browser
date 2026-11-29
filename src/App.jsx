@@ -138,16 +138,20 @@ function HlsVideoPlayer({ source, poster, onPlaybackError }) {
     isNativeHlsRef.current = false;
     let nativeRetryTimer = null;
     let nativeOfflineTimer = null;
+    let startupTimer = null;
     let nativeRecoveryAttempts = 0;
     let nativeMetadataHandler = null;
     let hasReportedPlaybackError = false;
     const proxyUrl = CATALOG_EDGE_URL + '/hls?url=' + encodeURIComponent(source);
+    startupTimer = window.setTimeout(() => reportPlaybackError(), HLS_RECOVERY_LIMITS.startupTimeoutMs);
 
     const clearRecoveryTimers = () => {
       if (nativeRetryTimer !== null) window.clearTimeout(nativeRetryTimer);
       if (nativeOfflineTimer !== null) window.clearTimeout(nativeOfflineTimer);
+      if (startupTimer !== null) window.clearTimeout(startupTimer);
       nativeRetryTimer = null;
       nativeOfflineTimer = null;
+      startupTimer = null;
       if (nativeMetadataHandler) video.removeEventListener('loadedmetadata', nativeMetadataHandler);
       nativeMetadataHandler = null;
     };
@@ -158,6 +162,10 @@ function HlsVideoPlayer({ source, poster, onPlaybackError }) {
       hlsRecovery?.cleanup();
       window.removeEventListener('online', recoverNativePlayback);
       errorCallbackRef.current?.();
+    };
+    const handleStartupReady = () => {
+      if (startupTimer !== null) window.clearTimeout(startupTimer);
+      startupTimer = null;
     };
     const recoverNativePlayback = () => {
       if (!active || !isNativeHlsRef.current) return;
@@ -203,6 +211,7 @@ function HlsVideoPlayer({ source, poster, onPlaybackError }) {
       if (video.canPlayType('application/vnd.apple.mpegurl')) {
         isNativeHlsRef.current = true;
         video.src = proxyUrl;
+        video.addEventListener('loadedmetadata', handleStartupReady, { once: true });
         video.load();
         video.play().catch(() => {});
         return;
@@ -227,6 +236,7 @@ function HlsVideoPlayer({ source, poster, onPlaybackError }) {
       });
       hls.on(Hls.Events.ERROR, (_event, data) => hlsRecovery?.handleError(data));
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
+        handleStartupReady();
         if (active) video.play().catch(() => {});
       });
       hls.loadSource(proxyUrl);
@@ -239,6 +249,7 @@ function HlsVideoPlayer({ source, poster, onPlaybackError }) {
     return () => {
       active = false;
       video.removeEventListener('error', handleNativeVideoError);
+      video.removeEventListener('loadedmetadata', handleStartupReady);
       window.removeEventListener('online', recoverNativePlayback);
       clearRecoveryTimers();
       hlsRecovery?.cleanup();
