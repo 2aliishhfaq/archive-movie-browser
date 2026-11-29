@@ -205,26 +205,69 @@ function HlsVideoPlayer({ source, poster, onPlaybackError }) {
   return <video ref={videoRef} controls autoPlay playsInline preload="auto" poster={poster || undefined} />;
 }
 
+async function supportsArchiveByteRanges(url) {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 10000);
+  let response;
+  try {
+    response = await fetch(url, {
+      method: 'GET',
+      headers: { Range: 'bytes=0-1048575' },
+      cache: 'no-store',
+      signal: controller.signal,
+    });
+    const contentRange = response.headers.get('Content-Range') || '';
+    const [range, totalText] = contentRange.split('/');
+    const end = Number(range?.slice('bytes 0-'.length));
+    const total = Number(totalText);
+    return response.status === 206 && range?.startsWith('bytes 0-') &&
+      Number.isSafeInteger(end) && end >= 0 && Number.isSafeInteger(total) && total > end;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timeout);
+    try { await response?.body?.cancel(); } catch { /* The probe body is intentionally discarded. */ }
+  }
+}
 function ArchiveVideoPlayer({ source, poster, onPlaybackError }) {
   const videoRef = useRef(null);
   const [directArchive, setDirectArchive] = useState(false);
+  const [rangeReady, setRangeReady] = useState(false);
   const resumeAt = useRef(0);
+  const errorCallbackRef = useRef(onPlaybackError);
+  errorCallbackRef.current = onPlaybackError;
   const proxySource = getArchiveStreamUrl(source);
 
+  // Archive.org sometimes ignores Range and answers 200 with a multi-GB body. Do not
+  // attach that source to <video>: probe the proxy, then the origin, before HTML5 loads it.
   useEffect(() => {
-    if (!directArchive) return undefined;
-    const video = videoRef.current;
-    if (!video) return undefined;
-    const restorePlayback = () => {
-      if (resumeAt.current > 0 && Number.isFinite(video.duration)) {
-        video.currentTime = Math.min(resumeAt.current, Math.max(0, video.duration - 1));
+    let active = true;
+    (async () => {
+      if (proxySource !== source && await supportsArchiveByteRanges(proxySource)) {
+        if (active) { setDirectArchive(false); setRangeReady(true); }
+        return;
       }
-      video.play().catch(() => {});
-    };
-    video.addEventListener('loadedmetadata', restorePlayback, { once: true });
-    video.load();
-    return () => video.removeEventListener('loadedmetadata', restorePlayback);
-  }, [directArchive]);
+      if (await supportsArchiveByteRanges(source)) {
+        if (active) { setDirectArchive(true); setRangeReady(true); }
+        return;
+      }
+      if (active) errorCallbackRef.current?.();
+    })();
+    return () => { active = false; };
+  }, [proxySource, source]);
+
+  useEffect(() => {
+    if (directArchive) videoRef.current?.load();
+  }, [directArchive, rangeReady]);
+
+  const restorePlayback = () => {
+    const video = videoRef.current;
+    if (!video) return;
+    if (resumeAt.current > 0 && Number.isFinite(video.duration)) {
+      video.currentTime = Math.min(resumeAt.current, Math.max(0, video.duration - 1));
+    }
+    video.play().catch(() => {});
+  };
 
   const handleError = () => {
     if (!directArchive && proxySource !== source) {
@@ -232,10 +275,12 @@ function ArchiveVideoPlayer({ source, poster, onPlaybackError }) {
       setDirectArchive(true);
       return;
     }
-    onPlaybackError?.();
+    errorCallbackRef.current?.();
   };
 
-  return <video ref={videoRef} controls autoPlay playsInline preload="auto" poster={poster || undefined} onError={handleError}>
+  if (!rangeReady) return <div className="player-loading" role="status"><span className="player-spinner" /><strong>Checking video stream…</strong><small>Preparing a range-supported source</small></div>;
+
+  return <video ref={videoRef} controls autoPlay playsInline preload="auto" poster={poster || undefined} onError={handleError} onLoadedMetadata={restorePlayback}>
     <source src={directArchive ? source : proxySource} type="video/mp4" />
     <a href={source}>Open video source</a>
   </video>;
