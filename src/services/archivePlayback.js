@@ -2,6 +2,18 @@ const VIDEO_FILE = /\.(?:mp4|m4v|mpeg4)$/i;
 const SAFE_IDENTIFIER = /^[a-zA-Z0-9._-]{1,200}$/;
 const SAFE_DATANODE = /^ia\d+\.us\.archive\.org$/i;
 
+export function isFastStartArchiveFileName(fileName) {
+  const name = String(fileName || '').split(/[?#]/, 1)[0];
+  return /\.ia\.mp4$/i.test(name) || /_512kb\.mp4$/i.test(name);
+}
+
+export function getFailoverResumeTime(time, duration) {
+  const position = Number(time);
+  if (!Number.isFinite(position) || position <= 0) return 0;
+  const length = Number(duration);
+  return Number.isFinite(length) && length > 0 ? Math.min(position, Math.max(0, length - 1)) : position;
+}
+
 export function getArchiveItemIdentifier(source) {
   try {
     const url = new URL(source);
