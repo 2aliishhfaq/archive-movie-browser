@@ -14,9 +14,10 @@ function makeBytes(start, length) {
   return bytes;
 }
 
-function setup({ ignoreRange = false } = {}) {
+function setup({ ignoreRange = false, failFirstBlock = false } = {}) {
   const entries = new Map();
   const upstreamCalls = [];
+  let cacheBlockCalls = 0;
   globalThis.caches = { default: {
     async match(key) {
       const response = entries.get(key.url);
@@ -56,23 +57,15 @@ function setup({ ignoreRange = false } = {}) {
       ETag: '"fmp4-test-v1"'
     } });
   };
+  const cacheWrites = [];
   const ctx = {
+    waitUntil(promise) { cacheWrites.push(promise); },
     exports: {
       Fmp4RangeCache: {
         async fetch(request) {
-          const key = request.url;
-          const existing = entries.get(key);
-          if (existing) {
-            const bytes = await existing.clone().arrayBuffer();
-            return new Response(bytes, { status: 200, headers: { ...Object.fromEntries(existing.headers), 'CF-Cache-Status': 'HIT' } });
-          }
-          const fresh = await createFmp4CacheBlock(request);
-          if (fresh.status === 200) {
-            const bytes = await fresh.arrayBuffer();
-            entries.set(key, new Response(bytes, { status: 200, headers: fresh.headers }));
-            return new Response(bytes, { status: 200, headers: { ...Object.fromEntries(fresh.headers), 'CF-Cache-Status': 'MISS' } });
-          }
-          return fresh;
+          cacheBlockCalls += 1;
+          if (failFirstBlock && cacheBlockCalls === 1) return new Response('temporary upstream failure', { status: 502 });
+          return createFmp4CacheBlock(request, ctx);
         }
       }
     }
@@ -81,10 +74,22 @@ function setup({ ignoreRange = false } = {}) {
     const headers = range ? { Range: range } : {};
     return worker.fetch(new Request(PROXY_URL, { method, headers }), {}, ctx);
   }
-  async function flushCache() {}
+  async function flushCache() { await Promise.all(cacheWrites); }
   function restore() { globalThis.fetch = originalFetch; delete globalThis.caches; }
-  return { request, upstreamCalls, entries, flushCache, restore };
+  return { request, upstreamCalls, entries, flushCache, restore, get cacheBlockCalls() { return cacheBlockCalls; } };
 }
+
+test('retries one transient cache-block 502 and still serves the exact requested range', async () => {
+  const env = setup({ failFirstBlock: true });
+  try {
+    const response = await env.request('bytes=200-239');
+    assert.equal(response.status, 206);
+    assert.equal(response.headers.get('Content-Range'), 'bytes 200-239/' + TOTAL);
+    assert.deepEqual(new Uint8Array(await response.arrayBuffer()), makeBytes(200, 40));
+    assert.equal(env.cacheBlockCalls, 2, 'one transient cache-block failure should trigger exactly one retry');
+    assert.equal(env.upstreamCalls.length, 1, 'retry must not issue duplicate origin requests when first failure is transient');
+  } finally { env.restore(); }
+});
 
 test('returns exact 206 bytes while caching the 1 MiB startup MP4 block', async () => {
   const env = setup();
