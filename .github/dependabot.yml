@@ -14,11 +14,6 @@ updates:
       # One PR for every other routine bump; majors come separately so they can be read properly
       minor-and-patch:
         update-types: [minor, patch]
-    ignore:
-      # Tailwind 4 is a migration (its PostCSS plugin moved to @tailwindcss/postcss and the
-      # config format changed), not a version bump. Remove this once someone does that work.
-      - dependency-name: tailwindcss
-        update-types: ["version-update:semver-major"]
   - package-ecosystem: npm
     directory: /mcp
     schedule:
