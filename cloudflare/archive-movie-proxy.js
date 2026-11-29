@@ -346,6 +346,9 @@ const FMP4_FIRST_CHUNK_BYTES = 1 * 1024 * 1024;
 const FMP4_RANGE_CHUNK_BYTES = 8 * 1024 * 1024;
 const FMP4_RANGE_CACHE_TTL = 3600;
 const FMP4_MAX_CACHEABLE_RANGE_BYTES = 32 * 1024 * 1024;
+// Cache API handles cross-request persistence; this short-lived map collapses simultaneous
+// misses inside one Worker isolate so a burst for the same movie/block makes one subrequest.
+const inFlightFmp4Blocks = new Map();
 
 function isAllowedArchiveUrl(value) {
   try {
@@ -634,7 +637,7 @@ export async function createFmp4CacheBlock(request) {
   return new Response(upstream.body, { status: 200, headers });
 }
 
-async function loadFmp4RangeBlock(request, target, ctx, chunkStart) {
+async function fetchFmp4RangeBlock(request, target, ctx, chunkStart) {
   try {
     const blockUrl = new URL("/__fmp4_cache_block_v3", request.url);
     blockUrl.searchParams.set("url", target.toString());
@@ -658,6 +661,20 @@ async function loadFmp4RangeBlock(request, target, ctx, chunkStart) {
       cacheStatus: response.headers.get("CF-Cache-Status") === "HIT" ? "HIT" : "MISS"
     };
   } catch { return null; }
+}
+
+async function loadFmp4RangeBlock(request, target, ctx, chunkStart) {
+  const key = target.toString() + "|" + chunkStart;
+  const existing = inFlightFmp4Blocks.get(key);
+  if (existing) return existing;
+
+  const pending = fetchFmp4RangeBlock(request, target, ctx, chunkStart);
+  inFlightFmp4Blocks.set(key, pending);
+  try {
+    return await pending;
+  } finally {
+    if (inFlightFmp4Blocks.get(key) === pending) inFlightFmp4Blocks.delete(key);
+  }
 }
 
 function fmp4RangeBody(request, target, ctx, firstBlock, start, end) {
