@@ -9,23 +9,9 @@
   "workers_dev": true,
   "observability": {
     "enabled": true,
-    "head_sampling_rate": 1
+    "head_sampling_rate": 0.1
   },
   "cache": {
     "enabled": true
-  },
-  "exports": {
-    "default": {
-      "type": "worker",
-      "cache": {
-        "enabled": false
-      }
-    },
-    "Fmp4RangeCache": {
-      "type": "worker",
-      "cache": {
-        "enabled": true
-      }
-    }
   }
 }
