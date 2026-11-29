@@ -21,7 +21,9 @@ async function supportsByteRanges(url) {
       cache: 'no-store',
       signal: controller.signal
     });
-    return response.status === 206 && /^bytes 0-0\\/\\d+$/i.test(response.headers.get('Content-Range') || '');
+    const contentRange = response.headers.get('Content-Range') || '';
+    const total = Number(contentRange.slice('bytes 0-0/'.length));
+    return response.status === 206 && contentRange.startsWith('bytes 0-0/') && Number.isSafeInteger(total) && total > 0;
   } catch {
     return false;
   } finally {
