@@ -1,7 +1,7 @@
 import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { getArchiveStreamUrl } from './services/archiveStream.js';
 import { HLS_PLAYBACK_CONFIG } from './services/hlsPlayback.js';
-import { getHlsRecoveryAction, getNativeHlsRecoveryAction, HLS_RECOVERY_LIMITS } from './services/hlsRecovery.js';
+import { createHlsRecoveryController, getNativeHlsRecoveryAction, HLS_RECOVERY_LIMITS } from './services/hlsRecovery.js';
 import { CATALOG_EDGE_URL, MOVIE_CHANGE_KEY, fetchCategoryOptions } from './services/catalogClient.js';
 import { buildArchivePlaybackSources, getArchiveItemFileName, getArchiveItemIdentifier, getArchiveVideoCandidates, groupArchiveSeasons, getFailoverResumeTime, isFastStartArchiveFileName } from './services/archivePlayback.js';
 
@@ -133,28 +133,19 @@ function HlsVideoPlayer({ source, poster, onPlaybackError }) {
     const video = videoRef.current;
     if (!video) return undefined;
     let hls = null;
-    let HlsClass = null;
+    let hlsRecovery = null;
     let active = true;
     isNativeHlsRef.current = false;
-    let networkRetries = 0;
-    let mediaRecoveries = 0;
-    let retryTimer = null;
-    let offlineTimer = null;
     let nativeRetryTimer = null;
     let nativeOfflineTimer = null;
     let nativeRecoveryAttempts = 0;
     let nativeMetadataHandler = null;
-    let waitingForOnline = false;
     let hasReportedPlaybackError = false;
     const proxyUrl = CATALOG_EDGE_URL + '/hls?url=' + encodeURIComponent(source);
 
     const clearRecoveryTimers = () => {
-      if (retryTimer !== null) window.clearTimeout(retryTimer);
-      if (offlineTimer !== null) window.clearTimeout(offlineTimer);
       if (nativeRetryTimer !== null) window.clearTimeout(nativeRetryTimer);
       if (nativeOfflineTimer !== null) window.clearTimeout(nativeOfflineTimer);
-      retryTimer = null;
-      offlineTimer = null;
       nativeRetryTimer = null;
       nativeOfflineTimer = null;
       if (nativeMetadataHandler) video.removeEventListener('loadedmetadata', nativeMetadataHandler);
@@ -164,33 +155,9 @@ function HlsVideoPlayer({ source, poster, onPlaybackError }) {
       if (!active || hasReportedPlaybackError) return;
       hasReportedPlaybackError = true;
       clearRecoveryTimers();
-      window.removeEventListener('online', handleOnline);
+      hlsRecovery?.cleanup();
       window.removeEventListener('online', recoverNativePlayback);
       errorCallbackRef.current?.();
-    };
-    const retryNetwork = () => {
-      if (!active || !hls) return;
-      if (navigator.onLine === false) {
-        waitForOnline();
-        return;
-      }
-      waitingForOnline = false;
-      if (offlineTimer !== null) window.clearTimeout(offlineTimer);
-      offlineTimer = null;
-      try { hls.startLoad(); }
-      catch { reportPlaybackError(); }
-    };
-    const waitForOnline = () => {
-      if (!active || waitingForOnline) return;
-      waitingForOnline = true;
-      if (offlineTimer !== null) window.clearTimeout(offlineTimer);
-      offlineTimer = window.setTimeout(() => {
-        offlineTimer = null;
-        reportPlaybackError();
-      }, HLS_RECOVERY_LIMITS.offlineWaitMs);
-    };
-    const handleOnline = () => {
-      if (waitingForOnline) retryNetwork();
     };
     const recoverNativePlayback = () => {
       if (!active || !isNativeHlsRef.current) return;
@@ -229,43 +196,7 @@ function HlsVideoPlayer({ source, poster, onPlaybackError }) {
       }
       reportPlaybackError();
     };
-    const handleHlsError = (_event, data) => {
-      if (!active || !data?.fatal) return;
-      const action = getHlsRecoveryAction({
-        fatal: data.fatal,
-        type: data.type,
-        networkErrorType: HlsClass.ErrorTypes.NETWORK_ERROR,
-        mediaErrorType: HlsClass.ErrorTypes.MEDIA_ERROR,
-        responseCode: data.response?.code,
-        online: navigator.onLine !== false,
-        networkRetries,
-        mediaRecoveries,
-      });
 
-      if (action === 'ignore') return;
-      if (action === 'recover-media') {
-        mediaRecoveries += 1;
-        try { hls.recoverMediaError(); }
-        catch { reportPlaybackError(); }
-        return;
-      }
-      if (action === 'wait-online') {
-        networkRetries += 1;
-        waitForOnline();
-        return;
-      }
-      if (action === 'retry-network') {
-        const delay = HLS_RECOVERY_LIMITS.retryDelaysMs[networkRetries];
-        networkRetries += 1;
-        if (retryTimer !== null) window.clearTimeout(retryTimer);
-        retryTimer = window.setTimeout(() => {
-          retryTimer = null;
-          retryNetwork();
-        }, delay);
-        return;
-      }
-      reportPlaybackError();
-    };
 
     const startPlayback = async () => {
       // Safari and some TV browsers have native HLS decoders.
@@ -279,18 +210,25 @@ function HlsVideoPlayer({ source, poster, onPlaybackError }) {
 
       const Hls = await loadHlsJs();
       if (!active) return;
-      HlsClass = Hls;
       if (!Hls.isSupported()) {
         reportPlaybackError();
         return;
       }
 
       hls = new Hls(HLS_PLAYBACK_CONFIG);
-      hls.on(Hls.Events.ERROR, handleHlsError);
+      hlsRecovery = createHlsRecoveryController({
+        hls,
+        networkErrorType: Hls.ErrorTypes.NETWORK_ERROR,
+        mediaErrorType: Hls.ErrorTypes.MEDIA_ERROR,
+        isOnline: () => navigator.onLine !== false,
+        onFallback: reportPlaybackError,
+        addOnlineListener: listener => window.addEventListener('online', listener),
+        removeOnlineListener: listener => window.removeEventListener('online', listener),
+      });
+      hls.on(Hls.Events.ERROR, (_event, data) => hlsRecovery?.handleError(data));
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
         if (active) video.play().catch(() => {});
       });
-      window.addEventListener('online', handleOnline);
       hls.loadSource(proxyUrl);
       hls.attachMedia(video);
     };
@@ -303,7 +241,7 @@ function HlsVideoPlayer({ source, poster, onPlaybackError }) {
       video.removeEventListener('error', handleNativeVideoError);
       window.removeEventListener('online', recoverNativePlayback);
       clearRecoveryTimers();
-      window.removeEventListener('online', handleOnline);
+      hlsRecovery?.cleanup();
       if (hls) hls.destroy();
       video.pause();
       video.removeAttribute('src');
