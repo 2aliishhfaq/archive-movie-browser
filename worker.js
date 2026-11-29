@@ -3,7 +3,6 @@
 import archiveList from './api/archive-list.js';
 import sitemap from './api/sitemap.js';
 import subtitles from './api/subtitles.js';
-import tmdb from './api/tmdb.js';
 import tv from './api/tv.js';
 import halloween from './api/halloween.js';
 import { POST as event } from './api/event.js';
@@ -70,7 +69,6 @@ const API = {
   'archive-list': node(archiveList),
   sitemap: node(sitemap),
   subtitles: node(subtitles),
-  tmdb: node(tmdb),
   tv: node(tv),
   halloween: node(halloween),
   event: web(event, 'POST'),
@@ -83,7 +81,7 @@ const API = {
 const posterOf = (films) => {
   for (const film of films) {
     const entry = posterIndex.films[film];
-    if (entry?.p && !isForbidden({ title: entry.t })) return `https://image.tmdb.org/t/p/w500${entry.p}`;
+    if (entry?.p && !isForbidden({ title: entry.t })) return `https://archive.org/services/img/${encodeURIComponent(film)}`;
   }
   return null;
 };
