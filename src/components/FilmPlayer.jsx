@@ -5,8 +5,41 @@ import { playableFiles, videoUrl, shortcutFor, resumeTime, rememberPosition, rea
 import { track, screenType } from '../services/analytics';
 import useWatchReport from '../hooks/useWatchReport';
 import useSubtitles, { SubtitleTracks, subtitleNote } from '../hooks/useSubtitles';
+import { ARCHIVE_STREAM_PROXY, getArchiveStreamUrl } from '../services/archiveStream';
 
 
+// HTML5 playback needs byte-range support for large Archive files. Probe one byte first;
+// cancel the response immediately so a server that ignores Range cannot trigger a 1 GB download.
+async function supportsByteRanges(url) {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 10000);
+  let response;
+  try {
+    response = await fetch(url, {
+      method: 'GET',
+      headers: { Range: 'bytes=0-0' },
+      cache: 'no-store',
+      signal: controller.signal
+    });
+    const contentRange = response.headers.get('Content-Range') || '';
+    const total = Number(contentRange.slice('bytes 0-0/'.length));
+    return response.status === 206 && contentRange.startsWith('bytes 0-0/') && Number.isSafeInteger(total) && total > 0;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timeout);
+    try { await response?.body?.cancel(); } catch { /* The probe body is intentionally discarded. */ }
+  }
+}
+
+async function findRangeCapableSource(source) {
+  const proxy = getArchiveStreamUrl(source);
+  const candidates = proxy === source ? [source] : [proxy, source];
+  for (const candidate of candidates) {
+    if (await supportsByteRanges(candidate)) return candidate;
+  }
+  return null;
+}
 const clock = (seconds) => {
   const s = Math.floor(seconds);
   const pad = (n) => String(n).padStart(2, '0');
@@ -24,6 +57,8 @@ export default function FilmPlayer({ movie, files }) {
   const [hover, setHover] = useState(null); // { x (0..1), seconds } while the pointer is on the scrub strip
   const videoRef = useRef(null);
   const queue = useRef([]); // files still to try, best first, after the one playing
+  const directSource = useRef(null); // direct Archive URL used if the edge proxy cannot stream this file
+  const selectionToken = useRef(0); // ignore stale range probes after the film changes
   const lastSaved = useRef(0);
   const watched = useRef({ seconds: 0, lastTick: 0, reported: false, reached: new Set() });
   const subtitlesOn = () => ([...(videoRef.current?.textTracks || [])].some(t => t.mode === 'showing') ? { subs: true } : {});
@@ -39,8 +74,26 @@ export default function FilmPlayer({ movie, files }) {
     }
   }, [source, movie.identifier]);
 
+  const tryCandidate = async (candidate, token) => {
+    if (!candidate) { directSource.current = null; setSource(null); return; }
+    const selected = await findRangeCapableSource(candidate);
+    if (token !== selectionToken.current) return;
+    if (selected) {
+      const proxy = getArchiveStreamUrl(candidate);
+      directSource.current = selected === proxy && proxy !== candidate ? candidate : null;
+      setSource(selected);
+      return;
+    }
+    // Do not make the browser download a huge file when its origin ignores Range.
+    const next = queue.current.shift() || null;
+    if (next) return tryCandidate(next, token);
+    directSource.current = null;
+    setSource(null);
+  };
+
   useEffect(() => {
     let cancelled = false;
+    const token = ++selectionToken.current;
     setSource(undefined);
     archiveService.getMetadata(movie.identifier)
       .then(data => {
@@ -48,16 +101,32 @@ export default function FilmPlayer({ movie, files }) {
         const names = files || playableFiles(data.files).map(file => file.name);
         const [first, ...rest] = names.map(name => videoUrl(movie.identifier, name));
         queue.current = rest;
-        setSource(first || null);
         setFrames(previewFrames(movie.identifier, data.files));
+        if (first) void tryCandidate(first, token);
+        else setSource(null);
       })
       .catch(() => { if (!cancelled) setSource(null); });
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+      if (selectionToken.current === token) selectionToken.current += 1;
+    };
   }, [movie.identifier, files?.join('|')]);
 
-  // The file would not play, or played sound over a black picture (a codec the browser has
-  // no decoder for): the next file, or Archive.org's player when there is none left
-  const nextFile = () => { track('Copy failed', { film: movie.identifier }); setSource(queue.current.shift() || null); };
+  // Prefer the range-aware edge proxy for Archive MP4s. If that route fails for a particular
+  // item, retry the exact same file directly before abandoning it or trying another derivative.
+  // This keeps the optimization fail-open: a proxy outage cannot make a playable source fail.
+  const nextFile = () => {
+    const proxyPrefix = ARCHIVE_STREAM_PROXY + '/stream?';
+    if (typeof source === 'string' && source.startsWith(proxyPrefix) && directSource.current) {
+      const direct = directSource.current;
+      directSource.current = null;
+      setSource(direct);
+      return;
+    }
+    track('Copy failed', { film: movie.identifier });
+    const next = queue.current.shift() || null;
+    void tryCandidate(next, selectionToken.current);
+  };
 
   const loaded = () => {
     if (videoRef.current.videoWidth === 0) return nextFile();
@@ -162,6 +231,7 @@ export default function FilmPlayer({ movie, files }) {
       <video
         ref={videoRef}
         src={source}
+        preload="auto"
         controls
         autoPlay
         playsInline
