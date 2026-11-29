@@ -120,6 +120,23 @@ test('serves a second seek inside the same 1 MiB startup block from edge cache',
   } finally { env.restore(); }
 });
 
+test('collapses simultaneous cache misses for the same movie byte block into one Archive.org fetch', async () => {
+  const env = setup();
+  try {
+    const [first, second] = await Promise.all([
+      env.request('bytes=64-127'),
+      env.request('bytes=128-191')
+    ]);
+    assert.equal(first.status, 206);
+    assert.equal(second.status, 206);
+    assert.deepEqual(new Uint8Array(await first.arrayBuffer()), makeBytes(64, 64));
+    assert.deepEqual(new Uint8Array(await second.arrayBuffer()), makeBytes(128, 64));
+    await env.flushCache();
+    assert.equal(env.upstreamCalls.length, 1, 'concurrent requests must share one in-flight Archive.org block fetch');
+    assert.equal(env.upstreamCalls[0].range, 'bytes=0-' + (FIRST_CHUNK - 1));
+  } finally { env.restore(); }
+});
+
 test('streams across the 1 MiB startup block into the following 8 MiB block without changing the requested range', async () => {
   const env = setup();
   try {
