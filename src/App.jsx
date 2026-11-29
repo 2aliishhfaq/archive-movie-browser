@@ -1,12 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { getArchiveStreamUrl, isFmp4FileName } from './services/archiveStream.js';
 import { normalizeMovieCategories } from './services/movieCategories.js';
-import { readCachedCatalogue, writeCachedCatalogue, readCachedCategories, writeCachedCategories } from './services/catalogueResilience.js';
-import { normalizeEpisodeLinks, parseEpisodeLinksJson } from './services/episodeLinks.js';
 
 const imageFallback = 'https://placehold.co/480x720/171717/f5f5f5?text=No+Poster';
 const INSTALL_CHECK_INTERVAL = 24 * 60 * 60 * 1000;
-const EMPTY_EPISODE_JSON = JSON.stringify([{ label: 'Episode 1', url: '' }], null, 2);
 
 function getDownloadUrl(source, movieTitle, directArchive = false) {
   try {
@@ -64,7 +61,7 @@ function announceMovieChange() {
 }
 
 async function fetchCategoryOptions(signal) {
-  // The Worker checks the authoritative sync version, then serves the matching
+  // The Worker checks the authoritative mutation version, then serves the matching
   // long-lived edge entry. This avoids a Vercel/Redis round trip on routine page loads.
   try {
     const response = await fetch(CATALOG_EDGE_URL + '/catalog?categories=1', {
@@ -73,32 +70,28 @@ async function fetchCategoryOptions(signal) {
     });
     if (response.ok) {
       const data = await response.json();
-      const categories = normalizeMovieCategories(data.categories);
-      writeCachedCategories(categories);
-      return categories;
+      return normalizeMovieCategories(data.categories);
     }
   } catch (error) {
     if (signal?.aborted) throw error;
   }
 
-  // Direct API is a resilience fallback; Vercel's CDN shields Redis during Worker quota outages.
+  // Direct API is a resilience fallback only; its own Redis cache remains versioned.
   try {
-    const response = await fetch('/api/movies?categories=1&edgeCache=1', {
+    const response = await fetch('/api/movies?categories=1', {
       headers: { Accept: 'application/json' },
-      cache: 'default',
+      cache: 'no-store',
       signal,
     });
     if (response.ok) {
       const data = await response.json();
-      const categories = normalizeMovieCategories(data.categories);
-      writeCachedCategories(categories);
-      return categories;
+      return normalizeMovieCategories(data.categories);
     }
   } catch (error) {
     if (signal?.aborted) throw error;
   }
 
-  return readCachedCategories();
+  return [];
 }
 
 function makeArchiveDownloadUrl(identifier, filename) {
@@ -147,7 +140,6 @@ function loadHlsJs() {
 function HlsVideoPlayer({ source, poster, onPlaybackError }) {
   const videoRef = useRef(null);
   const errorCallbackRef = useRef(onPlaybackError);
-  const [directArchive, setDirectArchive] = useState(false);
   errorCallbackRef.current = onPlaybackError;
 
   useEffect(() => {
@@ -155,137 +147,58 @@ function HlsVideoPlayer({ source, poster, onPlaybackError }) {
     if (!video) return undefined;
     let hls = null;
     let active = true;
-    const workerUrl = CATALOG_EDGE_URL + '/hls?url=' + encodeURIComponent(source);
-    const playbackUrl = directArchive ? source : workerUrl;
-    const failed = () => {
-      if (!active) return;
-      if (!directArchive) {
-        setDirectArchive(true);
+    const proxyUrl = CATALOG_EDGE_URL + '/hls?url=' + encodeURIComponent(source);
+
+    const startPlayback = async () => {
+      // Safari and some TV browsers have native HLS decoders.
+      if (video.canPlayType('application/vnd.apple.mpegurl')) {
+        video.src = proxyUrl;
+        video.load();
+        video.play().catch(() => {});
         return;
       }
-      errorCallbackRef.current?.();
+
+      const Hls = await loadHlsJs();
+      if (!active) return;
+      if (!Hls.isSupported()) {
+        errorCallbackRef.current?.();
+        return;
+      }
+
+      hls = new Hls({
+        enableWorker: true,
+        lowLatencyMode: false,
+        capLevelToPlayerSize: true,
+        maxBufferLength: 30,
+        maxMaxBufferLength: 60,
+        backBufferLength: 30,
+      });
+      hls.on(Hls.Events.ERROR, (_event, data) => {
+        if (data?.fatal) errorCallbackRef.current?.();
+      });
+      hls.on(Hls.Events.MANIFEST_PARSED, () => {
+        video.play().catch(() => {});
+      });
+      hls.loadSource(proxyUrl);
+      hls.attachMedia(video);
     };
 
-    if (video.canPlayType('application/vnd.apple.mpegurl')) {
-      video.src = playbackUrl;
-      video.onerror = failed;
-      video.load();
-      video.play().catch(() => {});
-    } else {
-      loadHlsJs().then(Hls => {
-        if (!active) return;
-        if (!Hls.isSupported()) { failed(); return; }
-        hls = new Hls({
-          enableWorker: true,
-          lowLatencyMode: false,
-          capLevelToPlayerSize: true,
-          maxBufferLength: 30,
-          maxMaxBufferLength: 60,
-          backBufferLength: 30,
-        });
-        hls.on(Hls.Events.ERROR, (_event, data) => {
-          if (data?.fatal) failed();
-        });
-        hls.on(Hls.Events.MANIFEST_PARSED, () => video.play().catch(() => {}));
-        hls.loadSource(playbackUrl);
-        hls.attachMedia(video);
-      }).catch(() => { if (active) failed(); });
-    }
+    startPlayback().catch(() => {
+      if (active) errorCallbackRef.current?.();
+    });
 
     return () => {
       active = false;
-      video.onerror = null;
       if (hls) hls.destroy();
       video.pause();
       video.removeAttribute('src');
       video.load();
     };
-  }, [source, directArchive]);
+  }, [source]);
 
-  return <video ref={videoRef} controls autoPlay playsInline preload="auto" poster={poster || undefined} />;
+  return <video ref={videoRef} controls autoPlay playsInline preload="auto" poster={poster || undefined}
+    onError={() => errorCallbackRef.current?.()} />;
 }
-
-async function supportsArchiveByteRanges(url) {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 10000);
-  let response;
-  try {
-    response = await fetch(url, {
-      method: 'GET',
-      headers: { Range: 'bytes=0-1048575' },
-      cache: 'no-store',
-      signal: controller.signal,
-    });
-    const contentRange = response.headers.get('Content-Range') || '';
-    const [range, totalText] = contentRange.split('/');
-    const end = Number(range?.slice('bytes 0-'.length));
-    const total = Number(totalText);
-    return response.status === 206 && range?.startsWith('bytes 0-') &&
-      Number.isSafeInteger(end) && end >= 0 && Number.isSafeInteger(total) && total > end;
-  } catch {
-    return false;
-  } finally {
-    clearTimeout(timeout);
-    try { await response?.body?.cancel(); } catch { /* The probe body is intentionally discarded. */ }
-  }
-}
-function ArchiveVideoPlayer({ source, poster, onPlaybackError }) {
-  const videoRef = useRef(null);
-  const [directArchive, setDirectArchive] = useState(false);
-  const [rangeReady, setRangeReady] = useState(false);
-  const resumeAt = useRef(0);
-  const errorCallbackRef = useRef(onPlaybackError);
-  errorCallbackRef.current = onPlaybackError;
-  const proxySource = getArchiveStreamUrl(source);
-
-  // Archive.org sometimes ignores Range and answers 200 with a multi-GB body. Do not
-  // attach that source to <video>: probe the proxy, then the origin, before HTML5 loads it.
-  useEffect(() => {
-    let active = true;
-    (async () => {
-      if (proxySource !== source && await supportsArchiveByteRanges(proxySource)) {
-        if (active) { setDirectArchive(false); setRangeReady(true); }
-        return;
-      }
-      if (await supportsArchiveByteRanges(source)) {
-        if (active) { setDirectArchive(true); setRangeReady(true); }
-        return;
-      }
-      if (active) errorCallbackRef.current?.();
-    })();
-    return () => { active = false; };
-  }, [proxySource, source]);
-
-  useEffect(() => {
-    if (directArchive) videoRef.current?.load();
-  }, [directArchive, rangeReady]);
-
-  const restorePlayback = () => {
-    const video = videoRef.current;
-    if (!video) return;
-    if (resumeAt.current > 0 && Number.isFinite(video.duration)) {
-      video.currentTime = Math.min(resumeAt.current, Math.max(0, video.duration - 1));
-    }
-    video.play().catch(() => {});
-  };
-
-  const handleError = () => {
-    if (!directArchive && proxySource !== source) {
-      resumeAt.current = videoRef.current?.currentTime || 0;
-      setDirectArchive(true);
-      return;
-    }
-    errorCallbackRef.current?.();
-  };
-
-  if (!rangeReady) return <div className="player-loading" role="status"><span className="player-spinner" /><strong>Checking video stream…</strong><small>Preparing a range-supported source</small></div>;
-
-  return <video ref={videoRef} controls autoPlay playsInline preload="auto" poster={poster || undefined} onError={handleError} onLoadedMetadata={restorePlayback}>
-    <source src={directArchive ? source : proxySource} type="video/mp4" />
-    <a href={source}>Open video source</a>
-  </video>;
-}
-
 
 function getArchiveItemIdentifier(source) {
   try {
@@ -431,42 +344,28 @@ async function fetchCatalogData(searchParams) {
       signal: AbortSignal.timeout(7000),
     });
     if (response.ok) {
-      const data = await response.json();
-      writeCachedCatalogue(searchParams, data);
       return {
-        data,
+        data: await response.json(),
         cache: response.headers.get('X-Cache') || response.headers.get('X-Edge-Cache') || 'EDGE',
       };
     }
   } catch { /* Cloudflare quota/network failures fall through to Vercel, then Archive.org. */ }
 
   try {
-    const directParams = new URLSearchParams(searchParams);
-    directParams.set('edgeCache', '1');
-    const response = await fetch('/api/movies?' + directParams.toString(), {
+    const response = await fetch('/api/movies' + (query ? '?' + query : ''), {
       headers: { Accept: 'application/json' },
       signal: AbortSignal.timeout(7000),
     });
     if (response.ok) {
       const data = await response.json();
-      const catalogue = data.movies ? { ...data, movies: data.movies.map(movie => ({ ...movie, direct_archive: true })) } : data;
-      writeCachedCatalogue(searchParams, catalogue);
       return {
-        data: catalogue,
+        data: data.movies ? { ...data, movies: data.movies.map(movie => ({ ...movie, direct_archive: true })) } : data,
         cache: 'VERCEL-DIRECT',
       };
     }
   } catch { /* Vercel Hobby limits/outages fall through to Archive.org. */ }
 
-  try {
-    const fallback = await fetchArchiveCatalog(searchParams);
-    writeCachedCatalogue(searchParams, fallback.data);
-    return fallback;
-  } catch (error) {
-    const stale = readCachedCatalogue(searchParams);
-    if (stale) return { data: stale, cache: 'LOCAL-STALE' };
-    throw error;
-  }
+  return fetchArchiveCatalog(searchParams);
 }
 
 function MovieBrowser() {
@@ -477,9 +376,6 @@ function MovieBrowser() {
   const [page, setPage] = useState(0);
   const [total, setTotal] = useState(0);
   const [selected, setSelected] = useState(null);
-  const [selectedEpisodeIndex, setSelectedEpisodeIndex] = useState(0);
-  const selectedEpisodes = useMemo(() => normalizeEpisodeLinks(selected), [selected]);
-  const selectedEpisode = selectedEpisodes[selectedEpisodeIndex] || selectedEpisodes[0] || null;
   const [playback, setPlayback] = useState({ status: 'idle', sources: [], index: 0 });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -624,7 +520,7 @@ function MovieBrowser() {
     setCategory(nextCategory);
   }
 
-  const archivePlayerUrl = selectedEpisode ? getArchiveEmbedUrl(selectedEpisode.url) : null;
+  const archivePlayerUrl = selected ? getArchiveEmbedUrl(selected.movie_link) : null;
   const activeVideoSource = playback.sources[playback.index] || null;
 
   useEffect(() => {
@@ -635,7 +531,7 @@ function MovieBrowser() {
     const controller = new AbortController();
     let active = true;
     setPlayback({ status: 'resolving', sources: [], index: 0 });
-    resolveArchivePlaybackSources(selectedEpisode?.url || selected.movie_link, controller.signal)
+    resolveArchivePlaybackSources(selected.movie_link, controller.signal)
       .then(sources => {
         if (!active) return;
         setPlayback(sources.length
@@ -649,7 +545,7 @@ function MovieBrowser() {
       active = false;
       controller.abort();
     };
-  }, [selected?.id, selectedEpisode?.url]);
+  }, [selected?.id, selected?.movie_link]);
 
   useEffect(() => {
     if (!selected) return undefined;
@@ -693,7 +589,7 @@ function MovieBrowser() {
       <div className="section-heading"><div><p className="eyebrow">THE COLLECTION</p><h2>{category || 'Browse films'}</h2></div><span className="count">{total.toLocaleString()} FILMS {cache ? '· CACHE ' + cache : ''}</span></div>
       {error && <div className="notice error">{error}. Please try again shortly.</div>}
       {loading ? <div className="grid">{Array.from({length:12},(_,i)=><div className="skeleton-card" key={i}/>)}</div>
-      : movies.length ? <div className="grid">{movies.map(movie=><button className="movie-card" key={movie.id} onClick={()=>{ setSelected(movie); setSelectedEpisodeIndex(0); }}>
+      : movies.length ? <div className="grid">{movies.map(movie=><button className="movie-card" key={movie.id} onClick={()=>setSelected(movie)}>
         <span className="poster-wrap"><img src={movie.poster || imageFallback} alt="" loading="lazy" onError={e=>{e.currentTarget.src=imageFallback}}/><span className="play-badge">▶</span></span>
         <span className="movie-meta"><strong>{movie.movie_name}</strong><small>{movie.category || 'UNCATEGORIZED'}</small></span>
       </button>)}</div>
@@ -718,7 +614,6 @@ function MovieBrowser() {
       <div className="player-modal-top player-modal-top-clean">
         <button className="close" onClick={()=>setSelected(null)} aria-label="Close player">×</button>
       </div>
-      {selectedEpisodes.length > 1 && <nav className="episode-tabs" aria-label="Choose episode">{selectedEpisodes.map((episode, index) => <button key={`${episode.url}-${index}`} type="button" className={'episode-tab' + (index === selectedEpisodeIndex ? ' active' : '')} aria-pressed={index === selectedEpisodeIndex} onClick={() => setSelectedEpisodeIndex(index)}>{episode.label}</button>)}</nav>}
       <div className="video-frame">
         {playback.status === 'idle' || playback.status === 'resolving'
           ? <div className="player-loading" role="status"><span className="player-spinner" /><strong>Preparing fast-start video…</strong><small>Finding the best browser-compatible Archive file</small></div>
@@ -726,13 +621,15 @@ function MovieBrowser() {
             ? isHlsSource(activeVideoSource)
               ? <HlsVideoPlayer key={activeVideoSource} source={activeVideoSource} poster={selected.poster}
                   onPlaybackError={() => setPlayback(current => ({ ...current, status: 'fallback', sources: [], index: 0 }))} />
-              : <ArchiveVideoPlayer key={activeVideoSource} source={activeVideoSource} poster={selected.poster}
-                  onPlaybackError={() => setPlayback(current => current.index + 1 < current.sources.length ? { ...current, index: current.index + 1 } : { ...current, status: 'fallback', sources: [], index: 0 })} />
+              : <video key={activeVideoSource} controls autoPlay playsInline crossOrigin="anonymous" preload="metadata" poster={selected.poster || undefined} onError={() => setPlayback(current => current.index + 1 < current.sources.length ? { ...current, index: current.index + 1 } : { ...current, status: 'fallback', sources: [], index: 0 })}>
+                  <source src={getArchiveStreamUrl(activeVideoSource)} type="video/mp4" />
+                  <a href={activeVideoSource}>Open video source</a>
+                </video>
             : archivePlayerUrl
               ? <iframe key={archivePlayerUrl} title={selected.movie_name + ' — Internet Archive fallback player'} src={archivePlayerUrl} width="640" height="480" allow="autoplay; fullscreen; picture-in-picture; encrypted-media" allowFullScreen loading="eager" referrerPolicy="strict-origin-when-cross-origin" />
-              : <div className="player-unavailable"><strong>No browser-compatible video file was found.</strong><a href={selectedEpisode?.url || selected.movie_link} target="_blank" rel="noreferrer">Open the Archive source</a></div>}
+              : <div className="player-unavailable"><strong>No browser-compatible video file was found.</strong><a href={selected.movie_link} target="_blank" rel="noreferrer">Open the Archive source</a></div>}
       </div>
-      <div className="player-info"><div><h2>{selected.movie_name}</h2></div><span className="download-caption">CLICK HERE TO DOWNLOAD DUAL AUDIO MOVIE (ENGLISH + HINDI)</span><a className="download-button" href={getDownloadUrl(selectedEpisode?.url || selected.movie_link, `${selected.movie_name} ${selectedEpisode?.label || ''}`, selected.direct_archive)} aria-label={'Download ' + selected.movie_name + ' ' + (selectedEpisode?.label || '')} download>DOWNLOAD {selectedEpisode?.label || 'NOW'} ↓</a></div>
+      <div className="player-info"><div><h2>{selected.movie_name}</h2></div><span className="download-caption">CLICK HERE TO DOWNLOAD DUAL AUDIO MOVIE (ENGLISH + HINDI)</span><a className="download-button" href={getDownloadUrl(selected.movie_link, selected.movie_name, selected.direct_archive)} aria-label={'Download ' + selected.movie_name} download>DOWNLOAD NOW ↓</a></div>
     </section></div>}
   </main>;
 }
@@ -748,54 +645,19 @@ function AdminPanel() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [result, setResult] = useState(null);
-  const [manualMovie, setManualMovie] = useState({ movie_name: '', category: '', poster: '', movie_links: EMPTY_EPISODE_JSON });
+  const [manualMovie, setManualMovie] = useState({ movie_name: '', category: '', poster: '', movie_link: '' });
   const [manualBusy, setManualBusy] = useState(false);
   const [manualMessage, setManualMessage] = useState('');
   const [adminMovies, setAdminMovies] = useState([]);
   const [editingId, setEditingId] = useState(null);
   const [adminLoading, setAdminLoading] = useState(false);
   const [availableCategories, setAvailableCategories] = useState([]);
-  const [cacheStatus, setCacheStatus] = useState(null);
-  const [syncBusy, setSyncBusy] = useState(false);
-  const [syncMessage, setSyncMessage] = useState('');
 
   useEffect(() => {
     const controller = new AbortController();
     fetchCategoryOptions(controller.signal).then(setAvailableCategories).catch(() => {});
     return () => controller.abort();
   }, []);
-
-  async function loadCacheStatus(authToken = token) {
-    if (!authToken.trim()) return;
-    try {
-      const response = await fetch('/api/movies?syncStatus=1', { headers: { Authorization: 'Bearer ' + authToken.trim() }, cache: 'no-store' });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || 'Could not load cache status.');
-      setCacheStatus(data);
-    } catch (err) { setSyncMessage(err.message || 'Cache status is unavailable.'); }
-  }
-
-  async function syncDatabase() {
-    if (syncBusy) return;
-    setSyncBusy(true);
-    setSyncMessage('');
-    try {
-      const response = await fetch('/api/movies', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token.trim() },
-        body: JSON.stringify({ action: 'syncDB' }),
-      });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || 'Database sync failed.');
-      setCacheStatus({ configured: true, active: true, pendingChanges: false, version: data.version, syncedAt: data.syncedAt, movieCount: data.movieCount, bytes: data.bytes });
-      setSyncMessage(`Sync successful — ${data.movieCount} movies are live; cleaned ${data.clearedLegacyKeys || 0} old cache keys. Edge caches refresh within 15 seconds.`);
-      announceMovieChange();
-      await fetchCategoryOptions().then(setAvailableCategories).catch(() => {});
-    } catch (err) {
-      setSyncMessage(err.message || 'Database sync failed. The previous cache remains active.');
-      await loadCacheStatus();
-    } finally { setSyncBusy(false); }
-  }
 
   async function loadAdminMovies(authToken = token) {
     if (!authToken.trim()) return;
@@ -818,7 +680,6 @@ function AdminPanel() {
         setToken(saved);
         setAuthorized(true);
         loadAdminMovies(saved);
-        loadCacheStatus(saved);
       })
       .catch(() => window.sessionStorage.removeItem('archive-admin-token'));
   }, []);
@@ -834,7 +695,6 @@ function AdminPanel() {
       window.sessionStorage.setItem('archive-admin-token', authToken);
       setAuthorized(true);
       await loadAdminMovies(authToken);
-      await loadCacheStatus(authToken);
     } catch (err) { setError(err.message || 'Could not verify password.'); }
     finally { setAuthBusy(false); }
   }
@@ -845,43 +705,40 @@ function AdminPanel() {
       const response = await fetch('/api/movies', { method: 'DELETE', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token.trim() }, body: JSON.stringify({ id }) });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || 'Delete failed.');
+      announceMovieChange();
       setAdminMovies(rows => rows.filter(movie => String(movie.id) !== String(id)));
-      setManualMessage('Movie deleted from Neon. The public catalogue stays on the previous cache until you run syncDB.');
-      await loadCacheStatus();
+      setManualMessage('Movie deleted from the catalogue.');
+      fetchCategoryOptions().then(setAvailableCategories).catch(() => {});
     } catch (err) { setError(err.message || 'Delete failed.'); }
   }
 
   function editMovie(movie) {
     setEditingId(movie.id);
-    setManualMovie({ movie_name: movie.movie_name || '', category: movie.category || '', poster: movie.poster || '', movie_links: JSON.stringify(normalizeEpisodeLinks(movie), null, 2) });
+    setManualMovie({ movie_name: movie.movie_name || '', category: movie.category || '', poster: movie.poster || '', movie_link: movie.movie_link || '' });
     document.getElementById('movie-editor')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
   }
 
   async function publishMovie(event) {
     event.preventDefault();
     setManualMessage('');
-    const parsedEpisodes = parseEpisodeLinksJson(manualMovie.movie_links);
-    if (!parsedEpisodes.ok) { setManualMessage(parsedEpisodes.error); return; }
     setManualBusy(true);
     try {
       const response = await fetch('/api/movies', {
         method: editingId ? 'PUT' : 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token.trim() },
-        body: JSON.stringify({ ...manualMovie, movie_links: parsedEpisodes.links, ...(editingId ? { id: editingId } : {}) }),
+        body: JSON.stringify(editingId ? { ...manualMovie, id: editingId } : manualMovie),
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || 'Could not save movie.');
       if (data.unchanged) {
         setManualMessage('No changes detected. The existing catalogue cache was kept.');
-        setManualMovie({ movie_name: '', category: '', poster: '', movie_links: EMPTY_EPISODE_JSON });
+        setManualMovie({ movie_name: '', category: '', poster: '', movie_link: '' });
         setEditingId(null);
         return;
       }
-      setManualMessage(editingId
-        ? 'Movie updated in Neon. The public catalogue stays unchanged until you run syncDB.'
-        : 'Movie saved in Neon. It will appear publicly after you run syncDB.');
-      await loadCacheStatus();
-      setManualMovie({ movie_name: '', category: '', poster: '', movie_links: EMPTY_EPISODE_JSON });
+      announceMovieChange();
+      setManualMessage(editingId ? 'Movie updated successfully.' : 'Movie published to the public catalogue.');
+      setManualMovie({ movie_name: '', category: '', poster: '', movie_link: '' });
       setEditingId(null);
       await Promise.all([
         loadAdminMovies(),
@@ -904,8 +761,8 @@ function AdminPanel() {
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || 'Import request failed.');
+      if (data.importedCount > 0) announceMovieChange();
       setResult(data);
-      await loadCacheStatus();
       await Promise.all([
         loadAdminMovies(),
         fetchCategoryOptions().then(setAvailableCategories),
@@ -947,30 +804,17 @@ function AdminPanel() {
         <p className="eyebrow">COLLECTION MANAGEMENT</p>
         <h1>Bring films<br/><em>into the archive.</em></h1>
         <p className="admin-copy">Search Internet Archive movie records and import playable files into your Neon catalog. Duplicate links and items without supported video files are skipped.</p>
-        <section className="dashboard-section" id="catalogue-cache">
-          <div className="dashboard-section-heading"><p className="eyebrow">PUBLIC CATALOGUE CACHE</p><h2>Database snapshot</h2><p>Movie edits and imports stay private to Neon until you run syncDB. Visitors continue seeing the last successful snapshot.</p></div>
-          <div className="admin-stats">
-            <div><strong>{cacheStatus?.active ? cacheStatus.movieCount : '—'}</strong><span>CACHED MOVIES</span></div>
-            <div><strong>{cacheStatus?.active ? 'ACTIVE' : cacheStatus?.snapshotMissing ? 'MISSING' : 'NOT SYNCED'}</strong><span>SNAPSHOT</span></div>
-            <div><strong>{cacheStatus ? (cacheStatus.pendingChanges ? 'YES' : 'NO') : '—'}</strong><span>PENDING CHANGES</span></div>
-          </div>
-          <p className="admin-security">{cacheStatus?.snapshotMissing ? 'The last snapshot is missing from Redis. Run syncDB to rebuild it; public requests are protected from showing unsynced Neon changes.' : cacheStatus?.syncedAt ? 'Last successful sync: ' + new Date(cacheStatus.syncedAt).toLocaleString() : 'No manual snapshot has been created yet. Run the first sync to publish the current Neon catalogue.'}</p>
-          {cacheStatus?.bytes ? <p className="admin-security">Snapshot size: {(cacheStatus.bytes / 1024).toFixed(1)} KB · Version {cacheStatus.version}</p> : null}
-          <button className="admin-submit" type="button" onClick={syncDatabase} disabled={syncBusy}>{syncBusy ? 'SYNCING DATABASE…' : '↻ syncDB'}</button>
-          {syncMessage && <div className="admin-message" role="status">{syncMessage}</div>}
-        </section>
         <section className="dashboard-section" id="movie-editor">
-          <div className="dashboard-section-heading"><p className="eyebrow">YOUR MOVIE LIBRARY</p><h2>{editingId ? 'Edit movie' : 'Add your own movie'}</h2><p>Add one or more Internet Archive episode URLs in the JSON array. Every playable file is verified before the poster is published to the public catalog.</p></div>
+          <div className="dashboard-section-heading"><p className="eyebrow">YOUR MOVIE LIBRARY</p><h2>{editingId ? 'Edit movie' : 'Add your own movie'}</h2><p>Paste an Internet Archive video URL. Published movies appear in the public catalog.</p></div>
           <form className="admin-form" onSubmit={publishMovie}>
             <label>MOVIE TITLE<input value={manualMovie.movie_name} onChange={e => setManualMovie({...manualMovie, movie_name:e.target.value})} placeholder="Movie title" maxLength={240} required /></label>
             <div className="admin-fields">
               <label>CATEGORY<input list="reelbox-category-options" value={manualMovie.category} onChange={e => setManualMovie({...manualMovie, category:e.target.value})} placeholder="e.g. Action, Romantic, Animation, Kids Cartoon" maxLength={100} /></label>
               <label>POSTER IMAGE URL<input value={manualMovie.poster} onChange={e => setManualMovie({...manualMovie, poster:e.target.value})} placeholder="https://..." type="url" /></label>
             </div>
-            <label>EPISODE LINKS — JSON ARRAY<textarea className="episode-json-input" value={manualMovie.movie_links} onChange={e => setManualMovie({...manualMovie, movie_links:e.target.value})} spellCheck="false" rows={8} required aria-describedby="episode-json-help" /></label>
-            <p id="episode-json-help" className="admin-security">Har episode ka label aur Archive.org URL isi aik box mein dein. Har URL metadata se verify hoga; maximum 100 episodes.</p>
+            <label>INTERNET ARCHIVE VIDEO URL<input value={manualMovie.movie_link} onChange={e => setManualMovie({...manualMovie, movie_link:e.target.value})} placeholder="https://archive.org/download/..." type="url" required /></label>
             <button className="admin-submit" type="submit" disabled={manualBusy}>{manualBusy ? 'SAVING…' : editingId ? 'SAVE MOVIE CHANGES ↗' : 'PUBLISH TO USER CATALOG ↗'}</button>
-            {editingId && <button className="admin-clear" type="button" onClick={() => { setEditingId(null); setManualMovie({ movie_name: '', category: '', poster: '', movie_links: EMPTY_EPISODE_JSON }); }}>CANCEL EDIT</button>}
+            {editingId && <button className="admin-clear" type="button" onClick={() => { setEditingId(null); setManualMovie({ movie_name: '', category: '', poster: '', movie_link: '' }); }}>CANCEL EDIT</button>}
           </form>
           {manualMessage && <div className="admin-message" role="status">{manualMessage}</div>}
         </section>
