@@ -1,5 +1,6 @@
 import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { getArchiveStreamUrl } from './services/archiveStream.js';
+import { HLS_PLAYBACK_CONFIG } from './services/hlsPlayback.js';
 import { CATALOG_EDGE_URL, MOVIE_CHANGE_KEY, fetchCategoryOptions } from './services/catalogClient.js';
 import { buildArchivePlaybackSources, getArchiveItemFileName, getArchiveItemIdentifier, getArchiveVideoCandidates, groupArchiveSeasons, getFailoverResumeTime, isFastStartArchiveFileName } from './services/archivePlayback.js';
 
@@ -116,6 +117,7 @@ function loadHlsJs() {
 function HlsVideoPlayer({ source, poster, onPlaybackError }) {
   const videoRef = useRef(null);
   const errorCallbackRef = useRef(onPlaybackError);
+  const hasReportedPlaybackErrorRef = useRef(false);
   errorCallbackRef.current = onPlaybackError;
 
   useEffect(() => {
@@ -123,6 +125,12 @@ function HlsVideoPlayer({ source, poster, onPlaybackError }) {
     if (!video) return undefined;
     let hls = null;
     let active = true;
+    hasReportedPlaybackErrorRef.current = false;
+    const reportPlaybackError = () => {
+      if (!active || hasReportedPlaybackErrorRef.current) return;
+      hasReportedPlaybackErrorRef.current = true;
+      errorCallbackRef.current?.();
+    };
     const proxyUrl = CATALOG_EDGE_URL + '/hls?url=' + encodeURIComponent(source);
 
     const startPlayback = async () => {
@@ -137,20 +145,13 @@ function HlsVideoPlayer({ source, poster, onPlaybackError }) {
       const Hls = await loadHlsJs();
       if (!active) return;
       if (!Hls.isSupported()) {
-        errorCallbackRef.current?.();
+        reportPlaybackError();
         return;
       }
 
-      hls = new Hls({
-        enableWorker: true,
-        lowLatencyMode: false,
-        capLevelToPlayerSize: true,
-        maxBufferLength: 30,
-        maxMaxBufferLength: 60,
-        backBufferLength: 30,
-      });
+      hls = new Hls(HLS_PLAYBACK_CONFIG);
       hls.on(Hls.Events.ERROR, (_event, data) => {
-        if (data?.fatal) errorCallbackRef.current?.();
+        if (data?.fatal) reportPlaybackError();
       });
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
         video.play().catch(() => {});
@@ -159,9 +160,7 @@ function HlsVideoPlayer({ source, poster, onPlaybackError }) {
       hls.attachMedia(video);
     };
 
-    startPlayback().catch(() => {
-      if (active) errorCallbackRef.current?.();
-    });
+    startPlayback().catch(reportPlaybackError);
 
     return () => {
       active = false;
@@ -172,8 +171,12 @@ function HlsVideoPlayer({ source, poster, onPlaybackError }) {
     };
   }, [source]);
 
-  return <video ref={videoRef} controls autoPlay playsInline preload="auto" poster={poster || undefined}
-    onError={() => errorCallbackRef.current?.()} />;
+  return <video ref={videoRef} controls autoPlay playsInline preload="metadata" poster={poster || undefined}
+    onError={() => {
+      if (hasReportedPlaybackErrorRef.current) return;
+      hasReportedPlaybackErrorRef.current = true;
+      errorCallbackRef.current?.();
+    }} />;
 }
 
 async function resolveArchivePlaybackSources(source, signal) {
