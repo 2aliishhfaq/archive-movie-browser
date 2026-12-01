@@ -1,5 +1,7 @@
 import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { getArchiveStreamUrl } from './services/archiveStream.js';
+import { readLocalStorage, writeLocalStorage, removeLocalStorage } from './services/safeStorage.js';
+import { normalizeCatalogData } from './services/catalogData.js';
 import { HLS_PLAYBACK_CONFIG } from './services/hlsPlayback.js';
 import { createHlsRecoveryController, getNativeHlsRecoveryAction, HLS_RECOVERY_LIMITS } from './services/hlsRecovery.js';
 import { CATALOG_EDGE_URL, MOVIE_CHANGE_KEY, fetchCategoryOptions } from './services/catalogClient.js';
@@ -417,7 +419,7 @@ async function fetchCatalogData(searchParams, signal) {
       signal: requestSignal(signal, 7000),
     });
     if (response.ok) {
-      return { data: await response.json() };
+      return { data: normalizeCatalogData(await response.json()) };
     }
   } catch (error) {
     if (signal?.aborted) throw error;
@@ -430,15 +432,15 @@ async function fetchCatalogData(searchParams, signal) {
       signal: requestSignal(signal, 7000),
     });
     if (response.ok) {
-      const data = await response.json();
-      return { data: data.movies ? { ...data, movies: data.movies.map(movie => ({ ...movie, direct_archive: true })) } : data };
+      return { data: normalizeCatalogData(await response.json(), { forceDirectArchive: true }) };
     }
   } catch (error) {
     if (signal?.aborted) throw error;
     /* Vercel Hobby limits/outages fall through to Archive.org. */
   }
 
-  return fetchArchiveCatalog(searchParams, signal);
+  const fallback = await fetchArchiveCatalog(searchParams, signal);
+  return { ...fallback, data: normalizeCatalogData(fallback.data) };
 }
 
 function MovieBrowser() {
@@ -521,7 +523,9 @@ function MovieBrowser() {
     const onStorage = event => {
       if (event.key === MOVIE_CHANGE_KEY) refreshAll();
     };
-    const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('reelbox-movies') : null;
+    let channel = null;
+    try { if (typeof BroadcastChannel === 'function') channel = new BroadcastChannel('reelbox-movies'); }
+    catch { /* BroadcastChannel can be unavailable in restricted browser contexts. */ }
     if (channel) channel.onmessage = event => {
       if (event.data?.type === 'changed') refreshAll();
     };
@@ -543,8 +547,9 @@ function MovieBrowser() {
     fetchCatalogData(new URLSearchParams(params), controller.signal)
       .then(({ data }) => {
         if (!active) return;
-        setMovies(data.movies || []);
-        setTotal(data.total || 0);
+        const safeCatalog = normalizeCatalogData(data);
+        setMovies(safeCatalog.movies);
+        setTotal(safeCatalog.total);
       })
       .catch(e => { if (active && e.name !== 'AbortError') setError(e.message); })
       .finally(() => { if (active) setLoading(false); });
@@ -554,30 +559,41 @@ function MovieBrowser() {
   useEffect(() => {
     let deferred = null;
     let active = true;
-    const isStandalone = () => window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+    const isStandalone = () => {
+      try {
+        return Boolean(window.matchMedia?.('(display-mode: standalone)').matches || window.navigator?.standalone === true);
+      } catch {
+        return window.navigator?.standalone === true;
+      }
+    };
     const checkInstallState = async (forcePrompt = false) => {
-      if (!active || isStandalone()) { setShowInstallNotice(false); return; }
-      const canCheckInstalled = typeof navigator.getInstalledRelatedApps === 'function';
-      const wasInstalled = localStorage.getItem('reelbox-pwa-installed') === '1';
-      if (!canCheckInstalled && wasInstalled) { setShowInstallNotice(false); return; }
-      let installed = false;
-      if (canCheckInstalled) {
-        try { installed = (await navigator.getInstalledRelatedApps()).some(app => app.platform === 'webapp'); }
-        catch { /* Browser does not expose install-state checks. */ }
-      }
-      if (!active) return;
-      if (installed) {
-        localStorage.setItem('reelbox-pwa-installed', '1');
-        localStorage.setItem('reelbox-install-last-check', String(Date.now()));
-        setShowInstallNotice(false);
-        return;
-      }
-      const lastCheck = Number(localStorage.getItem('reelbox-install-last-check') || 0);
-      const dismissedUntil = Number(localStorage.getItem('reelbox-install-dismissed-until') || 0);
-      if (forcePrompt || !lastCheck || Date.now() - lastCheck >= INSTALL_CHECK_INTERVAL) {
-        localStorage.setItem('reelbox-install-last-check', String(Date.now()));
-        localStorage.removeItem('reelbox-pwa-installed');
-        if (Date.now() >= dismissedUntil && (deferred || wasInstalled)) setShowInstallNotice(true);
+      try {
+        if (!active || isStandalone()) { setShowInstallNotice(false); return; }
+        const canCheckInstalled = typeof window.navigator?.getInstalledRelatedApps === 'function';
+        const wasInstalled = readLocalStorage('reelbox-pwa-installed') === '1';
+        if (!canCheckInstalled && wasInstalled) { setShowInstallNotice(false); return; }
+        let installed = false;
+        if (canCheckInstalled) {
+          try { installed = (await window.navigator.getInstalledRelatedApps()).some(app => app.platform === 'webapp'); }
+          catch { /* Browser does not expose install-state checks. */ }
+        }
+        if (!active) return;
+        if (installed) {
+          writeLocalStorage('reelbox-pwa-installed', '1');
+          writeLocalStorage('reelbox-install-last-check', Date.now());
+          setShowInstallNotice(false);
+          return;
+        }
+        const lastCheck = Number(readLocalStorage('reelbox-install-last-check') || 0);
+        const dismissedUntil = Number(readLocalStorage('reelbox-install-dismissed-until') || 0);
+        if (forcePrompt || !lastCheck || Date.now() - lastCheck >= INSTALL_CHECK_INTERVAL) {
+          writeLocalStorage('reelbox-install-last-check', Date.now());
+          removeLocalStorage('reelbox-pwa-installed');
+          if (Date.now() >= dismissedUntil && (deferred || wasInstalled)) setShowInstallNotice(true);
+        }
+      } catch {
+        // Install-state detection is optional and must never crash the movie browser.
+        if (active) setShowInstallNotice(false);
       }
     };
     const onBeforeInstall = event => {
@@ -591,13 +607,15 @@ function MovieBrowser() {
       setInstallPrompt(null);
       setShowInstallNotice(false);
       setInstallHelp(false);
-      localStorage.setItem('reelbox-pwa-installed', '1');
-      localStorage.setItem('reelbox-install-last-check', String(Date.now()));
-      localStorage.removeItem('reelbox-install-dismissed-until');
+      writeLocalStorage('reelbox-pwa-installed', '1');
+      writeLocalStorage('reelbox-install-last-check', Date.now());
+      removeLocalStorage('reelbox-install-dismissed-until');
     };
     window.addEventListener('beforeinstallprompt', onBeforeInstall);
     window.addEventListener('appinstalled', onInstalled);
-    if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+    try {
+      if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+    } catch { /* Service workers are optional; they must not prevent the catalogue from rendering. */ }
     checkInstallState();
     const intervalId = window.setInterval(checkInstallState, INSTALL_CHECK_INTERVAL);
     return () => {
@@ -617,7 +635,7 @@ function MovieBrowser() {
 
   function dismissInstallNotice() {
     setShowInstallNotice(false);
-    localStorage.setItem('reelbox-install-dismissed-until', String(Date.now() + INSTALL_CHECK_INTERVAL));
+    writeLocalStorage('reelbox-install-dismissed-until', Date.now() + INSTALL_CHECK_INTERVAL);
   }
 
   function updateSearch(nextQuery) {
@@ -631,6 +649,10 @@ function MovieBrowser() {
   }
 
   const archivePlayerUrl = selected ? getArchiveEmbedUrl(selected.movie_link) : null;
+  const downloadUrl = selected ? getDownloadUrl(selected.movie_link, selected.movie_name, selected.direct_archive) : '';
+  const downloadTarget = downloadUrl.startsWith('https://archive-movie-proxy.2aliishhfaq.workers.dev/')
+    ? 'reelbox-download-target'
+    : undefined;
   const activeVideoSource = playback.sources[playback.index] || null;
 
   useEffect(() => {
@@ -787,7 +809,8 @@ function MovieBrowser() {
           </select>
         </label>
       </div>}
-      <div className="player-info"><div><h2>{selected.movie_name}</h2></div><span className="download-caption">Keep a copy to watch offline</span><a className="download-button" href={getDownloadUrl(selected.movie_link, selected.movie_name, selected.direct_archive)} aria-label={'Download ' + selected.movie_name} download>DOWNLOAD VIDEO ↓</a></div>
+      <iframe name="reelbox-download-target" title="Reelbox download" className="download-target" aria-hidden="true" tabIndex={-1} />
+      <div className="player-info"><div><h2>{selected.movie_name}</h2></div><span className="download-caption">Keep a copy to watch offline</span><a className="download-button" href={downloadUrl} target={downloadTarget} aria-label={'Download ' + selected.movie_name} download>DOWNLOAD VIDEO ↓</a></div>
     </section></div>}
   </main>;
 }

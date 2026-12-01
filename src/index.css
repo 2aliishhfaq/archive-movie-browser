@@ -793,3 +793,7 @@
   .download-caption{display:none}
   .player-info>.download-button{flex:0 0 auto;width:auto;min-width:124px;min-height:44px;padding:0 10px;font-size:9px}
 }
+
+/* Attachment downloads stay in a hidden browsing context so a browser transport
+   error cannot replace the active Reelbox page. */
+.download-target{position:fixed;left:-10000px;top:0;width:1px;height:1px;border:0;opacity:0;pointer-events:none}
