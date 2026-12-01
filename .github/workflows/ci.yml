@@ -17,7 +17,7 @@ jobs:
         with:
           node-version: lts/*
           cache: npm
-      - run: npm ci && npm ci --prefix mcp # the MCP server has its own dependencies
+      - run: npm ci # npm test installs the separately managed MCP dependencies via pretest
       - run: npm run lint
       - run: npm test
       - run: npm test --prefix mcp

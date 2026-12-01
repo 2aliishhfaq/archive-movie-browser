@@ -4,18 +4,22 @@
   "description": "MCP server for finding and watching public-domain films on the Internet Archive",
   "type": "module",
   "private": true,
-  "bin": { "archive-movie-mcp": "server.mjs" },
+  "bin": {
+    "archive-movie-mcp": "server.mjs"
+  },
   "scripts": {
     "start": "node server.mjs",
     "test": "node --test"
   },
-  "engines": { "node": ">=22" },
+  "engines": {
+    "node": ">=22"
+  },
   "license": "MIT",
   "dependencies": {
-    "@modelcontextprotocol/server": "^2.1.0",
-    "zod": "^4.0.0"
+    "@modelcontextprotocol/server": "^2.4.0",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@modelcontextprotocol/client": "^2.1.0"
+    "@modelcontextprotocol/client": "^2.4.0"
   }
 }
