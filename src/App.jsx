@@ -718,7 +718,7 @@ function MovieBrowser() {
       ))}
     </nav>
     <section className="browse-tools" aria-label="Find movies">
-      <label className="search-box"><span aria-hidden="true">⌕</span><input value={query} onChange={e => updateSearch(e.target.value)} placeholder="Search movies..." aria-label="Search movies"/></label>
+      <label className="search-box"><span aria-hidden="true">⌕</span><input type="search" enterKeyHint="search" autoComplete="off" value={query} onChange={e => updateSearch(e.target.value)} placeholder="Search movies..." aria-label="Search movies"/></label>
     </section>
     <section className="catalog">
       <div className="section-heading"><div><p className="eyebrow">THE COLLECTION</p><h2>{category || 'Browse films'}</h2></div></div>
@@ -731,7 +731,7 @@ function MovieBrowser() {
       : !error && <div className="empty"><span>✳</span><h3>No films found</h3><p>Try another title or category.</p></div>}
       <div className="pagination"><button disabled={page===0 || loading} onClick={()=>setPage(p=>Math.max(0,p-1))}>← Previous</button><span>PAGE {page+1} OF {Math.max(1,Math.ceil(total/pageSize))}</span><button disabled={loading || (page+1)*pageSize>=total} onClick={()=>setPage(p=>p+1)}>Next →</button></div>
     </section>
-    {showInstallNotice && <aside className="install-prompt" role="dialog" aria-label="Install Reelbox">
+    {showInstallNotice && <aside className="install-prompt" role="region" aria-label="Install Reelbox">
       <button className="install-dismiss" type="button" onClick={dismissInstallNotice} aria-label="Dismiss install prompt">×</button>
       <span className="install-mark">R</span>
       <div className="install-copy"><strong>Install Reelbox</strong><span>Add Reelbox to your desktop or home screen for one-tap access.</span></div>
@@ -751,7 +751,7 @@ function MovieBrowser() {
       </div>
       <div className="video-frame">
         {playback.status === 'idle' || playback.status === 'resolving'
-          ? <div className="player-loading" role="status"><span className="player-spinner" /><strong>Preparing fast-start video…</strong><small>Finding the best browser-compatible Archive file</small></div>
+          ? <div className="player-loading" role="status"><span className="player-spinner" /><strong>Starting playback…</strong><small>Connecting to your video source. This may take a moment.</small></div>
           : activeVideoSource
             ? isHlsSource(activeVideoSource.url)
               ? <HlsVideoPlayer key={activeVideoSource.url} source={activeVideoSource.url} poster={selected.poster}
@@ -771,7 +771,7 @@ function MovieBrowser() {
                 </video>
             : archivePlayerUrl
               ? <iframe key={archivePlayerUrl} title={selected.movie_name + ' — Internet Archive fallback player'} src={archivePlayerUrl} width="640" height="480" allow="autoplay; fullscreen; picture-in-picture; encrypted-media" allowFullScreen loading="eager" referrerPolicy="strict-origin-when-cross-origin" />
-              : <div className="player-unavailable"><strong>No browser-compatible video file was found.</strong><a href={selected.movie_link} target="_blank" rel="noreferrer">Open the Archive source</a></div>}
+              : <div className="player-unavailable"><strong>This video could not start in the player.</strong><a href={selected.movie_link} target="_blank" rel="noreferrer">Open on Internet Archive</a></div>}
       </div>
       {archiveMedia.seasons.length > 0 && activeSeason && <div className="episode-controls" aria-label="Season and episode selection">
         <label>SEASON
@@ -787,7 +787,7 @@ function MovieBrowser() {
           </select>
         </label>
       </div>}
-      <div className="player-info"><div><h2>{selected.movie_name}</h2></div><span className="download-caption">CLICK HERE TO DOWNLOAD DUAL AUDIO MOVIE (ENGLISH + HINDI)</span><a className="download-button" href={getDownloadUrl(selected.movie_link, selected.movie_name, selected.direct_archive)} aria-label={'Download ' + selected.movie_name} download>DOWNLOAD NOW ↓</a></div>
+      <div className="player-info"><div><h2>{selected.movie_name}</h2></div><span className="download-caption">Keep a copy to watch offline</span><a className="download-button" href={getDownloadUrl(selected.movie_link, selected.movie_name, selected.direct_archive)} aria-label={'Download ' + selected.movie_name} download>DOWNLOAD VIDEO ↓</a></div>
     </section></div>}
   </main>;
 }
