@@ -711,3 +711,85 @@
 .episode-controls select{min-width:150px;max-width:min(62vw,420px);height:36px;padding:0 10px;border:1px solid #454540;background:#101010;color:#eee;font:11px 'DM Sans',sans-serif;letter-spacing:0}
 .episode-controls select:focus-visible{outline:2px solid #d9e75d;outline-offset:2px}
 @media(max-width:650px){.episode-controls{padding:10px;display:grid;grid-template-columns:1fr 2fr;gap:8px}.episode-controls label{display:grid;gap:5px}.episode-controls select{min-width:0;max-width:100%;width:100%;font-size:10px}}
+
+
+/* User-friendly refinements: keep install UI in the document flow, not over film artwork. */
+.install-prompt{
+  position:relative;
+  left:auto;
+  bottom:auto;
+  transform:none;
+  width:min(620px,100%);
+  margin:28px auto 36px;
+  padding:18px 56px 18px 18px;
+  z-index:auto;
+}
+.install-dismiss{
+  display:grid;
+  place-items:center;
+  width:44px;
+  height:44px;
+  top:4px;
+  right:4px;
+  padding:0;
+  border-radius:4px;
+}
+.install-dismiss:hover{background:#30302b;color:#fff}
+.category-chip{min-height:40px}
+.admin-tab{min-height:40px}
+.admin-back{display:inline-flex;align-items:center;min-height:40px}
+.player-modal-top{min-height:52px}
+.player-modal-top .close{width:44px;height:44px;flex-basis:44px}
+.episode-controls select{min-height:44px}
+.install-action{min-height:44px}
+:where(a,button,input,select,textarea):focus-visible{
+  outline:2px solid #e9f56b;
+  outline-offset:3px;
+}
+@media(max-width:760px){
+  .category-chip{min-height:42px;padding-inline:15px}
+}
+@media(max-width:520px){
+  .install-prompt{
+    width:100%;
+    margin:24px 0 28px;
+    gap:10px;
+    padding:16px 48px 16px 12px;
+    align-items:center;
+  }
+  .install-mark{flex-basis:40px;height:40px}
+  .install-copy strong{font-size:14px}
+  .install-copy span{font-size:11px;line-height:1.45}
+  .install-action{min-height:44px;padding-inline:12px;font-size:9px}
+  .install-dismiss{width:44px;height:44px}
+  .player-modal-top{min-height:52px}
+  .player-modal-top .close{width:44px;height:44px;flex-basis:44px}
+  .episode-controls select{min-height:44px}
+  .admin-tab{min-height:40px}
+}
+@media(prefers-reduced-motion:reduce){
+  *,*::before,*::after{
+    scroll-behavior:auto!important;
+    animation-duration:.01ms!important;
+    animation-iteration-count:1!important;
+    transition-duration:.01ms!important;
+  }
+}
+
+/* Keep the primary player action easy to read and tap on touch devices. */
+.download-caption{font-size:10px;line-height:1.55}
+.player-info>.download-button{min-height:48px}
+
+/* Bring secondary admin and paging actions up to a comfortable tap size. */
+.pagination button{min-height:44px;padding-inline:18px}
+.admin-inline{display:inline-flex;align-items:center;justify-content:center;min-height:40px;padding:0 10px}
+.admin-clear{display:inline-flex;align-items:center;min-height:40px;padding:0 8px}
+
+/* Compact landscape phones: keep the title and download control inside the player shell. */
+@media(orientation:landscape) and (max-height:520px){
+  .player-info{flex-direction:row;flex-wrap:nowrap;align-items:center;gap:8px;min-height:64px;padding:8px 10px}
+  .player-info>div{flex:1 1 auto;min-width:0}
+  .player-info h2{font-size:clamp(12px,2.5vw,16px);line-height:1.2;overflow-wrap:anywhere}
+  .download-caption{display:none}
+  .player-info>.download-button{flex:0 0 auto;width:auto;min-width:124px;min-height:44px;padding:0 10px;font-size:9px}
+}
