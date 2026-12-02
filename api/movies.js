@@ -1,5 +1,6 @@
 import { neon } from '@neondatabase/serverless';
 import { timingSafeEqual } from 'node:crypto';
+import { groupCatalogRowsIntoShelves } from '../src/services/catalogShelves.js';
 
 // Stable versioned catalogue entries stay warm for 10 years; mutations rotate the namespace.
 const CACHE_TTL = 315_360_000;
@@ -254,9 +255,11 @@ export default async function handler(req, res) {
       const q = String(req.query?.q || '').trim().slice(0, 100);
       const category = String(req.query?.category || '').trim().slice(0, 100);
       const withCategories = !adminView && req.query?.withCategories === '1';
+      const grouped = !adminView && req.query?.grouped === '1';
+      const shelfLimit = Math.min(8, Math.max(1, Number.parseInt(req.query?.shelfLimit, 10) || 8));
       const limit = Math.min(adminView ? 500 : 100, Math.max(1, Number.parseInt(req.query?.limit, 10) || 24));
       const offset = Math.max(0, Number.parseInt(req.query?.offset, 10) || 0);
-      const key = JSON.stringify({ id: id || null, q, category, limit, offset, categories: req.query?.categories === '1', withCategories });
+      const key = JSON.stringify({ id: id || null, q, category, limit, offset, categories: req.query?.categories === '1', withCategories, grouped, shelfLimit });
       const result = await cached((adminView ? 'admin:' : '') + key, async () => {
         if (id !== undefined) {
           if (!validId(id)) return { movie: null };
@@ -269,6 +272,34 @@ export default async function handler(req, res) {
             WHERE category IS NOT NULL AND BTRIM(category) <> ''
             ORDER BY LOWER(REGEXP_REPLACE(BTRIM(category), '[[:space:]]+', ' ', 'g')) ASC, REGEXP_REPLACE(BTRIM(category), '[[:space:]]+', ' ', 'g') ASC`;
           return { categories: rows.map(row => row.category) };
+        }
+        if (grouped) {
+          const rows = await sql`WITH normalized AS (
+              SELECT id, movie_name, poster, movie_link,
+                CASE
+                  WHEN category IS NULL OR BTRIM(category) = '' THEN 'Uncategorized'
+                  ELSE REGEXP_REPLACE(BTRIM(category), '[[:space:]]+', ' ', 'g')
+                END AS category_label
+              FROM public.movies
+            ),
+            ranked AS (
+              SELECT id, movie_name, poster, movie_link, category_label,
+                FIRST_VALUE(category_label) OVER (PARTITION BY LOWER(category_label) ORDER BY id DESC) AS shelf_category,
+                ROW_NUMBER() OVER (PARTITION BY LOWER(category_label) ORDER BY id DESC) AS shelf_rank,
+                COUNT(*) OVER (PARTITION BY LOWER(category_label))::bigint AS category_total
+              FROM normalized
+            )
+            SELECT id, movie_name, shelf_category AS category, poster, movie_link, shelf_rank, category_total
+            FROM ranked
+            WHERE shelf_rank <= ${shelfLimit}
+            ORDER BY LOWER(category_label) ASC, shelf_rank ASC`;
+          const shelves = groupCatalogRowsIntoShelves(rows, shelfLimit);
+          return {
+            categories: shelves.map(shelf => shelf.category),
+            shelves,
+            total: shelves.reduce((sum, shelf) => sum + shelf.total, 0),
+            shelfLimit,
+          };
         }
         const queryRows = sql`SELECT id, movie_name, category, poster, movie_link FROM public.movies WHERE (${q} = '' OR movie_name ILIKE ${'%' + q + '%'}) AND (${category} = '' OR LOWER(REGEXP_REPLACE(BTRIM(category), '[[:space:]]+', ' ', 'g')) = LOWER(REGEXP_REPLACE(BTRIM(${category}), '[[:space:]]+', ' ', 'g'))) ORDER BY id DESC LIMIT ${limit} OFFSET ${offset}`;
         const queryCount = sql`SELECT COUNT(*)::bigint AS total FROM public.movies WHERE (${q} = '' OR movie_name ILIKE ${'%' + q + '%'}) AND (${category} = '' OR LOWER(REGEXP_REPLACE(BTRIM(category), '[[:space:]]+', ' ', 'g')) = LOWER(REGEXP_REPLACE(BTRIM(${category}), '[[:space:]]+', ' ', 'g'))) `;

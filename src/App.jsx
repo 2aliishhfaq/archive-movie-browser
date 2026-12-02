@@ -2,10 +2,10 @@ import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'rea
 import { getArchiveStreamUrl } from './services/archiveStream.js';
 import { readLocalStorage, writeLocalStorage, removeLocalStorage } from './services/safeStorage.js';
 import { normalizeCatalogData, getOptimizedPosterUrl } from './services/catalogData.js';
-import { normalizeMovieCategories } from './services/movieCategories.js';
+import { normalizeHomeCatalog } from './services/catalogShelves.js';
 import { HLS_PLAYBACK_CONFIG } from './services/hlsPlayback.js';
 import { createHlsRecoveryController, getNativeHlsRecoveryAction, HLS_RECOVERY_LIMITS } from './services/hlsRecovery.js';
-import { CATALOG_EDGE_URL, MOVIE_CHANGE_KEY, fetchCategoryOptions } from './services/catalogClient.js';
+import { CATALOG_EDGE_URL, MOVIE_CHANGE_KEY } from './services/catalogClient.js';
 import { buildArchivePlaybackSources, getArchiveItemFileName, getArchiveItemIdentifier, getArchiveVideoCandidates, groupArchiveSeasons, getFailoverResumeTime, isFastStartArchiveFileName } from './services/archivePlayback.js';
 
 const imageFallback = 'https://placehold.co/480x720/171717/f5f5f5?text=No+Poster';
@@ -416,29 +416,27 @@ function readHomeCatalogSnapshot() {
   } catch { /* The browser bootstrap is an optional speed-up. */ }
   if (!payload) {
     try {
-      const cached = readLocalStorage('reelbox-home-catalog-v1');
+      const cached = readLocalStorage('reelbox-home-shelves-v1');
       payload = cached ? JSON.parse(cached) : null;
     } catch { payload = null; }
   }
-  if (!payload || !Array.isArray(payload.movies) || !payload.movies.length) return null;
-  const normalized = normalizeCatalogData(payload);
-  return {
-    ...normalized,
-    categories: normalizeMovieCategories(payload.categories),
-  };
+  if (!payload) return null;
+  const normalized = normalizeHomeCatalog(payload);
+  return normalized.shelves.length ? normalized : null;
 }
 
 async function fetchCatalogData(searchParams, signal) {
   const params = new URLSearchParams(searchParams);
   const isHome = !params.get('q') && !params.get('category') && Number(params.get('offset') || 0) === 0;
   if (isHome) {
-    params.set('withCategories', '1');
-    params.set('catalogShape', '3');
+    params.set('grouped', '1');
+    params.set('shelfLimit', '8');
+    params.set('catalogShape', '4');
   }
   const query = params.toString();
 
-  // index.html starts the home request before the main application bundle downloads.
-  // Reuse that request rather than making the browser wait for React before contacting the API.
+  // index.html starts the grouped home request before the main application bundle downloads.
+  // One cached Worker response contains every category's first eight films.
   const earlyHomeRequest = isHome && typeof window !== 'undefined'
     ? window.__REELBOX_HOME_CATALOG_PROMISE__
     : null;
@@ -449,8 +447,10 @@ async function fetchCatalogData(searchParams, signal) {
         window.__REELBOX_HOME_CATALOG_PROMISE__ = null;
       }
       if (signal?.aborted) throw signal.reason || new DOMException('Aborted', 'AbortError');
-      if (earlyData && Array.isArray(earlyData.movies)) {
-        return { data: normalizeCatalogData(earlyData) };
+      if (earlyData && typeof earlyData === 'object') {
+        return isHome
+          ? { data: normalizeHomeCatalog(earlyData), grouped: true }
+          : { data: normalizeCatalogData(earlyData), grouped: false };
       }
     } catch (error) {
       if (window.__REELBOX_HOME_CATALOG_PROMISE__ === earlyHomeRequest) {
@@ -465,7 +465,12 @@ async function fetchCatalogData(searchParams, signal) {
         headers: { Accept: 'application/json' },
         signal: requestSignal(signal, 7000),
       });
-      if (response.ok) return { data: normalizeCatalogData(await response.json()) };
+      if (response.ok) {
+        const payload = await response.json();
+        return isHome
+          ? { data: normalizeHomeCatalog(payload), grouped: true }
+          : { data: normalizeCatalogData(payload), grouped: false };
+      }
     } catch (error) {
       if (signal?.aborted) throw error;
       /* Cloudflare quota/network failures fall through to Vercel, then Archive.org. */
@@ -478,7 +483,10 @@ async function fetchCatalogData(searchParams, signal) {
       signal: requestSignal(signal, 7000),
     });
     if (response.ok) {
-      return { data: normalizeCatalogData(await response.json(), { forceDirectArchive: true }) };
+      const payload = await response.json();
+      return isHome
+        ? { data: normalizeHomeCatalog(payload), grouped: true }
+        : { data: normalizeCatalogData(payload, { forceDirectArchive: true }), grouped: false };
     }
   } catch (error) {
     if (signal?.aborted) throw error;
@@ -486,7 +494,63 @@ async function fetchCatalogData(searchParams, signal) {
   }
 
   const fallback = await fetchArchiveCatalog(params, signal);
-  return { ...fallback, data: normalizeCatalogData(fallback.data) };
+  return isHome
+    ? { data: normalizeHomeCatalog(fallback.data), grouped: true }
+    : { data: normalizeCatalogData(fallback.data), grouped: false };
+}
+
+function CategoryShelf({ shelf, shelfIndex, eagerPosterCount, compactPosters, onMovieClick, onViewAll }) {
+  const trackRef = useRef(null);
+  const scroll = direction => {
+    const track = trackRef.current;
+    if (!track) return;
+    track.scrollBy({
+      left: direction * Math.max(track.clientWidth * 0.82, 220),
+      behavior: 'smooth',
+    });
+  };
+
+  return <section className="category-shelf" aria-label={shelf.category + ' movies'}>
+    <div className="category-shelf-heading">
+      <div className="category-shelf-title">
+        <h3>{shelf.category}</h3>
+        <span>{shelf.total} FILMS</span>
+      </div>
+      <div className="category-shelf-actions">
+        <button className="shelf-scroll-button" type="button" onClick={() => scroll(-1)} aria-label={'Scroll ' + shelf.category + ' left'}>‹</button>
+        <button className="shelf-scroll-button" type="button" onClick={() => scroll(1)} aria-label={'Scroll ' + shelf.category + ' right'}>›</button>
+        <button className="view-all-button" type="button" onClick={() => onViewAll(shelf.category)}>VIEW ALL <span aria-hidden="true">→</span></button>
+      </div>
+    </div>
+    <div className="shelf-track" ref={trackRef} role="list" aria-label={shelf.category + ' films'}>
+      {shelf.movies.map((movie, index) => <button
+        className="shelf-movie-card"
+        type="button"
+        role="listitem"
+        key={movie.id}
+        onClick={() => onMovieClick(movie)}
+        aria-label={'Play ' + movie.movie_name}
+      >
+        <span className="poster-wrap">
+          <img
+            src={getOptimizedPosterUrl(movie.poster, { compact: compactPosters }) || imageFallback}
+            alt=""
+            width="480"
+            height="720"
+            loading={shelfIndex === 0 && index < eagerPosterCount ? 'eager' : 'lazy'}
+            fetchPriority={shelfIndex === 0 && index < 2 ? 'high' : 'auto'}
+            decoding="async"
+            onError={event => { event.currentTarget.src = imageFallback; }}
+          />
+          <span className="play-badge">▶</span>
+        </span>
+        <span className="movie-meta">
+          <strong>{movie.movie_name}</strong>
+          <small>{shelf.category}</small>
+        </span>
+      </button>)}
+    </div>
+  </section>;
 }
 
 function MovieBrowser() {
@@ -497,8 +561,8 @@ function MovieBrowser() {
     /(?:slow-2g|2g|3g)/.test(window.navigator?.connection?.effectiveType || '')
   );
   const eagerPosterCount = typeof window !== 'undefined' && window.innerWidth <= 620 ? 2 : 4;
-  const [movies, setMovies] = useState(() => initialCatalog?.movies || []);
-  const [categories, setCategories] = useState(() => initialCatalog?.categories || []);
+  const [homeShelves, setHomeShelves] = useState(() => initialCatalog?.shelves || []);
+  const [movies, setMovies] = useState([]);
   const [category, setCategory] = useState('');
   const [query, setQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
@@ -508,7 +572,7 @@ function MovieBrowser() {
   const [playback, setPlayback] = useState({ status: 'idle', sources: [], index: 0 });
   const [archiveMedia, setArchiveMedia] = useState({ identifier: null, metadata: null, seasons: [], selectedSeason: '', selectedEpisodeKey: '' });
   const [loading, setLoading] = useState(() => !initialCatalog);
-  const hasCatalogRef = useRef(Boolean(initialCatalog?.movies.length));
+  const hasCatalogRef = useRef(Boolean(initialCatalog?.shelves.length));
   const [error, setError] = useState('');
   const [catalogRefresh, setCatalogRefresh] = useState(0);
   const [installPrompt, setInstallPrompt] = useState(null);
@@ -561,19 +625,7 @@ function MovieBrowser() {
   }
 
   useEffect(() => {
-    let active = true;
-    let controller = null;
-    const refreshCategories = () => {
-      controller?.abort();
-      controller = new AbortController();
-      fetchCategoryOptions(controller.signal)
-        .then(next => { if (active) setCategories(next); })
-        .catch(() => {});
-    };
-    const refreshAll = () => {
-      refreshCategories();
-      setCatalogRefresh(value => value + 1);
-    };
+    const refreshAll = () => setCatalogRefresh(value => value + 1);
     const onStorage = event => {
       if (event.key === MOVIE_CHANGE_KEY) refreshAll();
     };
@@ -585,8 +637,6 @@ function MovieBrowser() {
     };
     window.addEventListener('storage', onStorage);
     return () => {
-      active = false;
-      controller?.abort();
       channel?.close();
       window.removeEventListener('storage', onStorage);
     };
@@ -595,24 +645,24 @@ function MovieBrowser() {
   useEffect(() => {
     let active = true;
     const controller = new AbortController();
-    if (!hasCatalogRef.current) setLoading(true);
-    setError('');
     const homeRequest = !debouncedQuery && !category && page === 0;
+    if (!hasCatalogRef.current || !homeRequest) setLoading(true);
+    setError('');
     fetchCatalogData(new URLSearchParams(params), controller.signal)
-      .then(({ data }) => {
+      .then(({ data, grouped }) => {
         if (!active) return;
-        const safeCatalog = normalizeCatalogData(data);
-        setMovies(safeCatalog.movies);
-        setTotal(safeCatalog.total);
-        const categoryValues = Array.isArray(safeCatalog.categories)
-          ? safeCatalog.categories
-          : (homeRequest ? safeCatalog.movies.map(movie => movie.category) : null);
-        if (categoryValues) {
-          const nextCategories = normalizeMovieCategories(categoryValues);
-          setCategories(nextCategories);
-          if (homeRequest && safeCatalog.movies.length) {
-            writeLocalStorage('reelbox-home-catalog-v1', JSON.stringify({ ...safeCatalog, categories: nextCategories }));
+        if (grouped) {
+          const homeCatalog = normalizeHomeCatalog(data);
+          setHomeShelves(homeCatalog.shelves);
+          setMovies([]);
+          setTotal(homeCatalog.total);
+          if (homeCatalog.shelves.length) {
+            writeLocalStorage('reelbox-home-shelves-v1', JSON.stringify(homeCatalog));
           }
+        } else {
+          const safeCatalog = normalizeCatalogData(data);
+          setMovies(safeCatalog.movies);
+          setTotal(safeCatalog.total);
         }
         hasCatalogRef.current = true;
         document.getElementById('reelbox-boot')?.remove();
@@ -632,10 +682,24 @@ function MovieBrowser() {
   }, [movies.length]);
 
   useEffect(() => {
+    const openPendingCategory = () => {
+      const pending = window.__REELBOX_PENDING_CATEGORY__;
+      if (typeof pending !== 'string' || !pending.trim()) return;
+      window.__REELBOX_PENDING_CATEGORY__ = null;
+      setPage(0);
+      setCategory(pending);
+    };
+    openPendingCategory();
+    window.addEventListener('reelbox:boot-category-selected', openPendingCategory);
+    return () => window.removeEventListener('reelbox:boot-category-selected', openPendingCategory);
+  }, []);
+
+  useEffect(() => {
     const openPendingMovie = () => {
       const pending = window.__REELBOX_PENDING_MOVIE__;
-      if (!pending || !movies.length) return;
-      const movie = movies.find(item => String(item.id) === String(pending.id) || item.movie_link === pending.movie_link) ||
+      if (!pending || (!movies.length && !homeShelves.length)) return;
+      const visibleMovies = [...movies, ...homeShelves.flatMap(shelf => shelf.movies)];
+      const movie = visibleMovies.find(item => String(item.id) === String(pending.id) || item.movie_link === pending.movie_link) ||
         normalizeCatalogData({ movies: [pending] }).movies[0];
       if (!movie) return;
       window.__REELBOX_PENDING_MOVIE__ = null;
@@ -644,7 +708,7 @@ function MovieBrowser() {
     openPendingMovie();
     window.addEventListener('reelbox:boot-movie-selected', openPendingMovie);
     return () => window.removeEventListener('reelbox:boot-movie-selected', openPendingMovie);
-  }, [movies]);
+  }, [movies, homeShelves]);
 
   useEffect(() => {
     let deferred = null;
@@ -744,6 +808,14 @@ function MovieBrowser() {
     ? 'reelbox-download-target'
     : undefined;
   const activeVideoSource = playback.sources[playback.index] || null;
+  const showHomeShelves = !category && !debouncedQuery && page === 0 && homeShelves.length > 0;
+
+  function openCategory(categoryName) {
+    setQuery('');
+    setDebouncedQuery('');
+    setPage(0);
+    setCategory(categoryName);
+  }
 
   useEffect(() => {
     if (!selected) {
@@ -812,36 +884,37 @@ function MovieBrowser() {
       <a className="brand" href="/" aria-label="Reelsbox home"><span className="brand-mark">R</span><span className="brand-name">REELSBOX</span></a>
       <nav className="top-nav"><a className="admin-tab" href="/admin">ADMIN</a></nav>
     </header>
-    <nav className="category-nav" aria-label="Browse movie categories">
-      <button
-        type="button"
-        className={'category-chip' + (category === '' ? ' active' : '')}
-        aria-pressed={category === ''}
-        onClick={() => updateCategory('')}
-      >All</button>
-      {categories.map(c => (
-        <button
-          type="button"
-          className={'category-chip' + (category === c ? ' active' : '')}
-          aria-pressed={category === c}
-          key={c}
-          onClick={() => updateCategory(c)}
-        >{c}</button>
-      ))}
-    </nav>
     <section className="browse-tools" aria-label="Find movies">
       <label className="search-box"><span aria-hidden="true">⌕</span><input type="search" enterKeyHint="search" autoComplete="off" value={query} onChange={e => updateSearch(e.target.value)} placeholder="Search movies..." aria-label="Search movies"/></label>
     </section>
     <section className="catalog">
-      <div className="section-heading"><div><p className="eyebrow">THE COLLECTION</p><h2>{category || 'Browse films'}</h2></div></div>
+      <div className="section-heading">
+        <div>
+          <p className="eyebrow">{showHomeShelves ? 'THE COLLECTION' : category ? 'CATEGORY COLLECTION' : 'SEARCH RESULTS'}</p>
+          <h2>{category || (showHomeShelves ? 'Browse by category' : 'Browse films')}</h2>
+        </div>
+        {category && <button className="category-back-button" type="button" onClick={() => updateCategory('')}>← ALL CATEGORIES</button>}
+      </div>
       {error && <div className="notice error">{error}. Please try again shortly.</div>}
-      {loading ? <div className="grid">{Array.from({length:12},(_,i)=><div className="skeleton-card" key={i}/>)}</div>
-      : movies.length ? <div className="grid">{movies.map((movie,index)=><button className="movie-card" key={movie.id} onClick={()=>setSelected(movie)}>
-        <span className="poster-wrap"><img src={getOptimizedPosterUrl(movie.poster, { compact: compactPosters }) || imageFallback} alt="" width="480" height="720" loading={index < eagerPosterCount ? 'eager' : 'lazy'} fetchPriority={index < 2 ? 'high' : 'auto'} decoding="async" onError={e=>{e.currentTarget.src=imageFallback}}/><span className="play-badge">▶</span></span>
-        <span className="movie-meta"><strong>{movie.movie_name}</strong><small>{movie.category || 'UNCATEGORIZED'}</small></span>
-      </button>)}</div>
-      : !error && <div className="empty"><span>✳</span><h3>No films found</h3><p>Try another title or category.</p></div>}
-      <div className="pagination"><button disabled={page===0 || loading} onClick={()=>setPage(p=>Math.max(0,p-1))}>← Previous</button><span>PAGE {page+1} OF {Math.max(1,Math.ceil(total/pageSize))}</span><button disabled={loading || (page+1)*pageSize>=total} onClick={()=>setPage(p=>p+1)}>Next →</button></div>
+      {showHomeShelves
+        ? <div className="category-shelves">
+            {homeShelves.map((shelf, shelfIndex) => <CategoryShelf
+              key={shelf.category.toLocaleLowerCase('en')}
+              shelf={shelf}
+              shelfIndex={shelfIndex}
+              eagerPosterCount={eagerPosterCount}
+              compactPosters={compactPosters}
+              onMovieClick={setSelected}
+              onViewAll={openCategory}
+            />)}
+          </div>
+        : loading ? <div className="grid">{Array.from({length:12},(_,i)=><div className="skeleton-card" key={i}/>)}</div>
+        : movies.length ? <div className="grid">{movies.map((movie,index)=><button className="movie-card" key={movie.id} onClick={()=>setSelected(movie)}>
+          <span className="poster-wrap"><img src={getOptimizedPosterUrl(movie.poster, { compact: compactPosters }) || imageFallback} alt="" width="480" height="720" loading={index < eagerPosterCount ? 'eager' : 'lazy'} fetchPriority={index < 2 ? 'high' : 'auto'} decoding="async" onError={e=>{e.currentTarget.src=imageFallback}}/><span className="play-badge">▶</span></span>
+          <span className="movie-meta"><strong>{movie.movie_name}</strong><small>{movie.category || 'UNCATEGORIZED'}</small></span>
+        </button>)}</div>
+        : !error && <div className="empty"><span>✳</span><h3>No films found</h3><p>Try another title or category.</p></div>}
+      {!showHomeShelves && <div className="pagination"><button disabled={page===0 || loading} onClick={()=>setPage(p=>Math.max(0,p-1))}>← Previous</button><span>PAGE {page+1} OF {Math.max(1,Math.ceil(total/pageSize))}</span><button disabled={loading || (page+1)*pageSize>=total} onClick={()=>setPage(p=>p+1)}>Next →</button></div>}
     </section>
     {showInstallNotice && <aside className="install-prompt" role="region" aria-label="Install Reelbox">
       <button className="install-dismiss" type="button" onClick={dismissInstallNotice} aria-label="Dismiss install prompt">×</button>

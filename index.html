@@ -18,7 +18,21 @@
       .reelbox-boot-brand{font-size:20px;font-weight:800;letter-spacing:.14em}
       .reelbox-boot-kicker{font:10px monospace;letter-spacing:.16em;color:#999}
       .reelbox-boot-title{font-size:clamp(26px,4vw,38px);letter-spacing:-.04em;margin:0 0 24px}
-      .reelbox-boot-grid{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:28px 18px}
+      .reelbox-boot-shelves{display:grid;gap:36px}
+      .reelbox-boot-shelf{min-width:0}
+      .reelbox-boot-shelf-heading{display:flex;align-items:center;justify-content:space-between;gap:14px;margin-bottom:16px}
+      .reelbox-boot-shelf-title{display:flex;align-items:baseline;gap:10px;min-width:0}
+      .reelbox-boot-shelf-title h2{font-size:22px;letter-spacing:-.035em;margin:0;white-space:nowrap}
+      .reelbox-boot-shelf-title small{font:9px monospace;color:#888;letter-spacing:.12em}
+      .reelbox-boot-view-all{border:1px solid #d9e75d;color:#d9e75d;background:transparent;padding:9px 13px;font:10px monospace;letter-spacing:.1em;white-space:nowrap}
+      .reelbox-boot-track{display:grid;grid-auto-flow:column;grid-auto-columns:calc((100% - 5 * 18px)/6);gap:18px;overflow-x:auto;overscroll-behavior-x:contain;scroll-snap-type:x mandatory;scrollbar-width:none;padding-bottom:4px;touch-action:pan-x}
+      .reelbox-boot-track::-webkit-scrollbar{display:none}
+      .reelbox-boot-card{display:block;width:100%;min-width:0;padding:0;border:0;background:transparent;color:inherit;text-align:left;cursor:pointer;scroll-snap-align:start}
+      .reelbox-boot-poster{display:block;position:relative;aspect-ratio:2/3;overflow:hidden;background:#20201e}
+      .reelbox-boot-poster img{width:100%;height:100%;display:block;object-fit:cover}
+      .reelbox-boot-card strong{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;font-weight:600;padding-top:10px}
+      .reelbox-boot-card small{display:block;color:#888;font-size:9px;padding-top:6px;text-transform:uppercase}
+      .reelbox-boot-skeleton{width:100%;aspect-ratio:2/3;background:linear-gradient(100deg,#1b1b1a 20%,#292927 40%,#1b1b1a 60%);background-size:200% 100%;animation:reelboxBootShimmer 1.5s infinite}
       .reelbox-boot-card{display:block;width:100%;min-width:0;padding:0;border:0;background:transparent;color:inherit;text-align:left;cursor:pointer}
       .reelbox-boot-poster{display:block;position:relative;aspect-ratio:2/3;overflow:hidden;background:#20201e}
       .reelbox-boot-poster img{width:100%;height:100%;display:block;object-fit:cover}
@@ -26,8 +40,8 @@
       .reelbox-boot-card small{display:block;color:#888;font-size:9px;padding-top:7px;text-transform:uppercase}
       .reelbox-boot-skeleton{aspect-ratio:2/3;background:linear-gradient(100deg,#1b1b1a 20%,#292927 40%,#1b1b1a 60%);background-size:200% 100%;animation:reelboxBootShimmer 1.5s infinite}
       @keyframes reelboxBootShimmer{to{background-position-x:-200%}}
-      @media(max-width:1000px){.reelbox-boot-grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
-      @media(max-width:620px){#reelbox-boot{padding:12px 15px 42px}.reelbox-boot-header{height:48px;margin-bottom:26px}.reelbox-boot-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:24px 14px}.reelbox-boot-title{font-size:28px;margin-bottom:20px}}
+      @media(max-width:1000px){.reelbox-boot-track{grid-auto-columns:calc((100% - 3 * 15px)/4);gap:15px}}
+      @media(max-width:620px){#reelbox-boot{padding:12px 15px 42px}.reelbox-boot-header{height:48px;margin-bottom:26px}.reelbox-boot-title{font-size:28px;margin-bottom:24px}.reelbox-boot-shelves{gap:30px}.reelbox-boot-shelf-heading{margin-bottom:12px}.reelbox-boot-shelf-title h2{font-size:19px}.reelbox-boot-track{grid-auto-columns:42%;gap:11px}.reelbox-boot-card strong{font-size:12px}}
       @media(prefers-reduced-motion:reduce){.reelbox-boot-skeleton{animation:none}}
     </style>
     <link rel="manifest" href="/manifest.webmanifest" />
@@ -47,9 +61,12 @@
           root?.remove();
           return;
         }
-        const KEY = 'reelbox-home-catalog-v1';
-        const endpoint = 'https://archive-movie-proxy.2aliishhfaq.workers.dev/catalog?limit=24&offset=0&withCategories=1&catalogShape=3';
-        const isValid = data => data && Array.isArray(data.movies) && data.movies.some(movie => movie && typeof movie.movie_name === 'string' && typeof movie.movie_link === 'string');
+        const KEY = 'reelbox-home-shelves-v1';
+        const endpoint = 'https://archive-movie-proxy.2aliishhfaq.workers.dev/catalog?grouped=1&shelfLimit=8&catalogShape=4';
+        const isValid = data => data && (
+          (Array.isArray(data.shelves) && data.shelves.some(shelf => shelf && typeof shelf.category === 'string' && Array.isArray(shelf.movies) && shelf.movies.some(movie => movie && typeof movie.movie_name === 'string' && typeof movie.movie_link === 'string'))) ||
+          (Array.isArray(data.movies) && data.movies.some(movie => movie && typeof movie.movie_name === 'string' && typeof movie.movie_link === 'string'))
+        );
         const compactPosters = window.innerWidth <= 620 || navigator.connection?.saveData === true || /(?:slow-2g|2g|3g)/.test(navigator.connection?.effectiveType || '');
         const posterWidth = compactPosters ? 236 : 474;
         const eagerPosterCount = window.innerWidth <= 620 ? 2 : 4;
@@ -67,10 +84,27 @@
         };
         const render = data => {
           if (!root || window.__REELBOX_APP_MOUNTED__ || !isValid(data)) return;
-          const movies = data.movies.filter(movie => movie && typeof movie.movie_name === 'string' && typeof movie.movie_link === 'string').slice(0, 24);
-          if (!movies.length) return;
+          let sourceShelves = Array.isArray(data.shelves) ? data.shelves : [];
+          if (!sourceShelves.length && Array.isArray(data.movies)) {
+            const grouped = new Map();
+            data.movies.forEach(movie => {
+              if (!movie || typeof movie.movie_name !== 'string' || typeof movie.movie_link !== 'string') return;
+              const category = typeof movie.category === 'string' && movie.category.trim() ? movie.category.trim() : 'Archive.org';
+              const key = category.toLocaleLowerCase('en');
+              if (!grouped.has(key)) grouped.set(key, { category, total: 0, movies: [] });
+              const shelf = grouped.get(key);
+              shelf.total += 1;
+              if (shelf.movies.length < 8) shelf.movies.push(movie);
+            });
+            sourceShelves = [...grouped.values()];
+          }
+          const shelves = sourceShelves.filter(shelf => shelf && typeof shelf.category === 'string' && Array.isArray(shelf.movies))
+            .map(shelf => ({ ...shelf, movies: shelf.movies.filter(movie => movie && typeof movie.movie_name === 'string' && typeof movie.movie_link === 'string').slice(0, 8) }))
+            .filter(shelf => shelf.movies.length);
+          if (!shelves.length) return;
           root.replaceChildren();
           root.setAttribute('aria-busy', 'false');
+
           const header = document.createElement('header');
           header.className = 'reelbox-boot-header';
           const brand = document.createElement('span');
@@ -80,44 +114,80 @@
           kicker.className = 'reelbox-boot-kicker';
           kicker.textContent = 'FILMS WORTH FINDING';
           header.append(brand, kicker);
+
           const title = document.createElement('h1');
           title.className = 'reelbox-boot-title';
-          title.textContent = 'Browse films';
-          const grid = document.createElement('section');
-          grid.className = 'reelbox-boot-grid';
-          grid.setAttribute('aria-label', 'Movies');
-          for (let index = 0; index < movies.length; index += 1) {
-            const movie = movies[index];
-            const card = document.createElement('button');
-            card.type = 'button';
-            card.className = 'reelbox-boot-card';
-            card.setAttribute('aria-label', 'Open ' + movie.movie_name);
-            card.addEventListener('click', () => {
-              window.__REELBOX_PENDING_MOVIE__ = movie;
-              window.dispatchEvent(new Event('reelbox:boot-movie-selected'));
-              const status = document.createElement('small');
-              status.textContent = 'OPENING…';
-              card.append(status);
+          title.textContent = 'Browse by category';
+          const collection = document.createElement('div');
+          collection.className = 'reelbox-boot-shelves';
+
+          shelves.forEach((shelf, shelfIndex) => {
+            const section = document.createElement('section');
+            section.className = 'reelbox-boot-shelf';
+            const heading = document.createElement('div');
+            heading.className = 'reelbox-boot-shelf-heading';
+            const label = document.createElement('div');
+            label.className = 'reelbox-boot-shelf-title';
+            const name = document.createElement('h2');
+            name.textContent = shelf.category;
+            const count = document.createElement('small');
+            count.textContent = (Number(shelf.total) || shelf.movies.length) + ' FILMS';
+            label.append(name, count);
+
+            const viewAll = document.createElement('button');
+            viewAll.type = 'button';
+            viewAll.className = 'reelbox-boot-view-all';
+            viewAll.textContent = 'VIEW ALL →';
+            viewAll.setAttribute('aria-label', 'View all ' + shelf.category + ' movies');
+            viewAll.addEventListener('click', () => {
+              window.__REELBOX_PENDING_CATEGORY__ = shelf.category;
+              window.dispatchEvent(new Event('reelbox:boot-category-selected'));
+              viewAll.textContent = 'OPENING…';
             }, { once: true });
-            const poster = document.createElement('span');
-            poster.className = 'reelbox-boot-poster';
-            const image = document.createElement('img');
-            image.alt = '';
-            image.width = 480;
-            image.height = 720;
-            image.decoding = 'async';
-            image.loading = index < eagerPosterCount ? 'eager' : 'lazy';
-            if (index < 2) image.fetchPriority = 'high';
-            image.src = optimizePoster(movie.poster || '');
-            poster.append(image);
-            const name = document.createElement('strong');
-            name.textContent = movie.movie_name;
-            const category = document.createElement('small');
-            category.textContent = typeof movie.category === 'string' && movie.category ? movie.category : 'UNCATEGORIZED';
-            card.append(poster, name, category);
-            grid.append(card);
-          }
-          root.append(header, title, grid);
+            heading.append(label, viewAll);
+
+            const track = document.createElement('div');
+            track.className = 'reelbox-boot-track';
+            track.setAttribute('role', 'list');
+            track.setAttribute('aria-label', shelf.category + ' movies');
+            shelf.movies.forEach((movie, index) => {
+              const card = document.createElement('button');
+              card.type = 'button';
+              card.className = 'reelbox-boot-card';
+              card.setAttribute('role', 'listitem');
+              card.setAttribute('aria-label', 'Open ' + movie.movie_name);
+              card.addEventListener('click', () => {
+                window.__REELBOX_PENDING_MOVIE__ = movie;
+                window.dispatchEvent(new Event('reelbox:boot-movie-selected'));
+                const status = document.createElement('small');
+                status.textContent = 'OPENING…';
+                card.append(status);
+              }, { once: true });
+
+              const poster = document.createElement('span');
+              poster.className = 'reelbox-boot-poster';
+              const image = document.createElement('img');
+              image.alt = '';
+              image.width = 480;
+              image.height = 720;
+              image.decoding = 'async';
+              image.loading = shelfIndex === 0 && index < eagerPosterCount ? 'eager' : 'lazy';
+              if (shelfIndex === 0 && index < 2) image.fetchPriority = 'high';
+              image.src = optimizePoster(movie.poster || '');
+              poster.append(image);
+
+              const movieTitle = document.createElement('strong');
+              movieTitle.textContent = movie.movie_name;
+              const movieCategory = document.createElement('small');
+              movieCategory.textContent = shelf.category;
+              card.append(poster, movieTitle, movieCategory);
+              track.append(card);
+            });
+
+            section.append(heading, track);
+            collection.append(section);
+          });
+          root.append(header, title, collection);
         };
         let cached = null;
         try {
@@ -137,14 +207,27 @@
           const title = document.createElement('h1');
           title.className = 'reelbox-boot-title';
           title.textContent = 'Browse films';
-          const grid = document.createElement('section');
-          grid.className = 'reelbox-boot-grid';
-          for (let i = 0; i < 8; i += 1) {
-            const card = document.createElement('div');
-            card.className = 'reelbox-boot-skeleton';
-            grid.append(card);
+          const shelves = document.createElement('div');
+          shelves.className = 'reelbox-boot-shelves';
+          for (let i = 0; i < 2; i += 1) {
+            const section = document.createElement('section');
+            section.className = 'reelbox-boot-shelf';
+            const heading = document.createElement('div');
+            heading.className = 'reelbox-boot-shelf-heading';
+            const label = document.createElement('strong');
+            label.textContent = i === 0 ? 'Movies' : 'More films';
+            heading.append(label);
+            const track = document.createElement('div');
+            track.className = 'reelbox-boot-track';
+            for (let j = 0; j < 4; j += 1) {
+              const card = document.createElement('div');
+              card.className = 'reelbox-boot-skeleton';
+              track.append(card);
+            }
+            section.append(heading, track);
+            shelves.append(section);
           }
-          root.append(header, title, grid);
+          root.append(header, title, shelves);
         }
         const controller = typeof AbortController === 'function' ? new AbortController() : null;
         const timeout = controller && typeof AbortSignal.timeout === 'function'

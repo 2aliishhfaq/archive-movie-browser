@@ -797,3 +797,36 @@
 /* Attachment downloads stay in a hidden browsing context so a browser transport
    error cannot replace the active Reelbox page. */
 .download-target{position:fixed;left:-10000px;top:0;width:1px;height:1px;border:0;opacity:0;pointer-events:none}
+
+
+/* Category shelves: one cached set of eight films per category with native touch scrolling. */
+.category-shelves{display:grid;gap:38px}
+.category-shelf{min-width:0}
+.category-shelf-heading{display:flex;align-items:center;justify-content:space-between;gap:14px;margin-bottom:16px}
+.category-shelf-title{display:flex;align-items:baseline;gap:10px;min-width:0}
+.category-shelf-title h3{margin:0;color:#f0eee7;font-size:22px;font-weight:650;letter-spacing:-.035em}
+.category-shelf-title>span{color:#888;font:9px 'DM Mono',monospace;letter-spacing:.12em;white-space:nowrap}
+.category-shelf-actions{display:flex;align-items:center;gap:8px}
+.view-all-button,.category-back-button{border:1px solid #d9e75d;background:transparent;color:#d9e75d;padding:9px 13px;font:10px 'DM Mono',monospace;letter-spacing:.1em;white-space:nowrap;cursor:pointer}
+.view-all-button:hover,.category-back-button:hover{background:#d9e75d;color:#101010}
+.shelf-scroll-button{width:32px;height:32px;display:grid;place-items:center;border:1px solid #393936;background:#171716;color:#eee;font-size:20px;line-height:1;cursor:pointer}
+.shelf-scroll-button:hover{border-color:#d9e75d;color:#d9e75d}
+.shelf-track{display:grid;grid-auto-flow:column;grid-auto-columns:calc((100% - 5 * 18px)/6);gap:18px;min-width:0;overflow-x:auto;overscroll-behavior-x:contain;scroll-snap-type:x mandatory;scrollbar-width:none;padding:2px 2px 7px;touch-action:pan-x}
+.shelf-track::-webkit-scrollbar{display:none}
+.shelf-movie-card{display:block;width:100%;min-width:0;padding:0;border:0;background:transparent;color:inherit;text-align:left;cursor:pointer;scroll-snap-align:start}
+.shelf-movie-card .poster-wrap{aspect-ratio:2/3}
+.shelf-movie-card .movie-meta{padding-top:10px}
+.shelf-movie-card .movie-meta strong{font-size:13px}
+.shelf-movie-card:focus-visible{outline:2px solid #d9e75d;outline-offset:4px}
+.category-back-button{margin-bottom:2px}
+@media(max-width:1050px){.shelf-track{grid-auto-columns:calc((100% - 3 * 15px)/4);gap:15px}}
+@media(max-width:650px){
+  .category-shelves{gap:30px}
+  .category-shelf-heading{margin-bottom:12px}
+  .category-shelf-title h3{font-size:19px}
+  .shelf-track{grid-auto-columns:42%;gap:11px}
+  .shelf-movie-card .movie-meta strong{font-size:12px}
+  .shelf-scroll-button{display:none}
+  .view-all-button{padding:8px 10px;font-size:9px}
+  .category-back-button{margin-bottom:10px}
+}
