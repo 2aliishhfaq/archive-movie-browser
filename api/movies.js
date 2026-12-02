@@ -5,7 +5,11 @@ import { groupCatalogRowsIntoShelves } from '../src/services/catalogShelves.js';
 // Stable versioned catalogue entries stay warm for 10 years; mutations rotate the namespace.
 const CACHE_TTL = 315_360_000;
 const SEARCH_CACHE_TTL = 86_400;
-const CACHE_VERSION_KEY = 'movies:cache-version';
+const CACHE_VERSION_PREFIX = 'movies:cache-version:';
+const normalizeCategory = value => String(value || '').trim().toLowerCase().replace(/[\s]+/g, ' ').slice(0, 100);
+const categoryCacheScope = value => 'category:' + encodeURIComponent(normalizeCategory(value)).replace(/%/g, '_').replace(/[^a-z0-9_-]/gi, '-').toLowerCase().slice(0, 100);
+const movieCacheScope = value => 'movie:' + String(value);
+const cacheVersionKey = scope => CACHE_VERSION_PREFIX + scope;
 const json = (res, status, body, headers = {}) => {
   res.statusCode = status;
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -56,23 +60,24 @@ async function redisPipeline(commands) {
   if (failed) throw new Error('Redis command failed: ' + failed.error);
   return entries.map(entry => entry.result);
 }
-async function getOrCreateCacheVersion() {
-  let [version] = await redisPipeline([['GET', CACHE_VERSION_KEY]]);
+async function getOrCreateCacheVersion(scope = 'home') {
+  const key = cacheVersionKey(scope);
+  let [version] = await redisPipeline([['GET', key]]);
   if (version) return String(version);
 
   // Seed with the current epoch instead of "1". If Redis ever evicts this key,
   // a recreated namespace cannot accidentally resurrect a year-old cache generation.
   const seed = String(Date.now());
-  await redisPipeline([['SET', CACHE_VERSION_KEY, seed, 'NX']]);
-  [version] = await redisPipeline([['GET', CACHE_VERSION_KEY]]);
+  await redisPipeline([['SET', key, seed, 'NX']]);
+  [version] = await redisPipeline([['GET', key]]);
   return String(version || seed);
 }
 
-async function cached(key, load, ttl = CACHE_TTL) {
+async function cached(key, load, ttl = CACHE_TTL, scope = 'home') {
   if (!redisReady()) return { value: await load(), hit: false, configured: false };
   try {
-    const version = await getOrCreateCacheVersion();
-    const cacheKey = 'movies:v' + version + ':' + key;
+    const version = await getOrCreateCacheVersion(scope);
+    const cacheKey = 'movies:' + scope + ':v' + version + ':' + key;
     const [stored] = await redisPipeline([['GET', cacheKey]]);
     if (stored) return { value: JSON.parse(stored), hit: true, configured: true };
     const value = await load();
@@ -83,20 +88,61 @@ async function cached(key, load, ttl = CACHE_TTL) {
     return { value: await load(), hit: false, configured: true, degraded: true };
   }
 }
-async function invalidateCache() {
-  if (!redisReady()) return;
-  try { await redisPipeline([['INCR', CACHE_VERSION_KEY]]); }
-  catch (error) { console.error('redis-invalidation-failed', error.message); }
+async function invalidateCache(scopes = ['home', 'search', 'categories', 'admin']) {
+  if (!redisReady()) return false;
+  const uniqueScopes = [...new Set(scopes.filter(scope => typeof scope === 'string' && /^[a-z0-9:_%-]{1,180}$/i.test(scope)))];
+  if (!uniqueScopes.length) return true;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      // SET NX + INCR in one Redis pipeline seeds missing keys safely and rotates only
+      // the affected generations. Epoch seeds prevent evicted keys reusing old edge ids.
+      const seed = String(Date.now());
+      await redisPipeline(uniqueScopes.flatMap(scope => [
+        ['SET', cacheVersionKey(scope), seed, 'NX'],
+        ['INCR', cacheVersionKey(scope)]
+      ]));
+      return true;
+    } catch (error) {
+      if (attempt === 2) {
+        console.error('redis-invalidation-failed', error.message);
+        return false;
+      }
+      await new Promise(resolve => setTimeout(resolve, 100 * (attempt + 1)));
+    }
+  }
+  return false;
 }
-async function currentCacheVersion() {
-  if (!redisReady()) return { version: null, cacheable: false };
+
+export function resolveCacheScope(query = {}, adminView = false) {
+  if (adminView || query.admin === '1') return 'admin';
+  if (query.categories === '1') return 'categories';
+  if (query.id !== undefined) return validId(query.id) ? movieCacheScope(query.id) : 'movie:invalid';
+  if (String(query.q || '').trim()) return 'search';
+  if (String(query.category || '').trim()) return categoryCacheScope(query.category);
+  return 'home';
+}
+
+export function mutationCacheScopes({ movieId, movieIds = [], categories = [], categoryListChanged = true } = {}) {
+  const scopes = ['home', 'search', 'admin'];
+  if (categoryListChanged) scopes.push('categories');
+  if (movieId !== undefined && movieId !== null) scopes.push(movieCacheScope(movieId));
+  for (const id of movieIds) if (validId(id)) scopes.push(movieCacheScope(id));
+  for (const category of categories) scopes.push(categoryCacheScope(normalizeCategory(category) ? category : 'Uncategorized'));
+  return [...new Set(scopes)];
+}
+
+async function currentCacheVersion(scope) {
+  if (!redisReady() || !scope || !/^(?:home|search|categories|admin|category:[a-z0-9_-]{1,100}|movie:\d{1,18}|movie:invalid)$/i.test(scope)) {
+    return { version: null, cacheable: false };
+  }
   try {
-    return { version: await getOrCreateCacheVersion(), cacheable: true };
+    return { version: await getOrCreateCacheVersion(scope), cacheable: true };
   } catch (error) {
     console.error('redis-cache-version-unavailable', error.message);
     return { version: null, cacheable: false };
   }
 }
+
 function readBody(req) {
   if (req.body && typeof req.body === 'object') return Promise.resolve(req.body);
   if (typeof req.body === 'string') { try { return Promise.resolve(req.body ? JSON.parse(req.body) : {}); } catch { return Promise.reject(new Error('Invalid JSON')); } }
@@ -214,9 +260,16 @@ async function importArchiveMovies(body, sql, res) {
 
     const imported = processed.filter(Boolean);
     const skippedCount = docs.length - imported.length;
-    if (imported.length) await invalidateCache();
+    const cacheScopes = imported.length ? mutationCacheScopes({
+      movieIds: imported.map(movie => movie.id),
+      categories: imported.map(movie => movie.category),
+      categoryListChanged: true
+    }) : [];
+    const cacheInvalidated = imported.length ? await invalidateCache(cacheScopes) : true;
     return json(res, 200, {
       imported,
+      cacheScopes,
+      cacheInvalidated,
       importedCount: imported.length,
       skippedCount,
       totalFound: docs.length,
@@ -235,20 +288,26 @@ export default async function handler(req, res) {
     return json(res, 405, { error: 'Method not allowed' });
   }
   if (method !== 'GET' && !isAdmin(req)) return json(res, 401, { error: 'Admin authorization required' });
-  // The Cloudflare catalogue edge reads this tiny, uncached version before
-  // looking up its own cache. A successful admin mutation increments the
-  // Redis version, instantly moving all catalogue requests to a fresh key.
+  // The edge checks one small generation per view; admin writes rotate only affected scopes.
   if (method === 'GET' && req.query?.cacheVersion === '1') {
-    const state = await currentCacheVersion();
+    const requestedScope = String(req.query?.scope || 'home');
+    const scope = requestedScope === 'category' && normalizeCategory(req.query?.category)
+      ? categoryCacheScope(req.query.category)
+      : requestedScope === 'movie' && validId(req.query?.id)
+        ? movieCacheScope(req.query.id)
+        : ['home', 'search', 'categories', 'admin'].includes(requestedScope) ? requestedScope : null;
+    const state = await currentCacheVersion(scope);
     return json(res, 200, state, {
       'Cache-Control': 'no-store, max-age=0',
       'X-Movies-Cache-Version': state.version || 'uncacheable'
     });
   }
-  if (!process.env.DATABASE_URL) return json(res, 503, { error: 'Database is not configured' });
-  const sql = neon(process.env.DATABASE_URL, { fetchOptions: { signal: AbortSignal.timeout(8000) } });
+  const sql = process.env.DATABASE_URL
+    ? neon(process.env.DATABASE_URL, { fetchOptions: { signal: AbortSignal.timeout(8000) } })
+    : null;
   try {
     if (method === 'GET') {
+      if (!sql) return json(res, 503, { error: 'Database is not configured' });
       const adminView = req.query?.admin === '1';
       if (adminView && !isAdmin(req)) return json(res, 401, { error: 'Admin authorization required' });
       const id = req.query?.id;
@@ -260,6 +319,7 @@ export default async function handler(req, res) {
       const limit = Math.min(adminView ? 500 : 100, Math.max(1, Number.parseInt(req.query?.limit, 10) || 24));
       const offset = Math.max(0, Number.parseInt(req.query?.offset, 10) || 0);
       const key = JSON.stringify({ id: id || null, q, category, limit, offset, categories: req.query?.categories === '1', withCategories, grouped, shelfLimit });
+      const cacheScope = resolveCacheScope(req.query, adminView);
       const result = await cached((adminView ? 'admin:' : '') + key, async () => {
         if (id !== undefined) {
           if (!validId(id)) return { movie: null };
@@ -317,7 +377,7 @@ export default async function handler(req, res) {
           offset,
           ...(withCategories ? { categories: categoryRows.map(row => row.category) } : {})
         };
-      }, q ? SEARCH_CACHE_TTL : CACHE_TTL);
+      }, q ? SEARCH_CACHE_TTL : CACHE_TTL, cacheScope);
       return json(res, 200, result.value, {
         'X-Cache': result.hit ? 'HIT' : result.degraded ? 'BYPASS-ERROR' : result.configured ? 'MISS' : 'DISABLED',
         // Redis is the canonical catalogue cache; don't let Vercel's CDN
@@ -327,18 +387,32 @@ export default async function handler(req, res) {
     }
     if (method === 'POST') {
       const body = await readBody(req);
+      if (body.action === 'refresh-cache') {
+        const requestedScopes = Array.isArray(body.cacheScopes) ? body.cacheScopes : [];
+        const cacheScopes = [...new Set(requestedScopes.filter(scope => typeof scope === 'string' &&
+          /^(?:home|search|categories|admin|category:[a-z0-9_-]{1,100}|movie:\d{1,18})$/i.test(scope)))];
+        if (!cacheScopes.length) return json(res, 400, { error: 'Valid cache scopes are required.' });
+        const cacheInvalidated = await invalidateCache(cacheScopes);
+        return json(res, 200, { cacheInvalidated, cacheScopes });
+      }
+      if (!sql) return json(res, 503, { error: 'Database is not configured' });
       if (body.action === 'import') return await importArchiveMovies(body, sql, res);
       const movie = validateMovie(body);
       if (typeof movie === 'string') return json(res, 400, { error: movie });
       const rows = await sql`INSERT INTO public.movies (movie_name, category, poster, movie_link) VALUES (${movie.movie_name}, ${movie.category}, ${movie.poster}, ${movie.movie_link}) RETURNING id, movie_name, category, poster, movie_link`;
-      await invalidateCache();
-      return json(res, 201, { movie: rows[0] });
+      const cacheScopes = mutationCacheScopes({ movieId: rows[0]?.id, categories: [movie.category], categoryListChanged: true });
+      const cacheInvalidated = await invalidateCache(cacheScopes);
+      return json(res, 201, { movie: rows[0], cacheInvalidated, cacheScopes });
     }
     const body = await readBody(req);
+    if (!sql) return json(res, 503, { error: 'Database is not configured' });
     if (!validId(body.id)) return json(res, 400, { error: 'A valid numeric id is required' });
     if (method === 'PUT') {
       const movie = validateMovie(body);
       if (typeof movie === 'string') return json(res, 400, { error: movie });
+      const previousRows = await sql`SELECT category FROM public.movies WHERE id = ${String(body.id)} LIMIT 1`;
+      if (!previousRows.length) return json(res, 404, { error: 'Movie not found' });
+      const previousCategory = previousRows[0].category;
       const rows = await sql`UPDATE public.movies SET movie_name = ${movie.movie_name}, category = ${movie.category}, poster = ${movie.poster}, movie_link = ${movie.movie_link}
         WHERE id = ${String(body.id)}
           AND (movie_name IS DISTINCT FROM ${movie.movie_name}
@@ -351,13 +425,16 @@ export default async function handler(req, res) {
         if (!existing.length) return json(res, 404, { error: 'Movie not found' });
         return json(res, 200, { movie: existing[0], unchanged: true });
       }
-      await invalidateCache();
-      return json(res, 200, { movie: rows[0], unchanged: false });
+      const categoryChanged = String(previousCategory || '').trim() !== String(movie.category || '').trim();
+      const cacheScopes = mutationCacheScopes({ movieId: rows[0].id, categories: [previousCategory, movie.category], categoryListChanged: categoryChanged });
+      const cacheInvalidated = await invalidateCache(cacheScopes);
+      return json(res, 200, { movie: rows[0], unchanged: false, cacheInvalidated, cacheScopes });
     }
-    const rows = await sql`DELETE FROM public.movies WHERE id = ${String(body.id)} RETURNING id`;
+    const rows = await sql`DELETE FROM public.movies WHERE id = ${String(body.id)} RETURNING id, category`;
     if (!rows.length) return json(res, 404, { error: 'Movie not found' });
-    await invalidateCache();
-    return json(res, 200, { deleted: true, id: String(rows[0].id) });
+    const cacheScopes = mutationCacheScopes({ movieId: rows[0].id, categories: [rows[0].category], categoryListChanged: true });
+    const cacheInvalidated = await invalidateCache(cacheScopes);
+    return json(res, 200, { deleted: true, id: String(rows[0].id), cacheInvalidated, cacheScopes });
   } catch (error) {
     console.error('movies-api-error', error.message);
     return json(res, 503, { error: 'Movie service temporarily unavailable' }, { 'Retry-After': '30' });

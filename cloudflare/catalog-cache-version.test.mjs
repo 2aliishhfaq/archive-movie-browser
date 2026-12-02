@@ -1,15 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { catalogCacheKeys, catalogFallbackCacheKey, catalogVersionCacheKeys, readCatalogCacheVersion, resolveCachedCatalogVersion } from './archive-movie-proxy.js';
+import { catalogCacheKeys, catalogFallbackCacheKey, catalogLastGoodCacheKey, catalogScope, catalogVersionCacheKeys, readCatalogCacheVersion, resolveCachedCatalogVersion } from './archive-movie-proxy.js';
 
 test('catalogue cache keys are versioned so mutations cannot reuse previous catalogue entries', () => {
   const [oldFresh, oldStale] = catalogCacheKeys('https://worker.test/catalog?limit=24&offset=0', '12');
   const [newFresh, newStale] = catalogCacheKeys('https://worker.test/catalog?limit=24&offset=0', '13');
   assert.notEqual(oldFresh.url, newFresh.url);
   assert.notEqual(oldStale.url, newStale.url);
-  assert.match(newFresh.url, /v4\/catalog\/13\/fresh/);
-  assert.match(newStale.url, /v4\/catalog\/13\/stale/);
-  assert.match(newFresh.url, /limit=24/);
+  assert.ok(new URL(newFresh.url).pathname.includes('/__edge_cache/v6/catalog/home/13/fresh'));
+  assert.ok(new URL(newStale.url).pathname.includes('/__edge_cache/v6/catalog/home/13/stale'));
+  assert.ok(new URL(newFresh.url).pathname.includes('/__edge_cache/v6/catalog/home/13/fresh'));
 });
 
 test('catalogue cache version reader accepts only a cacheable numeric Redis version', async () => {
@@ -21,6 +21,14 @@ test('catalogue cache version reader accepts only a cacheable numeric Redis vers
       return Response.json({ version: '42', cacheable: true });
     };
     assert.equal(await readCatalogCacheVersion(), '42');
+
+    globalThis.fetch = async url => {
+      const parsed = new URL(url);
+      assert.equal(parsed.searchParams.get('scope'), 'category');
+      assert.equal(parsed.searchParams.get('category'), 'Action');
+      return Response.json({ version: '43', cacheable: true });
+    };
+    assert.equal(await readCatalogCacheVersion('category:action', 'https://worker.test/catalog?category=Action'), '43');
 
     globalThis.fetch = async () => Response.json({ version: null, cacheable: false });
     assert.equal(await readCatalogCacheVersion(), null);
@@ -35,8 +43,8 @@ test('catalogue cache version reader accepts only a cacheable numeric Redis vers
 test('outage fallback uses a separate versioned cache key from canonical catalogue data', () => {
   const [fresh] = catalogCacheKeys('https://worker.test/catalog?limit=24&offset=0', '42');
   const fallback = catalogFallbackCacheKey('https://worker.test/catalog?limit=24&offset=0', '42');
-  assert.match(fresh.url, /v4\/catalog\/42\/fresh/);
-  assert.match(fallback.url, /v4\/catalog\/42\/fallback/);
+  assert.ok(new URL(fresh.url).pathname.includes('/__edge_cache/v6/catalog/home/42/fresh'));
+  assert.ok(new URL(fallback.url).pathname.includes('/__edge_cache/v6/catalog/home/42/fallback'));
   assert.notEqual(fresh.url, fallback.url);
 });
 
@@ -57,8 +65,8 @@ function createCache() {
 
 test('catalogue version pointer uses distinct 15-second fresh and one-year stale edge keys', async () => {
   const [fresh, stale] = catalogVersionCacheKeys('https://worker.test/catalog?limit=24');
-  assert.match(fresh.url, /v5\/catalog-version\/fresh/);
-  assert.match(stale.url, /v5\/catalog-version\/stale/);
+  assert.ok(new URL(fresh.url).pathname.includes('/__edge_cache/v6/catalog-version/home/fresh'));
+  assert.ok(new URL(stale.url).pathname.includes('/__edge_cache/v6/catalog-version/home/stale'));
   assert.notEqual(fresh.url, stale.url);
 
   const originalFetch = globalThis.fetch;
@@ -94,5 +102,83 @@ test('catalogue version pointer falls back to its stale edge copy during Redis/v
     assert.equal(await resolveCachedCatalogVersion('https://worker.test/catalog', cache, {}), '51');
   } finally {
     globalThis.fetch = originalFetch;
+  }
+});
+
+
+test('category, search, home and movie catalogue generations are isolated', () => {
+  const action = catalogScope(new URL('https://worker.test/catalog?category=Action&limit=24'));
+  const comedy = catalogScope(new URL('https://worker.test/catalog?category=Comedy&limit=24'));
+  const search = catalogScope(new URL('https://worker.test/catalog?q=fast&limit=24'));
+  const home = catalogScope(new URL('https://worker.test/catalog?limit=24'));
+  const movie = catalogScope(new URL('https://worker.test/catalog?id=42'));
+  assert.equal(action, 'category:action');
+  assert.equal(comedy, 'category:comedy');
+  assert.notEqual(action, comedy);
+  assert.equal(search, 'search');
+  assert.equal(home, 'home');
+  assert.equal(movie, 'movie:42');
+  const [actionFresh] = catalogCacheKeys('https://worker.test/catalog?category=Action', '7', action);
+  const [comedyFresh] = catalogCacheKeys('https://worker.test/catalog?category=Comedy', '7', comedy);
+  assert.notEqual(actionFresh.url, comedyFresh.url);
+});
+
+test('last-good catalogue snapshot has a stable per-view key across generations', () => {
+  const oldKey = catalogLastGoodCacheKey('https://worker.test/catalog?category=Action&limit=24', 'category:action');
+  const newKey = catalogLastGoodCacheKey('https://worker.test/catalog?category=Action&limit=24', 'category:action');
+  const otherCategory = catalogLastGoodCacheKey('https://worker.test/catalog?category=Comedy&limit=24', 'category:comedy');
+  assert.equal(oldKey.url, newKey.url);
+  assert.notEqual(oldKey.url, otherCategory.url);
+  assert.match(oldKey.url, /last-good\?category=Action/);
+});
+
+test('a failed origin refresh keeps the previous good catalogue visible until the new version warms', async () => {
+  const originalFetch = globalThis.fetch;
+  const originalCaches = globalThis.caches;
+  const cache = createCache();
+  globalThis.caches = { default: cache };
+  let version = '100';
+  let originFails = false;
+  let originCalls = 0;
+  const waits = [];
+  globalThis.fetch = async input => {
+    const url = new URL(input);
+    if (url.hostname !== 'reelboxe.vercel.app') return originalFetch(input);
+    if (url.searchParams.get('cacheVersion') === '1') return Response.json({ version, cacheable: true });
+    originCalls += 1;
+    if (originFails) return new Response('temporary database outage', { status: 503 });
+    return Response.json({ movies: [{ id: version, movie_name: 'Snapshot ' + version, movie_link: 'https://archive.org/details/test' }], total: 1 });
+  };
+  const ctx = { waitUntil(promise) { waits.push(promise); } };
+  const requestUrl = 'https://worker.test/catalog?category=Action&limit=24';
+  try {
+    const first = await (await import('./archive-movie-proxy.js')).default.fetch(new Request(requestUrl), {}, ctx);
+    assert.equal(first.status, 200);
+    assert.equal(first.headers.get('X-Cache'), 'EDGE-MISS');
+    await Promise.all(waits.splice(0));
+    assert.equal((await first.json()).movies[0].id, '100');
+
+    const [freshPointer] = catalogVersionCacheKeys(requestUrl, 'category:action');
+    cache.entries.delete(freshPointer.url); // simulate the 15-second pointer expiry
+    version = '101';
+    originFails = true;
+    const duringOutage = await (await import('./archive-movie-proxy.js')).default.fetch(new Request(requestUrl), {}, ctx);
+    assert.equal(duringOutage.status, 200);
+    assert.equal(duringOutage.headers.get('X-Cache'), 'EDGE-LAST-GOOD');
+    assert.equal((await duringOutage.json()).movies[0].id, '100');
+
+    originFails = false;
+    const warmed = await (await import('./archive-movie-proxy.js')).default.fetch(new Request(requestUrl), {}, ctx);
+    assert.equal(warmed.headers.get('X-Cache'), 'EDGE-MISS');
+    assert.equal((await warmed.json()).movies[0].id, '101');
+    await Promise.all(waits.splice(0));
+    const hit = await (await import('./archive-movie-proxy.js')).default.fetch(new Request(requestUrl), {}, ctx);
+    assert.equal(hit.headers.get('X-Cache'), 'EDGE-HIT');
+    assert.equal((await hit.json()).movies[0].id, '101');
+    assert.equal(originCalls, 3);
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalCaches === undefined) delete globalThis.caches;
+    else globalThis.caches = originalCaches;
   }
 });

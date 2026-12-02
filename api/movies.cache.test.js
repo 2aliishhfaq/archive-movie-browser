@@ -1,0 +1,132 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import handler, { mutationCacheScopes, resolveCacheScope } from './movies.js';
+import { catalogScope } from '../cloudflare/archive-movie-proxy.js';
+
+test('public catalogue requests use independent cache generations by view', () => {
+  assert.equal(resolveCacheScope({ limit: '24', offset: '0' }), 'home');
+  assert.equal(resolveCacheScope({ categories: '1' }), 'categories');
+  assert.equal(resolveCacheScope({ category: 'Action' }), 'category:action');
+  assert.equal(resolveCacheScope({ category: '  SCI-FI  ' }), 'category:sci-fi');
+  const categoryUrl = new URL('https://worker.test/catalog?category=Drama+%26+Romance');
+  assert.equal(resolveCacheScope({ category: 'Drama & Romance' }), catalogScope(categoryUrl), 'Vercel and Worker must derive the same cache scope');
+  assert.equal(resolveCacheScope({ q: 'fast', category: 'Action' }), 'search');
+  assert.equal(resolveCacheScope({ id: '18' }), 'movie:18');
+  assert.equal(resolveCacheScope({ admin: '1' }), 'admin');
+});
+
+test('adding a movie refreshes home, search, admin, its category and its own detail only', () => {
+  const scopes = mutationCacheScopes({ movieId: 42, categories: ['Action'], categoryListChanged: true });
+  assert.deepEqual(scopes.sort(), ['admin', 'categories', 'category:action', 'home', 'movie:42', 'search'].sort());
+  assert.equal(scopes.includes('category:comedy'), false);
+});
+
+test('editing a movie without changing category leaves category index generation untouched', () => {
+  const scopes = mutationCacheScopes({ movieId: 42, categories: ['Action'], categoryListChanged: false });
+  assert.deepEqual(scopes.sort(), ['admin', 'category:action', 'home', 'movie:42', 'search'].sort());
+  assert.equal(scopes.includes('categories'), false);
+});
+
+test('moving a movie refreshes only its old and new category generations', () => {
+  const scopes = mutationCacheScopes({ movieId: 42, categories: ['Action', 'Comedy'], categoryListChanged: true });
+  assert.equal(scopes.includes('category:action'), true);
+  assert.equal(scopes.includes('category:comedy'), true);
+  assert.equal(scopes.includes('category:horror'), false);
+});
+
+test('bulk imports invalidate each imported movie and category once', () => {
+  const scopes = mutationCacheScopes({ movieIds: [42, 43, 42], categories: ['Action', 'Comedy', 'Action'], categoryListChanged: true });
+  assert.equal(scopes.filter(scope => scope === 'movie:42').length, 1);
+  assert.equal(scopes.filter(scope => scope === 'movie:43').length, 1);
+  assert.equal(scopes.filter(scope => scope === 'category:action').length, 1);
+  assert.equal(scopes.filter(scope => scope === 'category:comedy').length, 1);
+});
+
+test('uncategorized movies invalidate the uncategorized shelf generation', () => {
+  const scopes = mutationCacheScopes({ movieId: 44, categories: [null], categoryListChanged: true });
+  assert.equal(scopes.includes('category:uncategorized'), true);
+});
+
+test('admin can retry cache invalidation without requiring a Neon connection', async () => {
+  const previous = {
+    url: process.env.KV_REST_API_URL,
+    token: process.env.KV_REST_API_TOKEN,
+    db: process.env.DATABASE_URL,
+    admin: process.env.MOVIES_ADMIN_TOKEN,
+    fetch: globalThis.fetch,
+  };
+  process.env.KV_REST_API_URL = 'https://redis.test';
+  process.env.KV_REST_API_TOKEN = 'redis-token';
+  delete process.env.DATABASE_URL;
+  process.env.MOVIES_ADMIN_TOKEN = 'admin-token';
+  let pipelineCommands;
+  globalThis.fetch = async (url, options) => {
+    assert.equal(String(url), 'https://redis.test/pipeline');
+    pipelineCommands = JSON.parse(options.body);
+    return Response.json(pipelineCommands.map(command => ({ result: command[0] === 'SET' ? 'OK' : 7 })));
+  };
+  const response = {
+    statusCode: 0,
+    headers: {},
+    setHeader(name, value) { this.headers[name] = value; },
+    end(body) { this.body = body; },
+  };
+  try {
+    await handler({
+      method: 'POST',
+      headers: { authorization: 'Bearer admin-token' },
+      body: { action: 'refresh-cache', cacheScopes: ['home', 'category:action'] },
+      query: {},
+    }, response);
+    const body = JSON.parse(response.body);
+    assert.equal(response.statusCode, 200);
+    assert.equal(body.cacheInvalidated, true);
+    assert.deepEqual(body.cacheScopes, ['home', 'category:action']);
+    assert.equal(pipelineCommands.length, 4);
+    assert.deepEqual(pipelineCommands.map(command => command[0]), ['SET', 'INCR', 'SET', 'INCR']);
+  } finally {
+    globalThis.fetch = previous.fetch;
+    for (const [key, value] of Object.entries({ KV_REST_API_URL: previous.url, KV_REST_API_TOKEN: previous.token, DATABASE_URL: previous.db, MOVIES_ADMIN_TOKEN: previous.admin })) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+  }
+});
+
+test('admin cache retry reports a pending refresh instead of hiding Redis failure', async () => {
+  const previous = {
+    url: process.env.KV_REST_API_URL,
+    token: process.env.KV_REST_API_TOKEN,
+    db: process.env.DATABASE_URL,
+    admin: process.env.MOVIES_ADMIN_TOKEN,
+    fetch: globalThis.fetch,
+  };
+  process.env.KV_REST_API_URL = 'https://redis.test';
+  process.env.KV_REST_API_TOKEN = 'redis-token';
+  delete process.env.DATABASE_URL;
+  process.env.MOVIES_ADMIN_TOKEN = 'admin-token';
+  let attempts = 0;
+  globalThis.fetch = async () => { attempts += 1; return new Response('Redis unavailable', { status: 503 }); };
+  const response = {
+    statusCode: 0,
+    headers: {},
+    setHeader(name, value) { this.headers[name] = value; },
+    end(body) { this.body = body; },
+  };
+  try {
+    await handler({
+      method: 'POST',
+      headers: { authorization: 'Bearer admin-token' },
+      body: { action: 'refresh-cache', cacheScopes: ['home'] },
+      query: {},
+    }, response);
+    const body = JSON.parse(response.body);
+    assert.equal(response.statusCode, 200);
+    assert.equal(body.cacheInvalidated, false);
+    assert.equal(attempts, 3);
+  } finally {
+    globalThis.fetch = previous.fetch;
+    for (const [key, value] of Object.entries({ KV_REST_API_URL: previous.url, KV_REST_API_TOKEN: previous.token, DATABASE_URL: previous.db, MOVIES_ADMIN_TOKEN: previous.admin })) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+  }
+});

@@ -21,32 +21,52 @@ function withHeaders(response, extra = {}) {
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 }
 
-export function catalogCacheKeys(requestUrl, version) {
+export function catalogScope(url) {
+  const params = url instanceof URL ? url.searchParams : new URL(url).searchParams;
+  if (params.get("admin") === "1") return "admin";
+  if (params.get("categories") === "1") return "categories";
+  const id = params.get("id");
+  if (id !== null) return /^\d{1,18}$/.test(id) ? "movie:" + id : "movie:invalid";
+  if ((params.get("q") || "").trim()) return "search";
+  const category = (params.get("category") || "").trim().toLowerCase().replace(/\s+/g, " ");
+  if (category) return "category:" + encodeURIComponent(category.slice(0, 100)).replace(/%/g, "_").replace(/[^a-z0-9_-]/gi, "-").toLowerCase().slice(0, 100);
+  return "home";
+}
+
+export function catalogCacheKeys(requestUrl, version, scope = "home") {
   const request = new URL(requestUrl);
   const fresh = new URL(request.origin);
-  fresh.pathname = "/__edge_cache/v4/catalog/" + encodeURIComponent(version) + "/fresh";
+  fresh.pathname = "/__edge_cache/v6/catalog/" + encodeURIComponent(scope) + "/" + encodeURIComponent(version) + "/fresh";
   fresh.search = request.search;
   const stale = new URL(request.origin);
-  stale.pathname = "/__edge_cache/v4/catalog/" + encodeURIComponent(version) + "/stale";
+  stale.pathname = "/__edge_cache/v6/catalog/" + encodeURIComponent(scope) + "/" + encodeURIComponent(version) + "/stale";
   stale.search = request.search;
   return [new Request(fresh.toString()), new Request(stale.toString())];
 }
 
-export function catalogVersionCacheKeys(requestUrl) {
+export function catalogVersionCacheKeys(requestUrl, scope = "home") {
   const request = new URL(requestUrl);
   const fresh = new URL(request.origin);
-  fresh.pathname = "/__edge_cache/v5/catalog-version/fresh";
+  fresh.pathname = "/__edge_cache/v6/catalog-version/" + encodeURIComponent(scope) + "/fresh";
   const stale = new URL(request.origin);
-  stale.pathname = "/__edge_cache/v5/catalog-version/stale";
+  stale.pathname = "/__edge_cache/v6/catalog-version/" + encodeURIComponent(scope) + "/stale";
   return [new Request(fresh.toString()), new Request(stale.toString())];
 }
 
-export function catalogFallbackCacheKey(requestUrl, version) {
+export function catalogFallbackCacheKey(requestUrl, version, scope = "home") {
   const request = new URL(requestUrl);
   const fallback = new URL(request.origin);
-  fallback.pathname = "/__edge_cache/v4/catalog/" + encodeURIComponent(version) + "/fallback";
+  fallback.pathname = "/__edge_cache/v6/catalog/" + encodeURIComponent(scope) + "/" + encodeURIComponent(version) + "/fallback";
   fallback.search = request.search;
   return new Request(fallback.toString());
+}
+
+export function catalogLastGoodCacheKey(requestUrl, scope = "home") {
+  const request = new URL(requestUrl);
+  const lastGood = new URL(request.origin);
+  lastGood.pathname = "/__edge_cache/v6/catalog/" + encodeURIComponent(scope) + "/last-good";
+  lastGood.search = request.search;
+  return new Request(lastGood.toString());
 }
 
 function archiveVideoFile(files = []) {
@@ -144,7 +164,7 @@ async function archiveCatalogFallback(url) {
   };
 }
 
-async function cacheCatalogResponse(cache, freshKey, staleKey, body, source, ttl, ctx) {
+async function cacheCatalogResponse(cache, freshKey, staleKey, lastGoodKey, body, source, ttl, ctx) {
   const baseHeaders = new Headers({
     ...cors,
     "Content-Type": "application/json; charset=utf-8",
@@ -157,14 +177,19 @@ async function cacheCatalogResponse(cache, freshKey, staleKey, body, source, ttl
   });
   ctx.waitUntil(Promise.all([
     cache.put(freshKey, cachedResponse.clone()),
-    cache.put(staleKey, cachedResponse.clone())
+    cache.put(staleKey, cachedResponse.clone()),
+    cache.put(lastGoodKey, cachedResponse.clone())
   ]).catch(() => {}));
   return withHeaders(cachedResponse, { "X-Cache": "EDGE-MISS", "Cache-Control": "no-store" });
 }
 
-export async function readCatalogCacheVersion() {
+export async function readCatalogCacheVersion(scope = "home", requestUrl = "https://worker.invalid/catalog") {
   const versionUrl = new URL(CATALOG_ORIGIN);
+  const request = new URL(requestUrl);
   versionUrl.searchParams.set('cacheVersion', '1');
+  if (scope.startsWith("category:")) { versionUrl.searchParams.set("scope", "category"); versionUrl.searchParams.set("category", request.searchParams.get("category") || ""); }
+  else if (scope.startsWith("movie:")) { versionUrl.searchParams.set("scope", "movie"); versionUrl.searchParams.set("id", request.searchParams.get("id") || ""); }
+  else versionUrl.searchParams.set("scope", scope);
   try {
     const response = await fetch(versionUrl.toString(), {
       headers: { Accept: 'application/json', 'Cache-Control': 'no-cache', Pragma: 'no-cache' },
@@ -181,7 +206,8 @@ export async function readCatalogCacheVersion() {
 }
 
 export async function resolveCachedCatalogVersion(requestUrl, cache, ctx) {
-  const [freshKey, staleKey] = catalogVersionCacheKeys(requestUrl);
+  const scope = catalogScope(new URL(requestUrl));
+  const [freshKey, staleKey] = catalogVersionCacheKeys(requestUrl, scope);
   try {
     const cached = await cache.match(freshKey);
     if (cached) {
@@ -190,7 +216,7 @@ export async function resolveCachedCatalogVersion(requestUrl, cache, ctx) {
     }
   } catch { /* Try the origin pointer and then the long-lived stale pointer. */ }
 
-  const version = await readCatalogCacheVersion();
+  const version = await readCatalogCacheVersion(scope, requestUrl);
   if (version) {
     const fresh = new Response(version, { headers: { "Cache-Control": "public, max-age=" + CATALOG_VERSION_TTL } });
     const stale = new Response(version, { headers: { "Cache-Control": "public, max-age=" + CATALOG_VERSION_STALE_TTL } });
@@ -219,10 +245,12 @@ async function handleCatalog(request, ctx) {
   }
   const url = new URL(request.url);
   const cache = caches.default;
+  const scope = catalogScope(url);
   const version = await resolveCachedCatalogVersion(url, cache, ctx);
   const cacheEnabled = Boolean(version);
-  const [freshKey, staleKey] = cacheEnabled ? catalogCacheKeys(url, version) : [null, null];
-  const fallbackKey = cacheEnabled ? catalogFallbackCacheKey(url, version) : null;
+  const [freshKey, staleKey] = cacheEnabled ? catalogCacheKeys(url, version, scope) : [null, null];
+  const fallbackKey = cacheEnabled ? catalogFallbackCacheKey(url, version, scope) : null;
+  const lastGoodKey = cacheEnabled ? new Request(new URL("/__edge_cache/v6/catalog/" + encodeURIComponent(scope) + "/last-good" + url.search, url.origin)) : null;
   const cacheTtl = url.searchParams.get("q")?.trim() ? SEARCH_CATALOG_TTL : CATALOG_TTL;
 
   if (cacheEnabled) {
@@ -251,7 +279,7 @@ async function handleCatalog(request, ctx) {
       if (parsed && typeof parsed === "object") {
         const source = "database";
         const response = cacheEnabled
-          ? await cacheCatalogResponse(cache, freshKey, staleKey, JSON.stringify(parsed), source, cacheTtl, ctx)
+          ? await cacheCatalogResponse(cache, freshKey, staleKey, lastGoodKey, JSON.stringify(parsed), source, cacheTtl, ctx)
           : withHeaders(new Response(JSON.stringify(parsed), { status: 200, headers: { ...cors, "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" } }), { "X-Cache": "BYPASS-NO-VERSION" });
         const headers = new Headers(response.headers);
         const originCache = origin.headers.get("X-Cache");
@@ -263,6 +291,13 @@ async function handleCatalog(request, ctx) {
   } catch { /* Vercel/Neon/Redis quota, rate-limit, or network failure. */ }
 
   if (stale) return withHeaders(stale, { "X-Cache": "EDGE-STALE", "Warning": '110 - "Response is stale"', "Cache-Control": "no-store" });
+
+  if (cacheEnabled) {
+    try {
+      const lastGood = await cache.match(lastGoodKey);
+      if (lastGood) return withHeaders(lastGood, { "X-Cache": "EDGE-LAST-GOOD", "Warning": '110 - "Serving previous catalogue snapshot"', "Cache-Control": "no-store" });
+    } catch { /* Continue to the separately cached Archive.org fallback. */ }
+  }
 
   // Archive.org is an outage fallback, never the canonical catalogue. Keep it in a
   // separate short-lived key so a temporary database outage cannot poison the year-long cache.

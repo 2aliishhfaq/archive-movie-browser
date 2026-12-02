@@ -18,6 +18,8 @@ function AdminPanel() {
   const [editingId, setEditingId] = useState(null);
   const [adminLoading, setAdminLoading] = useState(false);
   const [availableCategories, setAvailableCategories] = useState([]);
+  const [pendingCacheScopes, setPendingCacheScopes] = useState([]);
+  const [cacheRetryBusy, setCacheRetryBusy] = useState(false);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -73,7 +75,10 @@ function AdminPanel() {
       if (!response.ok) throw new Error(data.error || 'Delete failed.');
       announceMovieChange();
       setAdminMovies(rows => rows.filter(movie => String(movie.id) !== String(id)));
-      setManualMessage('Movie deleted from the catalogue.');
+      setPendingCacheScopes(data.cacheInvalidated === false ? data.cacheScopes || [] : []);
+      setManualMessage(data.cacheInvalidated === false
+        ? 'Movie deleted, but cache refresh is pending. The previous public catalogue remains available until refresh succeeds.'
+        : 'Movie deleted from the catalogue.');
       fetchCategoryOptions().then(setAvailableCategories).catch(() => {});
     } catch (err) { setError(err.message || 'Delete failed.'); }
   }
@@ -103,7 +108,10 @@ function AdminPanel() {
         return;
       }
       announceMovieChange();
-      setManualMessage(editingId ? 'Movie updated successfully.' : 'Movie published to the public catalogue.');
+      setPendingCacheScopes(data.cacheInvalidated === false ? data.cacheScopes || [] : []);
+      setManualMessage(data.cacheInvalidated === false
+        ? 'Movie saved, but cache refresh is pending. The previous public catalogue remains available until refresh succeeds.'
+        : editingId ? 'Movie updated successfully.' : 'Movie published to the public catalogue.');
       setManualMovie({ movie_name: '', category: '', poster: '', movie_link: '' });
       setEditingId(null);
       await Promise.all([
@@ -112,6 +120,30 @@ function AdminPanel() {
       ]);
     } catch (err) { setManualMessage(err.message || 'Save failed.'); }
     finally { setManualBusy(false); }
+  }
+
+  async function retryCacheRefresh() {
+    if (!pendingCacheScopes.length || cacheRetryBusy) return;
+    setCacheRetryBusy(true);
+    try {
+      const response = await fetch('/api/movies', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token.trim() },
+        body: JSON.stringify({ action: 'refresh-cache', cacheScopes: pendingCacheScopes }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'Cache refresh retry failed.');
+      if (!data.cacheInvalidated) throw new Error('Redis is still unavailable. The previous cached catalogue is being kept.');
+      setPendingCacheScopes([]);
+      setManualMessage('Cache refresh completed. Public catalogue will update on the next edge refresh.');
+      setResult(current => current ? { ...current, cacheRefreshPending: false } : current);
+      announceMovieChange();
+      await loadAdminMovies();
+    } catch (err) {
+      setManualMessage(err.message || 'Cache refresh retry failed.');
+    } finally {
+      setCacheRetryBusy(false);
+    }
   }
 
   async function handleSubmit(event) {
@@ -128,7 +160,8 @@ function AdminPanel() {
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || 'Import request failed.');
       if (data.importedCount > 0) announceMovieChange();
-      setResult(data);
+      setPendingCacheScopes(data.cacheInvalidated === false ? data.cacheScopes || [] : []);
+      setResult({ ...data, cacheRefreshPending: data.cacheInvalidated === false });
       await Promise.all([
         loadAdminMovies(),
         fetchCategoryOptions().then(setAvailableCategories),
@@ -142,6 +175,7 @@ function AdminPanel() {
     setToken('');
     setAuthorized(false);
     setAdminMovies([]);
+    setPendingCacheScopes([]);
     setResult(null);
     setError('');
     setManualMessage('');
@@ -184,6 +218,7 @@ function AdminPanel() {
             {editingId && <button className="admin-clear" type="button" onClick={() => { setEditingId(null); setManualMovie({ movie_name: '', category: '', poster: '', movie_link: '' }); }}>CANCEL EDIT</button>}
           </form>
           {manualMessage && <div className="admin-message" role="status">{manualMessage}</div>}
+          {pendingCacheScopes.length > 0 && <button className="admin-submit" type="button" onClick={retryCacheRefresh} disabled={cacheRetryBusy}>{cacheRetryBusy ? 'REFRESHING CACHE…' : 'RETRY CACHE REFRESH'}</button>}
         </section>
         <section className="dashboard-section">
           <div className="dashboard-section-heading"><p className="eyebrow">MANAGE PUBLISHED MOVIES</p><h2>Movie library</h2><p>Edit or remove movies already visible to visitors.</p></div>
@@ -202,7 +237,7 @@ function AdminPanel() {
             <button className="admin-submit" type="submit" disabled={busy}>{busy ? 'IMPORTING FILMS…' : 'SEARCH & IMPORT FILMS ↗'}</button>
           </form>
           {error && <div className="admin-message admin-error" role="alert">{error}</div>}
-          {result && <section className="admin-result" aria-live="polite"><div className="admin-stats"><div><strong>{result.importedCount}</strong><span>IMPORTED</span></div><div><strong>{result.skippedCount}</strong><span>SKIPPED</span></div><div><strong>{result.totalFound}</strong><span>FOUND</span></div></div><p>{result.message}</p>{result.imported?.length > 0 && <div className="admin-imported">{result.imported.map(movie => <div key={movie.id}><strong>{movie.movie_name}</strong><span>{movie.category}</span></div>)}</div>}<a className="admin-view" href="/">VIEW PUBLIC CATALOG ↗</a></section>}
+          {result && <section className="admin-result" aria-live="polite"><div className="admin-stats"><div><strong>{result.importedCount}</strong><span>IMPORTED</span></div><div><strong>{result.skippedCount}</strong><span>SKIPPED</span></div><div><strong>{result.totalFound}</strong><span>FOUND</span></div></div><p>{result.message}</p>{result.cacheRefreshPending && <p className="admin-message admin-error" role="alert">Movies were imported, but the public cache refresh is pending. Existing cached catalogue data remains available.</p>}{result.imported?.length > 0 && <div className="admin-imported">{result.imported.map(movie => <div key={movie.id}><strong>{movie.movie_name}</strong><span>{movie.category}</span></div>)}</div>}<a className="admin-view" href="/">VIEW PUBLIC CATALOG ↗</a></section>}
         </section>
         <datalist id="reelbox-category-options">
           {availableCategories.map(item => <option key={item} value={item} />)}
