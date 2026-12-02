@@ -62,7 +62,7 @@
           return;
         }
         const KEY = 'reelbox-home-shelves-v1';
-        const endpoint = 'https://archive-movie-proxy.2aliishhfaq.workers.dev/catalog?grouped=1&shelfLimit=8&catalogShape=4';
+        const endpoint = 'https://archive-movie-proxy.2aliishhfaq.workers.dev/catalog?grouped=1&shelfLimit=8&catalogShape=5';
         const isValid = data => data && (
           (Array.isArray(data.shelves) && data.shelves.some(shelf => shelf && typeof shelf.category === 'string' && Array.isArray(shelf.movies) && shelf.movies.some(movie => movie && typeof movie.movie_name === 'string' && typeof movie.movie_link === 'string'))) ||
           (Array.isArray(data.movies) && data.movies.some(movie => movie && typeof movie.movie_name === 'string' && typeof movie.movie_link === 'string'))

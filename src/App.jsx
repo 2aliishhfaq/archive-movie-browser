@@ -431,7 +431,7 @@ async function fetchCatalogData(searchParams, signal) {
   if (isHome) {
     params.set('grouped', '1');
     params.set('shelfLimit', '8');
-    params.set('catalogShape', '4');
+    params.set('catalogShape', '5');
   }
   const query = params.toString();
 
