@@ -808,6 +808,11 @@ function MovieBrowser() {
     ? 'reelbox-download-target'
     : undefined;
   const activeVideoSource = playback.sources[playback.index] || null;
+  // Reuse the same bounded poster variants as catalogue cards; do not fetch 1200px
+  // originals when the player only needs a poster thumbnail.
+  const selectedPoster = selected
+    ? getOptimizedPosterUrl(selected.poster, { compact: compactPosters }) || selected.poster || undefined
+    : undefined;
   const showHomeShelves = !category && !debouncedQuery && page === 0 && homeShelves.length > 0;
 
   function openCategory(categoryName) {
@@ -939,9 +944,9 @@ function MovieBrowser() {
           ? <div className="player-loading" role="status"><span className="player-spinner" /><strong>Starting playback…</strong><small>Connecting to your video source. This may take a moment.</small></div>
           : activeVideoSource
             ? isHlsSource(activeVideoSource.url)
-              ? <HlsVideoPlayer key={activeVideoSource.url} source={activeVideoSource.url} poster={selected.poster}
+              ? <HlsVideoPlayer key={activeVideoSource.url} source={activeVideoSource.url} poster={selectedPoster}
                   onPlaybackError={() => setPlayback(current => ({ ...current, status: 'fallback', sources: [], index: 0 }))} />
-              : <video key={activeVideoSource.url} controls autoPlay playsInline crossOrigin="anonymous" preload="metadata" poster={selected.poster || undefined}
+              : <video key={activeVideoSource.url} controls autoPlay playsInline preload="metadata" poster={selectedPoster}
                   onLoadedMetadata={event => {
                     if (playback.resumeAt > 0) {
                       event.currentTarget.currentTime = getFailoverResumeTime(playback.resumeAt, event.currentTarget.duration);
