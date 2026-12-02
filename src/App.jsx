@@ -433,7 +433,7 @@ async function fetchCatalogData(searchParams, signal) {
   const isHome = !params.get('q') && !params.get('category') && Number(params.get('offset') || 0) === 0;
   if (isHome) {
     params.set('withCategories', '1');
-    params.set('catalogShape', '2');
+    params.set('catalogShape', '3');
   }
   const query = params.toString();
 

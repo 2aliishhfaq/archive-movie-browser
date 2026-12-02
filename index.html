@@ -48,7 +48,7 @@
           return;
         }
         const KEY = 'reelbox-home-catalog-v1';
-        const endpoint = 'https://archive-movie-proxy.2aliishhfaq.workers.dev/catalog?limit=24&offset=0&withCategories=1&catalogShape=2';
+        const endpoint = 'https://archive-movie-proxy.2aliishhfaq.workers.dev/catalog?limit=24&offset=0&withCategories=1&catalogShape=3';
         const isValid = data => data && Array.isArray(data.movies) && data.movies.some(movie => movie && typeof movie.movie_name === 'string' && typeof movie.movie_link === 'string');
         const compactPosters = window.innerWidth <= 620 || navigator.connection?.saveData === true || /(?:slow-2g|2g|3g)/.test(navigator.connection?.effectiveType || '');
         const posterWidth = compactPosters ? 236 : 474;
