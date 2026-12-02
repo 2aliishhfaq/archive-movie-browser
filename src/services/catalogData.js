@@ -32,3 +32,24 @@ export function normalizeCatalogData(payload, { forceDirectArchive = false } = {
 
   return { ...source, movies, total };
 }
+
+
+/** Serve poster-sized variants instead of downloading 700–1200px originals into small cards. */
+export function getOptimizedPosterUrl(value, { compact = false } = {}) {
+  if (typeof value !== 'string' || !value.trim()) return null;
+  try {
+    const url = new URL(value);
+    if (url.protocol !== 'https:') return null;
+
+    const width = compact ? 236 : 474;
+    if (url.hostname.toLowerCase() === 'i.pinimg.com') {
+      url.pathname = url.pathname.replace(/^\/(?:1200x|736x|600x|474x|236x)\//i, `/${width}x/`);
+    } else if (url.hostname.toLowerCase() === 'res.cloudinary.com' && /\/image\/upload\//i.test(url.pathname)) {
+      const dimensions = compact ? 'w_240,h_360' : 'w_480,h_720';
+      url.pathname = url.pathname.replace(/\/image\/upload\//i, `/image/upload/c_fill,${dimensions},q_auto,f_auto/`);
+    }
+    return url.toString();
+  } catch {
+    return null;
+  }
+}

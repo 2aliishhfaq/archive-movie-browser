@@ -1,7 +1,8 @@
 import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { getArchiveStreamUrl } from './services/archiveStream.js';
 import { readLocalStorage, writeLocalStorage, removeLocalStorage } from './services/safeStorage.js';
-import { normalizeCatalogData } from './services/catalogData.js';
+import { normalizeCatalogData, getOptimizedPosterUrl } from './services/catalogData.js';
+import { normalizeMovieCategories } from './services/movieCategories.js';
 import { HLS_PLAYBACK_CONFIG } from './services/hlsPlayback.js';
 import { createHlsRecoveryController, getNativeHlsRecoveryAction, HLS_RECOVERY_LIMITS } from './services/hlsRecovery.js';
 import { CATALOG_EDGE_URL, MOVIE_CHANGE_KEY, fetchCategoryOptions } from './services/catalogClient.js';
@@ -408,22 +409,64 @@ async function fetchArchiveCatalog(searchParams, signal) {
   return { data: { movies, total: Number(searchData?.response?.numFound || movies.length), limit, offset } };
 }
 
-async function fetchCatalogData(searchParams, signal) {
-  const query = searchParams.toString();
-
-  // All catalogue views, including category filters, use the same version-aware edge cache.
-
+function readHomeCatalogSnapshot() {
+  let payload = null;
   try {
-    const response = await fetch(CATALOG_EDGE_URL + '/catalog' + (query ? '?' + query : ''), {
-      headers: { Accept: 'application/json' },
-      signal: requestSignal(signal, 7000),
-    });
-    if (response.ok) {
-      return { data: normalizeCatalogData(await response.json()) };
+    payload = typeof window !== 'undefined' ? window.__REELBOX_HOME_CATALOG__ || null : null;
+  } catch { /* The browser bootstrap is an optional speed-up. */ }
+  if (!payload) {
+    try {
+      const cached = readLocalStorage('reelbox-home-catalog-v1');
+      payload = cached ? JSON.parse(cached) : null;
+    } catch { payload = null; }
+  }
+  if (!payload || !Array.isArray(payload.movies) || !payload.movies.length) return null;
+  const normalized = normalizeCatalogData(payload);
+  return {
+    ...normalized,
+    categories: normalizeMovieCategories(payload.categories),
+  };
+}
+
+async function fetchCatalogData(searchParams, signal) {
+  const params = new URLSearchParams(searchParams);
+  const isHome = !params.get('q') && !params.get('category') && Number(params.get('offset') || 0) === 0;
+  if (isHome) params.set('withCategories', '1');
+  const query = params.toString();
+
+  // index.html starts the home request before the main application bundle downloads.
+  // Reuse that request rather than making the browser wait for React before contacting the API.
+  const earlyHomeRequest = isHome && typeof window !== 'undefined'
+    ? window.__REELBOX_HOME_CATALOG_PROMISE__
+    : null;
+  if (earlyHomeRequest) {
+    try {
+      const earlyData = await earlyHomeRequest;
+      if (window.__REELBOX_HOME_CATALOG_PROMISE__ === earlyHomeRequest) {
+        window.__REELBOX_HOME_CATALOG_PROMISE__ = null;
+      }
+      if (signal?.aborted) throw signal.reason || new DOMException('Aborted', 'AbortError');
+      if (earlyData && Array.isArray(earlyData.movies)) {
+        return { data: normalizeCatalogData(earlyData) };
+      }
+    } catch (error) {
+      if (window.__REELBOX_HOME_CATALOG_PROMISE__ === earlyHomeRequest) {
+        window.__REELBOX_HOME_CATALOG_PROMISE__ = null;
+      }
+      if (signal?.aborted || error.name === 'AbortError') throw error;
+      /* The early Worker request has already failed; continue directly to Vercel. */
     }
-  } catch (error) {
-    if (signal?.aborted) throw error;
-    /* Cloudflare quota/network failures fall through to Vercel, then Archive.org. */
+  } else {
+    try {
+      const response = await fetch(CATALOG_EDGE_URL + '/catalog' + (query ? '?' + query : ''), {
+        headers: { Accept: 'application/json' },
+        signal: requestSignal(signal, 7000),
+      });
+      if (response.ok) return { data: normalizeCatalogData(await response.json()) };
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      /* Cloudflare quota/network failures fall through to Vercel, then Archive.org. */
+    }
   }
 
   try {
@@ -439,13 +482,20 @@ async function fetchCatalogData(searchParams, signal) {
     /* Vercel Hobby limits/outages fall through to Archive.org. */
   }
 
-  const fallback = await fetchArchiveCatalog(searchParams, signal);
+  const fallback = await fetchArchiveCatalog(params, signal);
   return { ...fallback, data: normalizeCatalogData(fallback.data) };
 }
 
 function MovieBrowser() {
-  const [movies, setMovies] = useState([]);
-  const [categories, setCategories] = useState([]);
+  const [initialCatalog] = useState(() => readHomeCatalogSnapshot());
+  const compactPosters = typeof window !== 'undefined' && (
+    window.innerWidth <= 620 ||
+    window.navigator?.connection?.saveData === true ||
+    /(?:slow-2g|2g|3g)/.test(window.navigator?.connection?.effectiveType || '')
+  );
+  const eagerPosterCount = typeof window !== 'undefined' && window.innerWidth <= 620 ? 2 : 4;
+  const [movies, setMovies] = useState(() => initialCatalog?.movies || []);
+  const [categories, setCategories] = useState(() => initialCatalog?.categories || []);
   const [category, setCategory] = useState('');
   const [query, setQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
@@ -454,7 +504,8 @@ function MovieBrowser() {
   const [selected, setSelected] = useState(null);
   const [playback, setPlayback] = useState({ status: 'idle', sources: [], index: 0 });
   const [archiveMedia, setArchiveMedia] = useState({ identifier: null, metadata: null, seasons: [], selectedSeason: '', selectedEpisodeKey: '' });
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => !initialCatalog);
+  const hasCatalogRef = useRef(Boolean(initialCatalog?.movies.length));
   const [error, setError] = useState('');
   const [catalogRefresh, setCatalogRefresh] = useState(0);
   const [installPrompt, setInstallPrompt] = useState(null);
@@ -529,7 +580,6 @@ function MovieBrowser() {
     if (channel) channel.onmessage = event => {
       if (event.data?.type === 'changed') refreshAll();
     };
-    refreshCategories();
     window.addEventListener('storage', onStorage);
     return () => {
       active = false;
@@ -542,19 +592,56 @@ function MovieBrowser() {
   useEffect(() => {
     let active = true;
     const controller = new AbortController();
-    setLoading(true);
+    if (!hasCatalogRef.current) setLoading(true);
     setError('');
+    const homeRequest = !debouncedQuery && !category && page === 0;
     fetchCatalogData(new URLSearchParams(params), controller.signal)
       .then(({ data }) => {
         if (!active) return;
         const safeCatalog = normalizeCatalogData(data);
         setMovies(safeCatalog.movies);
         setTotal(safeCatalog.total);
+        const categoryValues = Array.isArray(safeCatalog.categories)
+          ? safeCatalog.categories
+          : (homeRequest ? safeCatalog.movies.map(movie => movie.category) : null);
+        if (categoryValues) {
+          const nextCategories = normalizeMovieCategories(categoryValues);
+          setCategories(nextCategories);
+          if (homeRequest && safeCatalog.movies.length) {
+            writeLocalStorage('reelbox-home-catalog-v1', JSON.stringify({ ...safeCatalog, categories: nextCategories }));
+          }
+        }
+        hasCatalogRef.current = true;
+        document.getElementById('reelbox-boot')?.remove();
       })
-      .catch(e => { if (active && e.name !== 'AbortError') setError(e.message); })
+      .catch(e => {
+        if (active && e.name !== 'AbortError') {
+          setError(e.message);
+          if (!hasCatalogRef.current) document.getElementById('reelbox-boot')?.remove();
+        }
+      })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; controller.abort(); };
-  }, [params, catalogRefresh]);
+  }, [params, catalogRefresh, debouncedQuery, category, page]);
+
+  useEffect(() => {
+    if (movies.length) document.getElementById('reelbox-boot')?.remove();
+  }, [movies.length]);
+
+  useEffect(() => {
+    const openPendingMovie = () => {
+      const pending = window.__REELBOX_PENDING_MOVIE__;
+      if (!pending || !movies.length) return;
+      const movie = movies.find(item => String(item.id) === String(pending.id) || item.movie_link === pending.movie_link) ||
+        normalizeCatalogData({ movies: [pending] }).movies[0];
+      if (!movie) return;
+      window.__REELBOX_PENDING_MOVIE__ = null;
+      setSelected(movie);
+    };
+    openPendingMovie();
+    window.addEventListener('reelbox:boot-movie-selected', openPendingMovie);
+    return () => window.removeEventListener('reelbox:boot-movie-selected', openPendingMovie);
+  }, [movies]);
 
   useEffect(() => {
     let deferred = null;
@@ -746,8 +833,8 @@ function MovieBrowser() {
       <div className="section-heading"><div><p className="eyebrow">THE COLLECTION</p><h2>{category || 'Browse films'}</h2></div></div>
       {error && <div className="notice error">{error}. Please try again shortly.</div>}
       {loading ? <div className="grid">{Array.from({length:12},(_,i)=><div className="skeleton-card" key={i}/>)}</div>
-      : movies.length ? <div className="grid">{movies.map(movie=><button className="movie-card" key={movie.id} onClick={()=>setSelected(movie)}>
-        <span className="poster-wrap"><img src={movie.poster || imageFallback} alt="" width="480" height="720" loading="lazy" decoding="async" onError={e=>{e.currentTarget.src=imageFallback}}/><span className="play-badge">▶</span></span>
+      : movies.length ? <div className="grid">{movies.map((movie,index)=><button className="movie-card" key={movie.id} onClick={()=>setSelected(movie)}>
+        <span className="poster-wrap"><img src={getOptimizedPosterUrl(movie.poster, { compact: compactPosters }) || imageFallback} alt="" width="480" height="720" loading={index < eagerPosterCount ? 'eager' : 'lazy'} fetchPriority={index === 0 ? 'high' : 'auto'} decoding="async" onError={e=>{e.currentTarget.src=imageFallback}}/><span className="play-badge">▶</span></span>
         <span className="movie-meta"><strong>{movie.movie_name}</strong><small>{movie.category || 'UNCATEGORIZED'}</small></span>
       </button>)}</div>
       : !error && <div className="empty"><span>✳</span><h3>No films found</h3><p>Try another title or category.</p></div>}

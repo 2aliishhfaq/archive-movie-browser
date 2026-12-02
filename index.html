@@ -4,9 +4,32 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#101010" />
+    <link rel="preconnect" href="https://archive-movie-proxy.2aliishhfaq.workers.dev" crossorigin />
+    <link rel="preconnect" href="https://i.pinimg.com" crossorigin />
+    <link rel="preconnect" href="https://res.cloudinary.com" crossorigin />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700;800&display=swap" />
+    <link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700;800&display=swap" onload="this.onload=null;this.rel='stylesheet'" />
+    <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700;800&display=swap" /></noscript>
+    <style>
+      #reelbox-boot{min-height:100vh;background:#101010;color:#f5f5f5;font-family:Arial,system-ui,sans-serif;padding:20px max(20px,calc((100vw - 1260px)/2)) 56px;box-sizing:border-box}
+      #reelbox-boot *{box-sizing:border-box}
+      .reelbox-boot-header{height:54px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #30302e;margin-bottom:34px}
+      .reelbox-boot-brand{font-size:20px;font-weight:800;letter-spacing:.14em}
+      .reelbox-boot-kicker{font:10px monospace;letter-spacing:.16em;color:#999}
+      .reelbox-boot-title{font-size:clamp(26px,4vw,38px);letter-spacing:-.04em;margin:0 0 24px}
+      .reelbox-boot-grid{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:28px 18px}
+      .reelbox-boot-card{display:block;width:100%;min-width:0;padding:0;border:0;background:transparent;color:inherit;text-align:left;cursor:pointer}
+      .reelbox-boot-poster{display:block;position:relative;aspect-ratio:2/3;overflow:hidden;background:#20201e}
+      .reelbox-boot-poster img{width:100%;height:100%;display:block;object-fit:cover}
+      .reelbox-boot-card strong{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px;font-weight:600;padding-top:11px}
+      .reelbox-boot-card small{display:block;color:#888;font-size:9px;padding-top:7px;text-transform:uppercase}
+      .reelbox-boot-skeleton{aspect-ratio:2/3;background:linear-gradient(100deg,#1b1b1a 20%,#292927 40%,#1b1b1a 60%);background-size:200% 100%;animation:reelboxBootShimmer 1.5s infinite}
+      @keyframes reelboxBootShimmer{to{background-position-x:-200%}}
+      @media(max-width:1000px){.reelbox-boot-grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
+      @media(max-width:620px){#reelbox-boot{padding:12px 15px 42px}.reelbox-boot-header{height:48px;margin-bottom:26px}.reelbox-boot-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:24px 14px}.reelbox-boot-title{font-size:28px;margin-bottom:20px}}
+      @media(prefers-reduced-motion:reduce){.reelbox-boot-skeleton{animation:none}}
+    </style>
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="icon" href="/icons/icon.svg" type="image/svg+xml" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -15,7 +38,132 @@
     <title>Reelsbox — Films worth finding</title>
   </head>
   <body>
+    <div id="reelbox-boot" aria-label="Reelbox movie collection" aria-busy="true"></div>
     <div id="root"></div>
+    <script>
+      (() => {
+        const KEY = 'reelbox-home-catalog-v1';
+        const endpoint = 'https://archive-movie-proxy.2aliishhfaq.workers.dev/catalog?limit=24&offset=0&withCategories=1';
+        const root = document.getElementById('reelbox-boot');
+        const isValid = data => data && Array.isArray(data.movies) && data.movies.some(movie => movie && typeof movie.movie_name === 'string' && typeof movie.movie_link === 'string');
+        const compactPosters = window.innerWidth <= 620 || navigator.connection?.saveData === true || /(?:slow-2g|2g|3g)/.test(navigator.connection?.effectiveType || '');
+        const posterWidth = compactPosters ? 236 : 474;
+        const eagerPosterCount = window.innerWidth <= 620 ? 2 : 4;
+        const optimizePoster = value => {
+          try {
+            const url = new URL(value);
+            if (url.protocol !== 'https:') return '';
+            if (url.hostname === 'i.pinimg.com') url.pathname = url.pathname.replace(/^\/(?:1200x|736x|600x|474x|236x)\//i, '/' + posterWidth + 'x/');
+            if (url.hostname === 'res.cloudinary.com' && /\/image\/upload\//i.test(url.pathname)) {
+              const dimensions = compactPosters ? 'w_240,h_360' : 'w_480,h_720';
+              url.pathname = url.pathname.replace(/\/image\/upload\//i, '/image/upload/c_fill,' + dimensions + ',q_auto,f_auto/');
+            }
+            return url.toString();
+          } catch { return ''; }
+        };
+        const render = data => {
+          if (!root || window.__REELBOX_APP_MOUNTED__ || !isValid(data)) return;
+          const movies = data.movies.filter(movie => movie && typeof movie.movie_name === 'string' && typeof movie.movie_link === 'string').slice(0, 24);
+          if (!movies.length) return;
+          root.replaceChildren();
+          root.setAttribute('aria-busy', 'false');
+          const header = document.createElement('header');
+          header.className = 'reelbox-boot-header';
+          const brand = document.createElement('span');
+          brand.className = 'reelbox-boot-brand';
+          brand.textContent = 'REELBOX';
+          const kicker = document.createElement('span');
+          kicker.className = 'reelbox-boot-kicker';
+          kicker.textContent = 'FILMS WORTH FINDING';
+          header.append(brand, kicker);
+          const title = document.createElement('h1');
+          title.className = 'reelbox-boot-title';
+          title.textContent = 'Browse films';
+          const grid = document.createElement('section');
+          grid.className = 'reelbox-boot-grid';
+          grid.setAttribute('aria-label', 'Movies');
+          for (let index = 0; index < movies.length; index += 1) {
+            const movie = movies[index];
+            const card = document.createElement('button');
+            card.type = 'button';
+            card.className = 'reelbox-boot-card';
+            card.setAttribute('aria-label', 'Open ' + movie.movie_name);
+            card.addEventListener('click', () => {
+              window.__REELBOX_PENDING_MOVIE__ = movie;
+              window.dispatchEvent(new Event('reelbox:boot-movie-selected'));
+              const status = document.createElement('small');
+              status.textContent = 'OPENING…';
+              card.append(status);
+            }, { once: true });
+            const poster = document.createElement('span');
+            poster.className = 'reelbox-boot-poster';
+            const image = document.createElement('img');
+            image.alt = '';
+            image.width = 480;
+            image.height = 720;
+            image.decoding = 'async';
+            image.loading = index < eagerPosterCount ? 'eager' : 'lazy';
+            if (index === 0) image.fetchPriority = 'high';
+            image.src = optimizePoster(movie.poster || '');
+            poster.append(image);
+            const name = document.createElement('strong');
+            name.textContent = movie.movie_name;
+            const category = document.createElement('small');
+            category.textContent = typeof movie.category === 'string' && movie.category ? movie.category : 'UNCATEGORIZED';
+            card.append(poster, name, category);
+            grid.append(card);
+          }
+          root.append(header, title, grid);
+        };
+        let cached = null;
+        try {
+          const raw = localStorage.getItem(KEY);
+          if (raw) cached = JSON.parse(raw);
+        } catch { /* Storage can be unavailable in private/restricted browsers. */ }
+        if (isValid(cached)) {
+          window.__REELBOX_HOME_CATALOG__ = cached;
+          render(cached);
+        } else {
+          const header = document.createElement('header');
+          header.className = 'reelbox-boot-header';
+          const brand = document.createElement('span');
+          brand.className = 'reelbox-boot-brand';
+          brand.textContent = 'REELBOX';
+          header.append(brand);
+          const title = document.createElement('h1');
+          title.className = 'reelbox-boot-title';
+          title.textContent = 'Browse films';
+          const grid = document.createElement('section');
+          grid.className = 'reelbox-boot-grid';
+          for (let i = 0; i < 8; i += 1) {
+            const card = document.createElement('div');
+            card.className = 'reelbox-boot-skeleton';
+            grid.append(card);
+          }
+          root.append(header, title, grid);
+        }
+        const controller = typeof AbortController === 'function' ? new AbortController() : null;
+        const timeout = controller && typeof AbortSignal.timeout === 'function'
+          ? AbortSignal.timeout(5500)
+          : null;
+        const signal = controller && timeout && typeof AbortSignal.any === 'function'
+          ? AbortSignal.any([controller.signal, timeout])
+          : (controller ? controller.signal : undefined);
+        window.__REELBOX_HOME_CATALOG_PROMISE__ = fetch(endpoint, {
+          headers: { Accept: 'application/json' },
+          mode: 'cors',
+          credentials: 'omit',
+          cache: 'no-store',
+          signal,
+        }).then(response => response.ok ? response.json() : null).then(data => {
+          if (!isValid(data)) return null;
+          window.__REELBOX_HOME_CATALOG__ = data;
+          try { localStorage.setItem(KEY, JSON.stringify(data)); } catch { /* Cache is optional. */ }
+          render(data);
+          return data;
+        }).catch(() => null);
+      })();
+    </script>
     <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>
