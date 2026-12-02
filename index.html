@@ -107,7 +107,7 @@
             image.height = 720;
             image.decoding = 'async';
             image.loading = index < eagerPosterCount ? 'eager' : 'lazy';
-            if (index === 0) image.fetchPriority = 'high';
+            if (index < 2) image.fetchPriority = 'high';
             image.src = optimizePoster(movie.poster || '');
             poster.append(image);
             const name = document.createElement('strong');

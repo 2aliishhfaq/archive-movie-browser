@@ -837,7 +837,7 @@ function MovieBrowser() {
       {error && <div className="notice error">{error}. Please try again shortly.</div>}
       {loading ? <div className="grid">{Array.from({length:12},(_,i)=><div className="skeleton-card" key={i}/>)}</div>
       : movies.length ? <div className="grid">{movies.map((movie,index)=><button className="movie-card" key={movie.id} onClick={()=>setSelected(movie)}>
-        <span className="poster-wrap"><img src={getOptimizedPosterUrl(movie.poster, { compact: compactPosters }) || imageFallback} alt="" width="480" height="720" loading={index < eagerPosterCount ? 'eager' : 'lazy'} fetchPriority={index === 0 ? 'high' : 'auto'} decoding="async" onError={e=>{e.currentTarget.src=imageFallback}}/><span className="play-badge">▶</span></span>
+        <span className="poster-wrap"><img src={getOptimizedPosterUrl(movie.poster, { compact: compactPosters }) || imageFallback} alt="" width="480" height="720" loading={index < eagerPosterCount ? 'eager' : 'lazy'} fetchPriority={index < 2 ? 'high' : 'auto'} decoding="async" onError={e=>{e.currentTarget.src=imageFallback}}/><span className="play-badge">▶</span></span>
         <span className="movie-meta"><strong>{movie.movie_name}</strong><small>{movie.category || 'UNCATEGORIZED'}</small></span>
       </button>)}</div>
       : !error && <div className="empty"><span>✳</span><h3>No films found</h3><p>Try another title or category.</p></div>}
