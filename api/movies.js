@@ -4,7 +4,6 @@ import { groupCatalogRowsIntoShelves } from '../src/services/catalogShelves.js';
 
 // Stable versioned catalogue entries stay warm for 10 years; mutations rotate the namespace.
 const CACHE_TTL = 315_360_000;
-const SEARCH_CACHE_TTL = 86_400;
 const CACHE_VERSION_PREFIX = 'movies:cache-version:';
 const normalizeCategory = value => String(value || '').trim().toLowerCase().replace(/[\s]+/g, ' ').slice(0, 100);
 const categoryCacheScope = value => 'category:' + encodeURIComponent(normalizeCategory(value)).replace(/%/g, '_').replace(/[^a-z0-9_-]/gi, '-').toLowerCase().slice(0, 100);
@@ -377,7 +376,7 @@ export default async function handler(req, res) {
           offset,
           ...(withCategories ? { categories: categoryRows.map(row => row.category) } : {})
         };
-      }, q ? SEARCH_CACHE_TTL : CACHE_TTL, cacheScope);
+      }, CACHE_TTL, cacheScope);
       return json(res, 200, result.value, {
         'X-Cache': result.hit ? 'HIT' : result.degraded ? 'BYPASS-ERROR' : result.configured ? 'MISS' : 'DISABLED',
         // Redis is the canonical catalogue cache; don't let Vercel's CDN

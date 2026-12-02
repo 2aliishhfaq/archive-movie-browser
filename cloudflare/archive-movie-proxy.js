@@ -12,7 +12,6 @@ const CATALOG_ORIGIN = "https://reelboxe.vercel.app/api/movies";
 const CATALOG_VERSION_TTL = 15;
 const CATALOG_VERSION_STALE_TTL = 31_536_000;
 const CATALOG_TTL = 31_536_000;
-const SEARCH_CATALOG_TTL = 86_400;
 const FALLBACK_TTL = 300;
 
 function withHeaders(response, extra = {}) {
@@ -251,7 +250,8 @@ async function handleCatalog(request, ctx) {
   const [freshKey, staleKey] = cacheEnabled ? catalogCacheKeys(url, version, scope) : [null, null];
   const fallbackKey = cacheEnabled ? catalogFallbackCacheKey(url, version, scope) : null;
   const lastGoodKey = cacheEnabled ? new Request(new URL("/__edge_cache/v6/catalog/" + encodeURIComponent(scope) + "/last-good" + url.search, url.origin)) : null;
-  const cacheTtl = url.searchParams.get("q")?.trim() ? SEARCH_CATALOG_TTL : CATALOG_TTL;
+  // Search results are generation-invalidated on admin writes too, so they can share the long cache TTL.
+  const cacheTtl = CATALOG_TTL;
 
   if (cacheEnabled) {
     try {
