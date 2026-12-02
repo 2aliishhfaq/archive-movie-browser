@@ -431,7 +431,10 @@ function readHomeCatalogSnapshot() {
 async function fetchCatalogData(searchParams, signal) {
   const params = new URLSearchParams(searchParams);
   const isHome = !params.get('q') && !params.get('category') && Number(params.get('offset') || 0) === 0;
-  if (isHome) params.set('withCategories', '1');
+  if (isHome) {
+    params.set('withCategories', '1');
+    params.set('catalogShape', '2');
+  }
   const query = params.toString();
 
   // index.html starts the home request before the main application bundle downloads.
