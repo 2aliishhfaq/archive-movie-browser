@@ -739,10 +739,17 @@ async function fetchFmp4RangeBlock(request, target, ctx, chunkStart) {
         return null;
       }
       if (cache) {
-        const cacheResponse = new Response(block.bytes, { status: 200, headers: response.headers });
-        const write = cache.put(blockRequest, cacheResponse).catch(() => {});
-        if (ctx?.waitUntil) ctx.waitUntil(write);
-        else await write;
+        // Cache storage is optional: a synchronous Cache API/ExecutionContext error must
+        // never discard bytes that were already fetched successfully from Archive.org.
+        try {
+          const cacheResponse = new Response(block.bytes, { status: 200, headers: response.headers });
+          const write = Promise.resolve(cache.put(blockRequest, cacheResponse)).catch(() => {});
+          if (ctx?.waitUntil) {
+            try { ctx.waitUntil(write); } catch { /* Keep the verified block for this response. */ }
+          } else {
+            await write;
+          }
+        } catch { /* Cache write failure is a miss, not a playback failure. */ }
       }
       return block;
     } catch {
@@ -849,9 +856,15 @@ async function handleFmp4Range(request, target, ctx) {
 
   const responseLength = end - requested.start + 1;
   const body = fmp4RangeBody(request, target, ctx, firstBlock, requested.start, end);
-  // FixedLengthStream is an identity stream: it preserves the exact HTTP length while
-  // propagating backpressure and cancellation to the 8 MiB block reader.
-  return new Response(withFixedLengthStream(body, responseLength), {
+  // Keep FixedLengthStream for bounded ranges only. Large open-ended browser requests
+  // can span multi-gigabyte files; a plain backpressure-aware stream with Content-Range
+  // avoids imposing a giant fixed-length transform on the entire playback session.
+  // HTTP/2 carries the stream length naturally, while Content-Range remains authoritative.
+  const responseBody = responseLength <= FMP4_MAX_CACHEABLE_RANGE_BYTES
+    ? withFixedLengthStream(body, responseLength)
+    : body;
+  if (responseLength > FMP4_MAX_CACHEABLE_RANGE_BYTES) responseHeaders.delete("Content-Length");
+  return new Response(responseBody, {
     status: 206,
     headers: responseHeaders
   });
