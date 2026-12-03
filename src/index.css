@@ -37,10 +37,8 @@
 @media(max-width:650px){.footer-links{align-items:flex-start;flex-direction:column;gap:12px}.admin-shell{padding:0 18px}.admin-content{margin:68px auto}.admin-form{padding:18px}.admin-fields{grid-template-columns:1fr}.admin-stats{gap:20px}.admin-imported div{flex-direction:column;gap:4px}}
 
 /* Compact public catalogue and a responsive admin dashboard. */
-.browse-tools{display:flex;align-items:center;gap:12px;padding:28px 0 24px;margin-bottom:28px;border-bottom:1px solid #30302e}
-.browse-tools .search-box{max-width:760px}
-.browse-tools select{height:52px;min-width:190px;background:#1a1a19;border:1px solid #393936;color:#e9e6dd;padding:0 15px;outline:0}
-.browse-tools select:focus-visible,.search-box:focus-within{border-color:#d9e75d}
+.search-box:focus-within{border-color:#d9e75d}
+.topbar-search{flex:1;width:min(100%,420px);max-width:420px;height:42px;margin:0 22px 0 auto}
 .movie-card:focus-visible{outline:2px solid #d9e75d;outline-offset:5px;border-radius:2px}
 .admin-content h1{font-size:clamp(36px,5vw,56px);line-height:.98;letter-spacing:-.045em}
 .dashboard-section{margin:0 0 34px}
@@ -55,11 +53,6 @@
 .shell,.admin-shell{width:100%;overflow-x:clip}
 .video-frame{width:100%;min-height:180px}
 .video-frame video,.video-frame iframe{object-fit:contain}
-@media(max-width:760px){
-  .browse-tools{align-items:stretch;flex-direction:column;padding:20px 0;margin-bottom:22px}
-  .browse-tools select{width:100%;height:48px}
-  .browse-tools .search-box{max-width:none}
-}
 @media(min-width:1500px){
   .grid{grid-template-columns:repeat(7,minmax(0,1fr));gap:30px 20px}
 }
@@ -93,7 +86,8 @@
 .admin-login-only .dashboard-section{max-width:520px;width:100%;margin-top:20px}
 .admin-login-only .admin-form{display:grid;gap:18px}
 .admin-login-only .admin-submit{width:100%;max-width:none}
-@media(max-width:520px){.top-nav{gap:10px}.top-note{display:none}.admin-tab{min-height:34px;padding:0 12px}}
+@media(max-width:650px){.topbar{gap:10px}.topbar-search{width:auto;min-width:0;max-width:none;height:38px;flex:1;margin:0 0 0 auto;padding:0 9px}.topbar-search input{font-size:12px}.top-nav{gap:8px}.admin-tab{min-height:34px;padding:0 9px;font-size:9px}}
+@media(max-width:360px){.brand-name{font-size:10px}.brand{gap:7px}.topbar{gap:7px}.topbar-search{padding:0 7px}.topbar-search span{font-size:19px}}
 
 
 /* Reliable, responsive video playback modal */

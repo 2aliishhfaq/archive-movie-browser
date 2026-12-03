@@ -905,11 +905,9 @@ function MovieBrowser() {
   return <main className="shell">
     <header className="topbar">
       <a className="brand" href="/" aria-label="Reelsbox home"><span className="brand-mark">R</span><span className="brand-name">REELSBOX</span></a>
+      <label className="search-box topbar-search"><span aria-hidden="true">⌕</span><input type="search" enterKeyHint="search" autoComplete="off" value={query} onChange={e => updateSearch(e.target.value)} placeholder="Search movies..." aria-label="Search movies"/></label>
       <nav className="top-nav"><a className="admin-tab" href="/admin">ADMIN</a></nav>
     </header>
-    <section className="browse-tools" aria-label="Find movies">
-      <label className="search-box"><span aria-hidden="true">⌕</span><input type="search" enterKeyHint="search" autoComplete="off" value={query} onChange={e => updateSearch(e.target.value)} placeholder="Search movies..." aria-label="Search movies"/></label>
-    </section>
     <section className="catalog">
       <div className="section-heading">
         <div>
