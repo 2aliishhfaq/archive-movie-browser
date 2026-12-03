@@ -13,7 +13,9 @@
     "stations": "node scripts/build-stations.mjs",
     "lint": "eslint .",
     "test:stream": "node --test src/services/archiveStream.test.js cloudflare/archive-movie-proxy.test.mjs cloudflare/catalog-cache-version.test.mjs",
-    "pretest": "npm ci --prefix mcp --no-audit --no-fund"
+    "pretest": "npm ci --prefix mcp --no-audit --no-fund",
+    "test:health": "node --test api/health.test.js",
+    "load:test": "node scripts/load-test.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/server": "^2.4.0",
