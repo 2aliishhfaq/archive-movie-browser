@@ -7,8 +7,10 @@ if (productionHosts.has(target.hostname) || !target.hostname.endsWith('.vercel.a
 }
 const vus = Number(process.env.VUS || 100);
 const durationSeconds = Number(process.env.DURATION_SECONDS || 30);
+const thinkTimeMs = Number(process.env.THINK_TIME_MS || 1000);
 if (![100, 500, 1000].includes(vus)) throw new Error('VUS must be 100, 500, or 1000.');
 if (!Number.isInteger(durationSeconds) || durationSeconds < 5 || durationSeconds > 60) throw new Error('DURATION_SECONDS must be between 5 and 60.');
+if (!Number.isInteger(thinkTimeMs) || thinkTimeMs < 250 || thinkTimeMs > 10000) throw new Error('THINK_TIME_MS must be between 250 and 10000.');
 const deadline = Date.now() + durationSeconds * 1000;
 const results = [];
 let nextId = 0;
@@ -23,9 +25,11 @@ async function worker() {
     } catch (error) {
       results.push({ status: 0, ms: performance.now() - started, error: error.name });
     }
+    // Model a human session instead of a tight request loop: one request per VU per think interval.
+    await new Promise(resolve => setTimeout(resolve, thinkTimeMs));
   }
 }
-console.log(`Target: ${target.origin}${target.pathname}; virtual users: ${vus}; duration: ${durationSeconds}s`);
+console.log(`Target: ${target.origin}${target.pathname}; virtual users: ${vus}; duration: ${durationSeconds}s; think time: ${thinkTimeMs}ms`);
 await Promise.all(Array.from({ length: vus }, () => worker()));
 const sorted = results.map(x => x.ms).sort((a, b) => a - b);
 const percentile = p => sorted[Math.min(sorted.length - 1, Math.ceil(sorted.length * p) - 1)] ?? 0;
