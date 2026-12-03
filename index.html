@@ -14,8 +14,16 @@
     <style>
       #reelbox-boot{min-height:100vh;background:#101010;color:#f5f5f5;font-family:Arial,system-ui,sans-serif;padding:20px max(20px,calc((100vw - 1260px)/2)) 56px;box-sizing:border-box}
       #reelbox-boot *{box-sizing:border-box}
-      .reelbox-boot-header{height:54px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #30302e;margin-bottom:34px}
-      .reelbox-boot-brand{font-size:20px;font-weight:800;letter-spacing:.14em}
+      #root{visibility:hidden}
+      html.reelbox-app-ready #root{visibility:visible}
+      .reelbox-boot-header{min-height:64px;display:flex;align-items:center;justify-content:space-between;gap:18px;border-bottom:1px solid #30302e;margin-bottom:34px}
+      .reelbox-boot-brand{font-size:20px;font-weight:800;letter-spacing:.14em;white-space:nowrap}
+      .reelbox-boot-actions{display:flex;align-items:center;justify-content:flex-end;gap:14px;min-width:0;flex:1}
+      .reelbox-boot-search{display:flex;align-items:center;gap:10px;width:min(100%,360px);height:40px;padding:0 12px;border:1px solid #393936;background:#1a1a19;color:#d9e75d}
+      .reelbox-boot-search span{font-size:20px;line-height:1}
+      .reelbox-boot-search input{width:100%;min-width:0;border:0;outline:0;background:transparent;color:#f4f1e9;font:13px Arial,system-ui,sans-serif}
+      .reelbox-boot-search input::placeholder{color:#777}
+      .reelbox-boot-admin{display:inline-flex;align-items:center;justify-content:center;min-height:36px;padding:0 14px;border:1px solid #d9e75d;color:#d9e75d;text-decoration:none;font:10px monospace;letter-spacing:.12em;white-space:nowrap}
       .reelbox-boot-kicker{font:10px monospace;letter-spacing:.16em;color:#999}
       .reelbox-boot-title{font-size:clamp(26px,4vw,38px);letter-spacing:-.04em;margin:0 0 24px}
       .reelbox-boot-shelves{display:grid;gap:36px}
@@ -41,7 +49,8 @@
       .reelbox-boot-skeleton{aspect-ratio:2/3;background:linear-gradient(100deg,#1b1b1a 20%,#292927 40%,#1b1b1a 60%);background-size:200% 100%;animation:reelboxBootShimmer 1.5s infinite}
       @keyframes reelboxBootShimmer{to{background-position-x:-200%}}
       @media(max-width:1000px){.reelbox-boot-track{grid-auto-columns:calc((100% - 3 * 15px)/4);gap:15px}}
-      @media(max-width:620px){#reelbox-boot{padding:12px 15px 42px}.reelbox-boot-header{height:48px;margin-bottom:26px}.reelbox-boot-title{font-size:28px;margin-bottom:24px}.reelbox-boot-shelves{gap:30px}.reelbox-boot-shelf-heading{margin-bottom:12px}.reelbox-boot-shelf-title h2{font-size:19px}.reelbox-boot-track{grid-auto-columns:42%;gap:11px}.reelbox-boot-card strong{font-size:12px}}
+      @media(max-width:620px){#reelbox-boot{padding:12px 15px 42px}.reelbox-boot-header{min-height:52px;margin-bottom:26px;gap:10px}.reelbox-boot-brand{font-size:17px}.reelbox-boot-actions{gap:8px}.reelbox-boot-search{height:36px;padding:0 9px;max-width:220px}.reelbox-boot-search input{font-size:12px}.reelbox-boot-admin{min-height:32px;padding:0 9px;font-size:9px}.reelbox-boot-title{font-size:28px;margin-bottom:24px}.reelbox-boot-shelves{gap:30px}.reelbox-boot-shelf-heading{margin-bottom:12px}.reelbox-boot-shelf-title h2{font-size:19px}.reelbox-boot-track{grid-auto-columns:42%;gap:11px}.reelbox-boot-card strong{font-size:12px}}
+      @media(max-width:370px){.reelbox-boot-search{max-width:160px}.reelbox-boot-admin{padding:0 7px}}
       @media(prefers-reduced-motion:reduce){.reelbox-boot-skeleton{animation:none}}
     </style>
     <link rel="manifest" href="/manifest.webmanifest" />
@@ -59,6 +68,7 @@
         const root = document.getElementById('reelbox-boot');
         if (location.pathname !== '/' && location.pathname !== '') {
           root?.remove();
+          document.documentElement.classList.add('reelbox-app-ready');
           return;
         }
         const KEY = 'reelbox-home-shelves-v1';
@@ -81,6 +91,39 @@
             }
             return url.toString();
           } catch { return ''; }
+        };
+        const createBootHeader = () => {
+          const header = document.createElement('header');
+          header.className = 'reelbox-boot-header';
+          const brand = document.createElement('span');
+          brand.className = 'reelbox-boot-brand';
+          brand.textContent = 'REELBOX';
+          const actions = document.createElement('div');
+          actions.className = 'reelbox-boot-actions';
+          const search = document.createElement('label');
+          search.className = 'reelbox-boot-search';
+          const icon = document.createElement('span');
+          icon.setAttribute('aria-hidden', 'true');
+          icon.textContent = '⌕';
+          const input = document.createElement('input');
+          input.type = 'search';
+          input.placeholder = 'Search movies…';
+          input.setAttribute('aria-label', 'Search movies');
+          input.autocomplete = 'off';
+          input.enterKeyHint = 'search';
+          input.value = typeof window.__REELBOX_PENDING_QUERY__ === 'string' ? window.__REELBOX_PENDING_QUERY__ : '';
+          input.addEventListener('input', () => {
+            window.__REELBOX_PENDING_QUERY__ = input.value;
+            window.dispatchEvent(new Event('reelbox:boot-search'));
+          });
+          search.append(icon, input);
+          const admin = document.createElement('a');
+          admin.className = 'reelbox-boot-admin';
+          admin.href = '/admin';
+          admin.textContent = 'ADMIN';
+          actions.append(search, admin);
+          header.append(brand, actions);
+          return header;
         };
         const render = data => {
           if (!root || window.__REELBOX_APP_MOUNTED__ || !isValid(data)) return;
@@ -105,15 +148,7 @@
           root.replaceChildren();
           root.setAttribute('aria-busy', 'false');
 
-          const header = document.createElement('header');
-          header.className = 'reelbox-boot-header';
-          const brand = document.createElement('span');
-          brand.className = 'reelbox-boot-brand';
-          brand.textContent = 'REELBOX';
-          const kicker = document.createElement('span');
-          kicker.className = 'reelbox-boot-kicker';
-          kicker.textContent = 'FILMS WORTH FINDING';
-          header.append(brand, kicker);
+          const header = createBootHeader();
 
           const title = document.createElement('h1');
           title.className = 'reelbox-boot-title';
@@ -198,12 +233,7 @@
           window.__REELBOX_HOME_CATALOG__ = cached;
           render(cached);
         } else {
-          const header = document.createElement('header');
-          header.className = 'reelbox-boot-header';
-          const brand = document.createElement('span');
-          brand.className = 'reelbox-boot-brand';
-          brand.textContent = 'REELBOX';
-          header.append(brand);
+          const header = createBootHeader();
           const title = document.createElement('h1');
           title.className = 'reelbox-boot-title';
           title.textContent = 'Browse films';

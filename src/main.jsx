@@ -11,6 +11,7 @@ if (!canonicalTag) { canonicalTag = document.createElement('link'); canonicalTag
 canonicalTag.href = canonical;
 
 window.__REELBOX_APP_MOUNTED__ = true;
+if (location.pathname !== '/' && location.pathname !== '') document.documentElement.classList.add('reelbox-app-ready');
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode><ErrorBoundary><App /></ErrorBoundary></React.StrictMode>
 );

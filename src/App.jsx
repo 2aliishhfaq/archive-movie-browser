@@ -11,6 +11,11 @@ import { buildArchivePlaybackSources, getArchiveItemFileName, getArchiveItemIden
 const imageFallback = 'https://placehold.co/480x720/171717/f5f5f5?text=No+Poster';
 const INSTALL_CHECK_INTERVAL = 24 * 60 * 60 * 1000;
 
+function revealAppShell() {
+  document.documentElement.classList.add('reelbox-app-ready');
+  document.getElementById('reelbox-boot')?.remove();
+}
+
 function requestSignal(signal, timeoutMs) {
   const timeoutSignal = typeof AbortSignal.timeout === 'function'
     ? AbortSignal.timeout(timeoutMs)
@@ -564,8 +569,8 @@ function MovieBrowser() {
   const [homeShelves, setHomeShelves] = useState(() => initialCatalog?.shelves || []);
   const [movies, setMovies] = useState([]);
   const [category, setCategory] = useState('');
-  const [query, setQuery] = useState('');
-  const [debouncedQuery, setDebouncedQuery] = useState('');
+  const [query, setQuery] = useState(() => typeof window !== 'undefined' && typeof window.__REELBOX_PENDING_QUERY__ === 'string' ? window.__REELBOX_PENDING_QUERY__ : '');
+  const [debouncedQuery, setDebouncedQuery] = useState(() => typeof window !== 'undefined' && typeof window.__REELBOX_PENDING_QUERY__ === 'string' ? window.__REELBOX_PENDING_QUERY__.trim() : '');
   const [page, setPage] = useState(0);
   const [total, setTotal] = useState(0);
   const [selected, setSelected] = useState(null);
@@ -596,6 +601,16 @@ function MovieBrowser() {
     const timeoutId = window.setTimeout(() => setDebouncedQuery(normalized), 250);
     return () => window.clearTimeout(timeoutId);
   }, [query]);
+
+  useEffect(() => {
+    const syncBootSearch = () => {
+      const pending = typeof window.__REELBOX_PENDING_QUERY__ === 'string' ? window.__REELBOX_PENDING_QUERY__ : '';
+      setQuery(pending);
+    };
+    syncBootSearch();
+    window.addEventListener('reelbox:boot-search', syncBootSearch);
+    return () => window.removeEventListener('reelbox:boot-search', syncBootSearch);
+  }, []);
 
   const activeSeason = archiveMedia.seasons.find(item => String(item.season) === archiveMedia.selectedSeason) || null;
 
@@ -643,6 +658,9 @@ function MovieBrowser() {
   }, []);
 
   useEffect(() => {
+    // A valid local snapshot is already enough to show the complete app shell.
+    // Revalidate in the background without keeping the static boot screen over it.
+    if (initialCatalog?.shelves.length) revealAppShell();
     let active = true;
     const controller = new AbortController();
     const homeRequest = !debouncedQuery && !category && page === 0;
@@ -665,12 +683,12 @@ function MovieBrowser() {
           setTotal(safeCatalog.total);
         }
         hasCatalogRef.current = true;
-        document.getElementById('reelbox-boot')?.remove();
+        revealAppShell();
       })
       .catch(e => {
         if (active && e.name !== 'AbortError') {
           setError(e.message);
-          if (!hasCatalogRef.current) document.getElementById('reelbox-boot')?.remove();
+          if (!hasCatalogRef.current) revealAppShell();
         }
       })
       .finally(() => { if (active) setLoading(false); });
@@ -678,7 +696,7 @@ function MovieBrowser() {
   }, [params, catalogRefresh, debouncedQuery, category, page]);
 
   useEffect(() => {
-    if (movies.length) document.getElementById('reelbox-boot')?.remove();
+    if (movies.length) revealAppShell();
   }, [movies.length]);
 
   useEffect(() => {
