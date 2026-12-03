@@ -1,13 +1,12 @@
 import { neon } from '@neondatabase/serverless';
 import { timingSafeEqual } from 'node:crypto';
 import { groupCatalogRowsIntoShelves } from '../src/services/catalogShelves.js';
+import { categoryCacheScope, createCachedLoader, mutationCacheScopes, movieCacheScope, normalizeCategory, resolveCacheScope } from '../src/services/catalogCache.js';
+export { mutationCacheScopes, resolveCacheScope } from '../src/services/catalogCache.js';
 
 // Stable versioned catalogue entries stay warm for 10 years; mutations rotate the namespace.
 const CACHE_TTL = 315_360_000;
 const CACHE_VERSION_PREFIX = 'movies:cache-version:';
-const normalizeCategory = value => String(value || '').trim().toLowerCase().replace(/[\s]+/g, ' ').slice(0, 100);
-const categoryCacheScope = value => 'category:' + encodeURIComponent(normalizeCategory(value)).replace(/%/g, '_').replace(/[^a-z0-9_-]/gi, '-').toLowerCase().slice(0, 100);
-const movieCacheScope = value => 'movie:' + String(value);
 const cacheVersionKey = scope => CACHE_VERSION_PREFIX + scope;
 const json = (res, status, body, headers = {}) => {
   res.statusCode = status;
@@ -72,21 +71,12 @@ async function getOrCreateCacheVersion(scope = 'home') {
   return String(version || seed);
 }
 
-async function cached(key, load, ttl = CACHE_TTL, scope = 'home') {
-  if (!redisReady()) return { value: await load(), hit: false, configured: false };
-  try {
-    const version = await getOrCreateCacheVersion(scope);
-    const cacheKey = 'movies:' + scope + ':v' + version + ':' + key;
-    const [stored] = await redisPipeline([['GET', cacheKey]]);
-    if (stored) return { value: JSON.parse(stored), hit: true, configured: true };
-    const value = await load();
-    await redisPipeline([['SET', cacheKey, JSON.stringify(value), 'EX', String(ttl)]]);
-    return { value, hit: false, configured: true };
-  } catch (error) {
-    console.error('redis-cache-bypass', error.message);
-    return { value: await load(), hit: false, configured: true, degraded: true };
-  }
-}
+const cached = createCachedLoader({
+  redisReady,
+  getVersion: getOrCreateCacheVersion,
+  redisPipeline,
+  onError: (event, error) => console.error(event, error.message)
+});
 async function invalidateCache(scopes = ['home', 'search', 'categories', 'admin']) {
   if (!redisReady()) return false;
   const uniqueScopes = [...new Set(scopes.filter(scope => typeof scope === 'string' && /^[a-z0-9:_%-]{1,180}$/i.test(scope)))];
@@ -110,24 +100,6 @@ async function invalidateCache(scopes = ['home', 'search', 'categories', 'admin'
     }
   }
   return false;
-}
-
-export function resolveCacheScope(query = {}, adminView = false) {
-  if (adminView || query.admin === '1') return 'admin';
-  if (query.categories === '1') return 'categories';
-  if (query.id !== undefined) return validId(query.id) ? movieCacheScope(query.id) : 'movie:invalid';
-  if (String(query.q || '').trim()) return 'search';
-  if (String(query.category || '').trim()) return categoryCacheScope(query.category);
-  return 'home';
-}
-
-export function mutationCacheScopes({ movieId, movieIds = [], categories = [], categoryListChanged = true } = {}) {
-  const scopes = ['home', 'search', 'admin'];
-  if (categoryListChanged) scopes.push('categories');
-  if (movieId !== undefined && movieId !== null) scopes.push(movieCacheScope(movieId));
-  for (const id of movieIds) if (validId(id)) scopes.push(movieCacheScope(id));
-  for (const category of categories) scopes.push(categoryCacheScope(normalizeCategory(category) ? category : 'Uncategorized'));
-  return [...new Set(scopes)];
 }
 
 async function currentCacheVersion(scope) {
