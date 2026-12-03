@@ -1,7 +1,7 @@
-const validId = value => /^\\d{1,18}$/.test(String(value ?? ''));
+const validId = value => /^\d{1,18}$/.test(String(value ?? ''));
 
 export function normalizeCategory(value) {
-  return String(value || '').trim().toLowerCase().replace(/[\\s]+/g, ' ').slice(0, 100);
+  return String(value || '').trim().toLowerCase().replace(/[\s]+/g, ' ').slice(0, 100);
 }
 
 export function categoryCacheScope(value) {
