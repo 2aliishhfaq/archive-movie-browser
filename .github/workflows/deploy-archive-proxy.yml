@@ -1,0 +1,41 @@
+name: Deploy Archive video proxy
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'cloudflare/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/deploy-archive-proxy.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: archive-movie-proxy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.repository == '2aliishhfaq/archive-movie-browser'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Verify proxy tests
+        run: npm run test:stream
+      - name: Deploy the configured archive-movie-proxy Worker
+        working-directory: cloudflare
+        run: npx --no-install wrangler deploy --config wrangler.jsonc
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
