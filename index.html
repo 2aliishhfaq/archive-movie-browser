@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#101010" />
+    <meta name="theme-color" content="#090d20" />
     <link rel="preconnect" href="https://archive-movie-proxy.2aliishhfaq.workers.dev" crossorigin />
     <link rel="preconnect" href="https://i.pinimg.com" crossorigin />
     <link rel="preconnect" href="https://res.cloudinary.com" crossorigin />
@@ -17,7 +17,7 @@
       #root{visibility:hidden}
       html.reelbox-app-ready #root{visibility:visible}
       .reelbox-boot-header{min-height:64px;display:flex;align-items:center;justify-content:space-between;gap:18px;border-bottom:1px solid #30302e;margin-bottom:34px}
-      .reelbox-boot-brand{font-size:20px;font-weight:800;letter-spacing:.14em;white-space:nowrap}
+      .reelbox-boot-brand{display:flex;align-items:center;gap:10px;font-size:20px;font-weight:800;letter-spacing:.02em;white-space:nowrap;color:#f4f1ff;text-decoration:none}.reelbox-boot-brand img{width:36px;height:36px;display:block}
       .reelbox-boot-actions{display:flex;align-items:center;justify-content:flex-end;gap:14px;min-width:0;flex:1}
       .reelbox-boot-search{display:flex;align-items:center;gap:10px;width:min(100%,360px);height:40px;padding:0 12px;border:1px solid #393936;background:#1a1a19;color:#d9e75d}
       .reelbox-boot-search span{font-size:20px;line-height:1}
@@ -55,10 +55,11 @@
     </style>
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="icon" href="/icons/icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-title" content="Reelbox" />
+    <meta name="apple-mobile-web-app-title" content="ReelBox" />
     <meta name="description" content="Explore films preserved by the Internet Archive. Discover forgotten favourites and watch films worth finding." />
-    <title>Reelsbox — Films worth finding</title>
+    <title>ReelBox — Films worth finding</title>
   </head>
   <body>
     <div id="reelbox-boot" aria-label="Reelbox movie collection" aria-busy="true"></div>
@@ -95,9 +96,15 @@
         const createBootHeader = () => {
           const header = document.createElement('header');
           header.className = 'reelbox-boot-header';
-          const brand = document.createElement('span');
+          const brand = document.createElement('a');
           brand.className = 'reelbox-boot-brand';
-          brand.textContent = 'REELSBOX';
+          brand.href = '/';
+          brand.setAttribute('aria-label', 'ReelBox home');
+          const mark = document.createElement('img');
+          mark.src = '/branding/reelbox-mark.svg';
+          mark.width = 36; mark.height = 36; mark.alt = ''; mark.decoding = 'async';
+          const name = document.createElement('span'); name.textContent = 'ReelBox';
+          brand.append(mark, name);
           const actions = document.createElement('div');
           actions.className = 'reelbox-boot-actions';
           const search = document.createElement('label');

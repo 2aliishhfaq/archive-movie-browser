@@ -1,7 +1,7 @@
 {
-  "name": "Reelbox — Archive Movies",
-  "short_name": "Reelbox",
-  "description": "Discover and watch films preserved by the Internet Archive.",
+  "name": "ReelBox \u2014 Movie Streaming",
+  "short_name": "ReelBox",
+  "description": "Stream, discover and enjoy movies with ReelBox.",
   "id": "/",
   "start_url": "/",
   "scope": "/",
@@ -10,8 +10,8 @@
     "standalone",
     "minimal-ui"
   ],
-  "background_color": "#101010",
-  "theme_color": "#101010",
+  "background_color": "#090d20",
+  "theme_color": "#090d20",
   "related_applications": [
     {
       "platform": "webapp",
