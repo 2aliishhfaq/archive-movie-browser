@@ -7,14 +7,14 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "node --test \"src/**/*.test.js\" \"api/**/*.test.js\"",
+    "test": "node --test \"src/**/*.test.js\" \"api/**/*.test.js\" \"tests/**/*.test.js\"",
     "tv": "node scripts/build-tv-lineups.mjs",
     "contributors": "node scripts/contributors.mjs",
     "stations": "node scripts/build-stations.mjs",
     "lint": "eslint .",
     "test:stream": "node --test src/services/archiveStream.test.js cloudflare/archive-movie-proxy.test.mjs cloudflare/catalog-cache-version.test.mjs",
     "pretest": "npm ci --prefix mcp --no-audit --no-fund",
-    "test:health": "node --test api/health.test.js",
+    "test:health": "node --test tests/health.test.js",
     "load:test": "node scripts/load-test.mjs"
   },
   "dependencies": {
