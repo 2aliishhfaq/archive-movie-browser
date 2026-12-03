@@ -7,7 +7,6 @@ on:
       - 'cloudflare/**'
       - 'package.json'
       - 'package-lock.json'
-      - '.github/workflows/deploy-archive-proxy.yml'
   workflow_dispatch:
 
 permissions:
