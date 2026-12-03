@@ -904,7 +904,7 @@ function MovieBrowser() {
 
   return <main className="shell">
     <header className="topbar">
-      <a className="brand" href="/" aria-label="Reelsbox home"><span className="brand-mark">R</span><span className="brand-name">REELSBOX</span></a>
+      <a className="brand" href="/" aria-label="ReelBox home"><img className="brand-mark-image" src="/branding/reelbox-mark.svg" width="38" height="38" alt="" decoding="async"/><span className="brand-name">ReelBox</span></a>
       <label className="search-box topbar-search"><span aria-hidden="true">⌕</span><input type="search" enterKeyHint="search" autoComplete="off" value={query} onChange={e => updateSearch(e.target.value)} placeholder="Search movies..." aria-label="Search movies"/></label>
       <nav className="top-nav"><a className="admin-tab" href="/admin">ADMIN</a></nav>
     </header>

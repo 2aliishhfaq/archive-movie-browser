@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="ReelBox">
+ <defs>
+  <linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#e45bdf"/><stop offset=".48" stop-color="#8758f5"/><stop offset="1" stop-color="#23c8f4"/></linearGradient>
+  <linearGradient id="film" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#35d9ff"/><stop offset="1" stop-color="#7541df"/></linearGradient>
+  <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#fff1a6"/><stop offset="1" stop-color="#f5a623"/></linearGradient>
+  <filter id="glow"><feGaussianBlur stdDeviation="12" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+ </defs>
+ <circle cx="256" cy="256" r="220" fill="#090d20"/>
+ <path d="M100 302c48 76 211 105 307 8" fill="none" stroke="url(#gold)" stroke-width="9" stroke-linecap="round" filter="url(#glow)"/>
+ <path d="M132 115h213c30 0 54 24 54 54v87c0 30-24 54-54 54H132c-30 0-54-24-54-54v-87c0-30 24-54 54-54Z" fill="url(#g)"/>
+ <path d="m215 167 99 56-99 56z" fill="#fff" stroke="#fff" stroke-linejoin="round" stroke-width="8"/>
+ <path d="M89 313c83 31 232 25 330-53l-12 43c-91 85-240 93-318 36z" fill="url(#film)" opacity=".96"/>
+ <g fill="#10142c" opacity=".9"><rect x="117" y="326" width="22" height="12" rx="3"/><rect x="161" y="339" width="22" height="12" rx="3"/><rect x="207" y="344" width="22" height="12" rx="3"/><rect x="253" y="340" width="22" height="12" rx="3"/><rect x="299" y="327" width="22" height="12" rx="3"/></g>
+ <path d="m166 89 23-47 44 30 33-52 34 52 44-30 22 47" fill="none" stroke="url(#gold)" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
+ <circle cx="189" cy="42" r="8" fill="#ffe69a"/><circle cx="266" cy="20" r="8" fill="#ffe69a"/><circle cx="344" cy="42" r="8" fill="#ffe69a"/>
+</svg>
