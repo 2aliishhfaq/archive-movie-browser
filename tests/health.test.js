@@ -1,0 +1,60 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createHealthHandler } from '../api/health.js';
+
+function response() {
+  return {
+    statusCode: 0, headers: {}, body: '',
+    setHeader(name, value) { this.headers[name] = value; },
+    status(code) { this.statusCode = code; return this; },
+    end(body = '') { this.body = body; },
+  };
+}
+
+test('healthy health checks are cached briefly at the shared edge', async () => {
+  let databaseChecks = 0;
+  let redisChecks = 0;
+  const handler = createHealthHandler({
+    env: { DATABASE_URL: 'postgres://test', KV_REST_API_URL: 'https://redis.test', KV_REST_API_TOKEN: 'secret' },
+    neonClient: () => async () => { databaseChecks += 1; return [{ ok: 1 }]; },
+    fetchImpl: async () => { redisChecks += 1; return Response.json({ result: 'PONG' }); },
+  });
+  const res = response();
+  await handler({ method: 'GET' }, res);
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.headers['Cache-Control'], 'public, max-age=0, s-maxage=30, stale-while-revalidate=60');
+  assert.deepEqual(JSON.parse(res.body).checks, { database: true, redis: true });
+  assert.equal(databaseChecks, 1);
+  assert.equal(redisChecks, 1);
+});
+
+test('unhealthy or degraded health responses are never cached', async () => {
+  const handler = createHealthHandler({
+    env: { DATABASE_URL: 'postgres://test', KV_REST_API_URL: 'https://redis.test', KV_REST_API_TOKEN: 'secret' },
+    neonClient: () => async () => [{ ok: 1 }],
+    fetchImpl: async () => new Response('unavailable', { status: 503 }),
+  });
+  const res = response();
+  await handler({ method: 'GET' }, res);
+  assert.equal(res.statusCode, 200);
+  assert.equal(JSON.parse(res.body).degraded, true);
+  assert.equal(res.headers['Cache-Control'], 'no-store');
+});
+
+test('database failures return 503 and are never cached', async () => {
+  const handler = createHealthHandler({ env: { DATABASE_URL: 'postgres://test' }, neonClient: () => async () => { throw new Error('offline'); } });
+  const res = response();
+  await handler({ method: 'GET' }, res);
+  assert.equal(res.statusCode, 503);
+  assert.equal(res.headers['Cache-Control'], 'no-store');
+});
+
+test('non-GET health requests are rejected without touching services', async () => {
+  let touched = false;
+  const handler = createHealthHandler({ neonClient: () => { touched = true; }, fetchImpl: async () => { touched = true; } });
+  const res = response();
+  await handler({ method: 'POST' }, res);
+  assert.equal(res.statusCode, 405);
+  assert.equal(res.headers.Allow, 'GET');
+  assert.equal(touched, false);
+});
