@@ -6,7 +6,7 @@ import { normalizeHomeCatalog } from './services/catalogShelves.js';
 import { HLS_PLAYBACK_CONFIG } from './services/hlsPlayback.js';
 import { createHlsRecoveryController, getNativeHlsRecoveryAction, HLS_RECOVERY_LIMITS } from './services/hlsRecovery.js';
 import { CATALOG_EDGE_URL, MOVIE_CHANGE_KEY } from './services/catalogClient.js';
-import { buildArchivePlaybackSources, getArchiveItemFileName, getArchiveItemIdentifier, getArchiveVideoCandidates, groupArchiveSeasons, getFailoverResumeTime, isFastStartArchiveFileName } from './services/archivePlayback.js';
+import { buildArchivePlaybackSources, getArchiveItemFileName, getArchiveItemIdentifier, getArchiveVideoCandidates, groupArchiveSeasons, getFailoverResumeTime } from './services/archivePlayback.js';
 
 const imageFallback = 'https://placehold.co/480x720/171717/f5f5f5?text=No+Poster';
 const INSTALL_CHECK_INTERVAL = 24 * 60 * 60 * 1000;
@@ -281,9 +281,10 @@ async function resolveArchivePlaybackSources(source, signal) {
     return { sources: directSource ? [{ server: 'DIRECT', url: directSource }] : [], identifier: null, metadata: null, seasons: [], selectedEpisode: null };
   }
 
-  // Keep Archive's fast-start derivatives instant: start the file now, then discover
-  // its alternate storage sources in the background so metadata lookup never delays playback.
-  if (directSource && isFastStartArchiveFileName(getArchiveItemFileName(directSource))) {
+  // A direct MP4 URL is an explicit playback choice. Start it immediately; discover
+  // storage-host alternatives and episode metadata in the background so the first frame
+  // never waits on Archive.org's metadata API.
+  if (directSource) {
     const fileName = getArchiveItemFileName(directSource);
     const metadataPromise = fetch('https://archive.org/metadata/' + encodeURIComponent(identifier), {
       headers: { Accept: 'application/json' },
@@ -866,11 +867,20 @@ function MovieBrowser() {
         if (media.metadataPromise && media.identifier) {
           media.metadataPromise.then(metadata => {
             if (!active || !Array.isArray(metadata?.files)) return;
+            const seasons = groupArchiveSeasons(metadata.files);
+            setArchiveMedia(current => ({
+              ...current,
+              metadata,
+              seasons,
+              selectedSeason: current.selectedSeason || (seasons[0] ? String(seasons[0].season) : ''),
+              selectedEpisodeKey: current.selectedEpisodeKey || (seasons[0]?.episodes[0]
+                ? String(seasons[0].episodes[0].season) + ':' + seasons[0].episodes[0].episode
+                : ''),
+            }));
             const fileName = media.sources[0]?.fileName;
             if (!fileName || !metadata.files.some(file => file.name === fileName)) return;
             const alternatives = buildArchivePlaybackSources(metadata, media.identifier, fileName);
-            setArchiveMedia(current => ({ ...current, metadata }));
-            // Keep the fast-start URL first, then append alternate Archive routes.
+            // Keep the original explicit URL first, then append alternate Archive routes.
             // A first-source failure can therefore fail over without waiting for a second click.
             setPlayback(current => {
               const retained = current.sources.slice(0, current.index + 1);
