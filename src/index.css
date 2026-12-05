@@ -830,3 +830,11 @@
 .brand-mark-image{display:block;width:38px;height:38px;flex:0 0 38px;object-fit:contain}
 .brand-name{font:700 17px 'DM Sans',Arial,sans-serif;letter-spacing:-.035em;color:#f4f1ff}
 @media(max-width:360px){.brand-mark-image{width:32px;height:32px;flex-basis:32px}.brand-name{font-size:14px}}
+
+/* A player rendering failure must stay inside the player, not hide the catalogue. */
+.player-render-fallback{min-height:220px;display:grid;place-items:center;padding:28px}
+.player-render-fallback .player-unavailable{max-width:560px;text-align:center;display:grid;gap:14px}
+.player-render-fallback .player-unavailable p{margin:0;color:#aaa;font-size:13px;line-height:1.6}
+.player-error-actions{display:flex;justify-content:center;align-items:center;flex-wrap:wrap;gap:12px}
+.player-error-actions a,.player-error-actions button{min-height:42px;padding:0 16px;display:inline-flex;align-items:center;justify-content:center;border:1px solid #d9e75d;background:transparent;color:#d9e75d;font:10px 'DM Mono',monospace;letter-spacing:.08em;text-decoration:none}
+.player-error-actions button{background:#d9e75d;color:#101010}
