@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { announceMovieChange, fetchCategoryOptions } from './services/catalogClient.js';
+import { formatMovieLinksForEditor, parseMovieLinksInput } from './services/movieLinks.js';
 
 function AdminPanel() {
   const [token, setToken] = useState('');
@@ -85,7 +86,7 @@ function AdminPanel() {
 
   function editMovie(movie) {
     setEditingId(movie.id);
-    setManualMovie({ movie_name: movie.movie_name || '', category: movie.category || '', poster: movie.poster || '', movie_link: movie.movie_link || '' });
+    setManualMovie({ movie_name: movie.movie_name || '', category: movie.category || '', poster: movie.poster || '', movie_link: formatMovieLinksForEditor(movie.movie_links, movie.movie_link) });
     document.getElementById('movie-editor')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
   }
 
@@ -94,10 +95,17 @@ function AdminPanel() {
     setManualMessage('');
     setManualBusy(true);
     try {
+      const movieLinks = parseMovieLinksInput(manualMovie.movie_link);
+      const moviePayload = {
+        ...manualMovie,
+        // Keep movie_link populated for older app versions and integrations.
+        movie_link: movieLinks[0].url,
+        movie_links: movieLinks,
+      };
       const response = await fetch('/api/movies', {
         method: editingId ? 'PUT' : 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token.trim() },
-        body: JSON.stringify(editingId ? { ...manualMovie, id: editingId } : manualMovie),
+        body: JSON.stringify(editingId ? { ...moviePayload, id: editingId } : moviePayload),
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || 'Could not save movie.');
@@ -203,17 +211,19 @@ function AdminPanel() {
       <section className="admin-content">
         <p className="eyebrow">COLLECTION MANAGEMENT</p>
         <h1>Bring films<br/><em>into the archive.</em></h1>
-        <p className="admin-copy">Search Internet Archive movie records and import playable files into your Neon catalog. Duplicate links and items without supported video files are skipped.</p>
+        <p className="admin-copy">Search Internet Archive movie records or add one video URL / a JSON array of episodes under a single poster. Duplicate imports and unsupported files are skipped.</p>
         <section className="dashboard-section" id="movie-editor">
-          <div className="dashboard-section-heading"><p className="eyebrow">YOUR MOVIE LIBRARY</p><h2>{editingId ? 'Edit movie' : 'Add your own movie'}</h2><p>Paste an Internet Archive video URL. Published movies appear in the public catalog.</p></div>
+          <div className="dashboard-section-heading"><p className="eyebrow">YOUR MOVIE LIBRARY</p><h2>{editingId ? 'Edit movie' : 'Add your own movie'}</h2><p>Add one Archive.org URL for a single film, or a JSON array for a series with multiple episodes.</p></div>
           <form className="admin-form" onSubmit={publishMovie}>
             <label>MOVIE TITLE<input value={manualMovie.movie_name} onChange={e => setManualMovie({...manualMovie, movie_name:e.target.value})} placeholder="Movie title" maxLength={240} required /></label>
             <div className="admin-fields">
               <label>CATEGORY<input list="reelbox-category-options" value={manualMovie.category} onChange={e => setManualMovie({...manualMovie, category:e.target.value})} placeholder="e.g. Action, Romantic, Animation, Kids Cartoon" maxLength={100} /></label>
               <label>POSTER IMAGE URL<input value={manualMovie.poster} onChange={e => setManualMovie({...manualMovie, poster:e.target.value})} placeholder="https://..." type="url" /></label>
             </div>
-            <label>INTERNET ARCHIVE VIDEO URL<input value={manualMovie.movie_link} onChange={e => setManualMovie({...manualMovie, movie_link:e.target.value})} placeholder="https://archive.org/details/your-series-item" type="url" required /></label>
-            <p className="admin-security">For a series, add one Archive.org item/details link containing episode files named S01E01 or Season 1/Episode 1. Seasons and episodes are detected in the player automatically.</p>
+            <label>VIDEO LINKS — SINGLE URL OR JSON ARRAY
+              <textarea className="admin-video-links" value={manualMovie.movie_link} onChange={e => setManualMovie({...manualMovie, movie_link:e.target.value})} placeholder={'Single video:\nhttps://archive.org/download/item/video.mp4\n\nOr multiple episodes:\n[\n  { "title": "Episode 1", "url": "https://archive.org/download/item/episode-1.mp4" },\n  { "title": "Episode 2", "url": "https://archive.org/download/item/episode-2.mp4" }\n]'} rows={8} required />
+            </label>
+            <p className="admin-security">Add one HTTPS Archive.org URL for a normal movie, or paste a JSON array for multiple episodes. Use title and url for each entry. The first link remains the legacy/default video; multiple links appear as episode tabs under the same poster.</p>
             <button className="admin-submit" type="submit" disabled={manualBusy}>{manualBusy ? 'SAVING…' : editingId ? 'SAVE MOVIE CHANGES ↗' : 'PUBLISH TO USER CATALOG ↗'}</button>
             {editingId && <button className="admin-clear" type="button" onClick={() => { setEditingId(null); setManualMovie({ movie_name: '', category: '', poster: '', movie_link: '' }); }}>CANCEL EDIT</button>}
           </form>

@@ -1,6 +1,7 @@
 import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { getArchiveStreamUrl } from './services/archiveStream.js';
 import { normalizeSelectedMovie } from './services/movieSelection.js';
+import { normalizeMovieLinks } from './services/movieLinks.js';
 import ErrorBoundary from './components/ErrorBoundary.jsx';
 import { readLocalStorage, writeLocalStorage, removeLocalStorage } from './services/safeStorage.js';
 import { normalizeCatalogData, getOptimizedPosterUrl } from './services/catalogData.js';
@@ -572,11 +573,15 @@ function MoviePlayerModal({
   onChangeSeason,
   onChangeEpisode,
   compactPosters,
+  videoLinks,
+  selectedEpisodeIndex,
+  onSelectEpisode,
 }) {
   // Keep every movie-specific calculation inside the player boundary. A malformed
   // legacy item or an unexpected player state must not crash the catalogue screen.
-  const archivePlayerUrl = getArchiveEmbedUrl(selected?.movie_link);
-  const downloadUrl = getDownloadUrl(selected?.movie_link, selected?.movie_name, selected?.direct_archive);
+  const selectedVideoLink = videoLinks[selectedEpisodeIndex]?.url || selected?.movie_link || '';
+  const archivePlayerUrl = getArchiveEmbedUrl(selectedVideoLink);
+  const downloadUrl = getDownloadUrl(selectedVideoLink, selected?.movie_name, selected?.direct_archive);
   const downloadTarget = typeof downloadUrl === 'string' && downloadUrl.startsWith('https://archive-movie-proxy.2aliishhfaq.workers.dev/')
     ? 'reelbox-download-target'
     : undefined;
@@ -590,6 +595,16 @@ function MoviePlayerModal({
     <div className="player-modal-top player-modal-top-clean">
       <button className="close" onClick={onClose} aria-label="Close player">×</button>
     </div>
+    {videoLinks.length > 1 && <div className="episode-tabs" role="tablist" aria-label="Movie episodes">
+      {videoLinks.map((link, index) => <button
+        key={link.url}
+        type="button"
+        role="tab"
+        aria-selected={selectedEpisodeIndex === index}
+        className={selectedEpisodeIndex === index ? 'episode-tab active' : 'episode-tab'}
+        onClick={() => onSelectEpisode(index)}
+      >{link.title || 'Episode ' + (index + 1)}</button>)}
+    </div>}
     <div className="video-frame">
       {playback.status === 'idle' || playback.status === 'resolving'
         ? <div className="player-loading" role="status"><span className="player-spinner" /><strong>Starting playback…</strong><small>Connecting to your video source. This may take a moment.</small></div>
@@ -612,7 +627,7 @@ function MoviePlayerModal({
               </video>
           : archivePlayerUrl
             ? <iframe key={archivePlayerUrl} title={selected.movie_name + ' — Internet Archive fallback player'} src={archivePlayerUrl} width="640" height="480" allow="autoplay; fullscreen; picture-in-picture; encrypted-media" allowFullScreen loading="eager" referrerPolicy="strict-origin-when-cross-origin" />
-            : <div className="player-unavailable"><strong>This video could not start in the player.</strong><a href={selected.movie_link} target="_blank" rel="noreferrer">Open on Internet Archive</a></div>}
+            : <div className="player-unavailable"><strong>This video could not start in the player.</strong><a href={selectedVideoLink} target="_blank" rel="noreferrer">Open on Internet Archive</a></div>}
     </div>
     {seasons.length > 0 && activeSeason && <div className="episode-controls" aria-label="Season and episode selection">
       <label>SEASON
@@ -649,6 +664,7 @@ function MovieBrowser() {
   const [page, setPage] = useState(0);
   const [total, setTotal] = useState(0);
   const [selected, setSelected] = useState(null);
+  const [selectedEpisodeIndex, setSelectedEpisodeIndex] = useState(0);
   const [playback, setPlayback] = useState({ status: 'idle', sources: [], index: 0 });
   const [archiveMedia, setArchiveMedia] = useState({ identifier: null, metadata: null, seasons: [], selectedSeason: '', selectedEpisodeKey: '' });
   const [loading, setLoading] = useState(() => !initialCatalog);
@@ -662,9 +678,18 @@ function MovieBrowser() {
   function selectMovie(candidate) {
     const movie = normalizeSelectedMovie(candidate);
     if (!movie) return;
+    setSelectedEpisodeIndex(0);
     setArchiveMedia({ identifier: null, metadata: null, seasons: [], selectedSeason: '', selectedEpisodeKey: '' });
     setPlayback({ status: 'resolving', sources: [], index: 0 });
     setSelected(movie);
+  }
+
+  function selectMovieEpisode(index) {
+    const links = normalizeMovieLinks(selected?.movie_links, selected?.movie_link);
+    if (!Number.isInteger(index) || index < 0 || index >= links.length || index === selectedEpisodeIndex) return;
+    setSelectedEpisodeIndex(index);
+    setArchiveMedia({ identifier: null, metadata: null, seasons: [], selectedSeason: '', selectedEpisodeKey: '' });
+    setPlayback({ status: 'resolving', sources: [], index: 0 });
   }
 
   const pageSize = 24;
@@ -921,7 +946,9 @@ function MovieBrowser() {
     let active = true;
     setArchiveMedia({ identifier: null, metadata: null, seasons: [], selectedSeason: '', selectedEpisodeKey: '' });
     setPlayback({ status: 'resolving', sources: [], index: 0 });
-    resolveArchivePlaybackSources(selected.movie_link, controller.signal)
+    const videoLinks = normalizeMovieLinks(selected.movie_links, selected.movie_link);
+    const selectedVideoLink = videoLinks[selectedEpisodeIndex]?.url || selected.movie_link;
+    resolveArchivePlaybackSources(selectedVideoLink, controller.signal)
       .then(media => {
         if (!active) return;
         const episode = media.selectedEpisode;
@@ -968,7 +995,7 @@ function MovieBrowser() {
       active = false;
       controller.abort();
     };
-  }, [selected?.id, selected?.movie_link]);
+  }, [selected?.id, selected?.movie_link, selected?.movie_links, selectedEpisodeIndex]);
 
   useEffect(() => {
     if (!selected) return undefined;
@@ -1056,6 +1083,9 @@ function MovieBrowser() {
           onChangeSeason={changeSeason}
           onChangeEpisode={changeEpisode}
           compactPosters={compactPosters}
+          videoLinks={normalizeMovieLinks(selected.movie_links, selected.movie_link)}
+          selectedEpisodeIndex={selectedEpisodeIndex}
+          onSelectEpisode={selectMovieEpisode}
         />
       </ErrorBoundary>
     </div>}

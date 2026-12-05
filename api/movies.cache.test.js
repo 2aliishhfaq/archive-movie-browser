@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import handler, { mutationCacheScopes, resolveCacheScope } from './movies.js';
+import handler, { mutationCacheScopes, resolveCacheScope, validateMovie } from './movies.js';
 import { catalogScope } from '../cloudflare/archive-movie-proxy.js';
 
 test('public catalogue requests use independent cache generations by view', () => {
@@ -129,4 +129,39 @@ test('admin cache retry reports a pending refresh instead of hiding Redis failur
       if (value === undefined) delete process.env[key]; else process.env[key] = value;
     }
   }
+});
+
+
+test('validates multiple Archive.org episode links and mirrors the first legacy link', () => {
+  const result = validateMovie({
+    movie_name: 'Series',
+    category: 'Drama',
+    movie_link: 'https://archive.org/download/show/episode-1.mp4',
+    movie_links: [
+      { title: 'Episode 1', url: 'https://archive.org/download/show/episode-1.mp4' },
+      { title: 'Episode 2', url: 'https://archive.org/download/show/episode-2.mp4' },
+    ],
+  });
+  assert.deepEqual(result.movie_links.map(item => item.title), ['Episode 1', 'Episode 2']);
+  assert.equal(result.movie_link, result.movie_links[0].url);
+});
+
+test('keeps the old single movie_link API contract working', () => {
+  const result = validateMovie({
+    movie_name: 'Single film',
+    movie_link: 'https://archive.org/download/show/movie.mp4',
+  });
+  assert.equal(result.movie_links.length, 1);
+  assert.equal(result.movie_links[0].url, result.movie_link);
+});
+
+test('rejects a malformed episode URL in an otherwise valid movie payload', () => {
+  const result = validateMovie({
+    movie_name: 'Series',
+    movie_links: [
+      { title: 'Episode 1', url: 'https://archive.org/download/show/episode-1.mp4' },
+      { title: 'Episode 2', url: 'https://example.com/episode-2.mp4' },
+    ],
+  });
+  assert.match(result, /valid HTTPS Internet Archive URL/);
 });

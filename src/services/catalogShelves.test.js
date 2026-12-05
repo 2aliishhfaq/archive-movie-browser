@@ -119,3 +119,19 @@ test('ignores malformed SQL rows and safely applies the maximum shelf size', () 
   assert.equal(shelves.length, 1);
   assert.equal(shelves[0].movies.length, 8);
 });
+
+
+test('keeps JSONB episode links on grouped movie cards for the player', () => {
+  const links = [
+    { title: 'Episode 1', url: 'https://archive.org/download/show/ep1.mp4' },
+    { title: 'Episode 2', url: 'https://archive.org/download/show/ep2.mp4' },
+  ];
+  const result = groupCatalogRowsIntoShelves([{
+    id: 91,
+    movie_name: 'Series',
+    category: 'Series',
+    movie_link: links[0].url,
+    movie_links: links,
+  }]);
+  assert.deepEqual(result[0].movies[0].movie_links, links);
+});

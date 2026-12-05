@@ -1,6 +1,7 @@
 import { neon } from '@neondatabase/serverless';
 import { timingSafeEqual } from 'node:crypto';
 import { groupCatalogRowsIntoShelves } from '../src/services/catalogShelves.js';
+import { normalizeMovieLinks } from '../src/services/movieLinks.js';
 import { categoryCacheScope, createCachedLoader, mutationCacheScopes, movieCacheScope, normalizeCategory, resolveCacheScope } from '../src/services/catalogCache.js';
 export { mutationCacheScopes, resolveCacheScope } from '../src/services/catalogCache.js';
 
@@ -17,17 +18,7 @@ const json = (res, status, body, headers = {}) => {
   res.end(JSON.stringify(body));
 };
 const validId = value => /^\d{1,18}$/.test(String(value ?? ''));
-const validMovieLink = value => {
-  try {
-    const url = new URL(value);
-    const host = url.hostname.toLowerCase();
-    // Movie links are opened by the visitor's player, never fetched by this API.
-    // Require a public-looking HTTPS hostname and reject credentials/local hosts.
-    return url.protocol === 'https:' &&
-      !url.username && !url.password &&
-      (host === 'archive.org' || host.endsWith('.archive.org'));
-  } catch { return false; }
-};
+
 const validPoster = value => {
   if (value === null || value === '') return true;
   try { return new URL(value).protocol === 'https:'; } catch { return false; }
@@ -121,7 +112,7 @@ function readBody(req) {
     let raw = '';
     req.on('data', chunk => {
       raw += chunk;
-      if (raw.length > 16_384) { reject(new Error('Body too large')); req.destroy(); }
+      if (raw.length > 65_536) { reject(new Error('Body too large')); req.destroy(); }
     });
     req.on('end', () => {
       try { resolve(raw ? JSON.parse(raw) : {}); }
@@ -130,16 +121,33 @@ function readBody(req) {
     req.on('error', reject);
   });
 }
-function validateMovie(body) {
+export function validateMovie(body) {
   const movie_name = typeof body.movie_name === 'string' ? body.movie_name.trim() : '';
   const category = typeof body.category === 'string' ? body.category.trim() : null;
   const poster = typeof body.poster === 'string' && body.poster.trim() ? body.poster.trim() : null;
-  const movie_link = typeof body.movie_link === 'string' ? body.movie_link.trim() : '';
   if (!movie_name || movie_name.length > 240) return 'movie_name is required (max 240 characters)';
   if (category && category.length > 100) return 'category is too long (max 100 characters)';
   if (!validPoster(poster)) return 'poster must be a valid HTTPS URL';
-  if (!validMovieLink(movie_link)) return 'movie_link must be an HTTPS Internet Archive URL';
-  return { movie_name, category: category || null, poster, movie_link };
+
+  let movie_links;
+  try {
+    // The JSONB array is canonical. Old clients can continue sending movie_link only.
+    movie_links = normalizeMovieLinks(
+      body.movie_links === undefined ? body.movie_link : body.movie_links,
+      body.movie_link
+    );
+  } catch (error) {
+    return error.message || 'movie_links must contain valid HTTPS Internet Archive URLs';
+  }
+  if (!movie_links.length) return 'At least one video URL is required';
+  return {
+    movie_name,
+    category: category || null,
+    poster,
+    // Keep the first link mirrored for clients and records created before movie_links.
+    movie_link: movie_links[0].url,
+    movie_links,
+  };
 }
 
 function pickPlayableFile(files = []) {
@@ -294,7 +302,7 @@ export default async function handler(req, res) {
       const result = await cached((adminView ? 'admin:' : '') + key, async () => {
         if (id !== undefined) {
           if (!validId(id)) return { movie: null };
-          const rows = await sql`SELECT id, movie_name, category, poster, movie_link FROM public.movies WHERE id = ${String(id)} LIMIT 1`;
+          const rows = await sql`SELECT id, movie_name, category, poster, movie_link, movie_links FROM public.movies WHERE id = ${String(id)} LIMIT 1`;
           return { movie: rows[0] || null };
         }
         if (req.query?.categories === '1') {
@@ -306,7 +314,7 @@ export default async function handler(req, res) {
         }
         if (grouped) {
           const rows = await sql`WITH normalized AS (
-              SELECT id, movie_name, poster, movie_link,
+              SELECT id, movie_name, poster, movie_link, movie_links,
                 CASE
                   WHEN category IS NULL OR BTRIM(category) = '' THEN 'Uncategorized'
                   ELSE REGEXP_REPLACE(BTRIM(category), '[[:space:]]+', ' ', 'g')
@@ -314,13 +322,13 @@ export default async function handler(req, res) {
               FROM public.movies
             ),
             ranked AS (
-              SELECT id, movie_name, poster, movie_link, category_label,
+              SELECT id, movie_name, poster, movie_link, movie_links, category_label,
                 FIRST_VALUE(category_label) OVER (PARTITION BY LOWER(category_label) ORDER BY id DESC) AS shelf_category,
                 ROW_NUMBER() OVER (PARTITION BY LOWER(category_label) ORDER BY id DESC) AS shelf_rank,
                 COUNT(*) OVER (PARTITION BY LOWER(category_label))::bigint AS category_total
               FROM normalized
             )
-            SELECT id, movie_name, shelf_category AS category, poster, movie_link, shelf_rank, category_total
+            SELECT id, movie_name, shelf_category AS category, poster, movie_link, movie_links, shelf_rank, category_total
             FROM ranked
             WHERE shelf_rank <= ${shelfLimit}
             ORDER BY LOWER(category_label) ASC, shelf_rank ASC`;
@@ -332,7 +340,7 @@ export default async function handler(req, res) {
             shelfLimit,
           };
         }
-        const queryRows = sql`SELECT id, movie_name, category, poster, movie_link FROM public.movies WHERE (${q} = '' OR movie_name ILIKE ${'%' + q + '%'}) AND (${category} = '' OR LOWER(REGEXP_REPLACE(BTRIM(category), '[[:space:]]+', ' ', 'g')) = LOWER(REGEXP_REPLACE(BTRIM(${category}), '[[:space:]]+', ' ', 'g'))) ORDER BY id DESC LIMIT ${limit} OFFSET ${offset}`;
+        const queryRows = sql`SELECT id, movie_name, category, poster, movie_link, movie_links FROM public.movies WHERE (${q} = '' OR movie_name ILIKE ${'%' + q + '%'}) AND (${category} = '' OR LOWER(REGEXP_REPLACE(BTRIM(category), '[[:space:]]+', ' ', 'g')) = LOWER(REGEXP_REPLACE(BTRIM(${category}), '[[:space:]]+', ' ', 'g'))) ORDER BY id DESC LIMIT ${limit} OFFSET ${offset}`;
         const queryCount = sql`SELECT COUNT(*)::bigint AS total FROM public.movies WHERE (${q} = '' OR movie_name ILIKE ${'%' + q + '%'}) AND (${category} = '' OR LOWER(REGEXP_REPLACE(BTRIM(category), '[[:space:]]+', ' ', 'g')) = LOWER(REGEXP_REPLACE(BTRIM(${category}), '[[:space:]]+', ' ', 'g'))) `;
         const categoryQuery = withCategories
           ? sql`SELECT DISTINCT ON (LOWER(REGEXP_REPLACE(BTRIM(category), '[[:space:]]+', ' ', 'g'))) REGEXP_REPLACE(BTRIM(category), '[[:space:]]+', ' ', 'g') AS category
@@ -370,7 +378,9 @@ export default async function handler(req, res) {
       if (body.action === 'import') return await importArchiveMovies(body, sql, res);
       const movie = validateMovie(body);
       if (typeof movie === 'string') return json(res, 400, { error: movie });
-      const rows = await sql`INSERT INTO public.movies (movie_name, category, poster, movie_link) VALUES (${movie.movie_name}, ${movie.category}, ${movie.poster}, ${movie.movie_link}) RETURNING id, movie_name, category, poster, movie_link`;
+      const rows = await sql`INSERT INTO public.movies (movie_name, category, poster, movie_link, movie_links)
+        VALUES (${movie.movie_name}, ${movie.category}, ${movie.poster}, ${movie.movie_link}, ${JSON.stringify(movie.movie_links)}::jsonb)
+        RETURNING id, movie_name, category, poster, movie_link, movie_links`;
       const cacheScopes = mutationCacheScopes({ movieId: rows[0]?.id, categories: [movie.category], categoryListChanged: true });
       const cacheInvalidated = await invalidateCache(cacheScopes);
       return json(res, 201, { movie: rows[0], cacheInvalidated, cacheScopes });
@@ -384,15 +394,16 @@ export default async function handler(req, res) {
       const previousRows = await sql`SELECT category FROM public.movies WHERE id = ${String(body.id)} LIMIT 1`;
       if (!previousRows.length) return json(res, 404, { error: 'Movie not found' });
       const previousCategory = previousRows[0].category;
-      const rows = await sql`UPDATE public.movies SET movie_name = ${movie.movie_name}, category = ${movie.category}, poster = ${movie.poster}, movie_link = ${movie.movie_link}
+      const rows = await sql`UPDATE public.movies SET movie_name = ${movie.movie_name}, category = ${movie.category}, poster = ${movie.poster}, movie_link = ${movie.movie_link}, movie_links = ${JSON.stringify(movie.movie_links)}::jsonb
         WHERE id = ${String(body.id)}
           AND (movie_name IS DISTINCT FROM ${movie.movie_name}
             OR category IS DISTINCT FROM ${movie.category}
             OR poster IS DISTINCT FROM ${movie.poster}
-            OR movie_link IS DISTINCT FROM ${movie.movie_link})
-        RETURNING id, movie_name, category, poster, movie_link`;
+            OR movie_link IS DISTINCT FROM ${movie.movie_link}
+            OR movie_links IS DISTINCT FROM ${JSON.stringify(movie.movie_links)}::jsonb)
+        RETURNING id, movie_name, category, poster, movie_link, movie_links`;
       if (!rows.length) {
-        const existing = await sql`SELECT id, movie_name, category, poster, movie_link FROM public.movies WHERE id = ${String(body.id)} LIMIT 1`;
+        const existing = await sql`SELECT id, movie_name, category, poster, movie_link, movie_links FROM public.movies WHERE id = ${String(body.id)} LIMIT 1`;
         if (!existing.length) return json(res, 404, { error: 'Movie not found' });
         return json(res, 200, { movie: existing[0], unchanged: true });
       }

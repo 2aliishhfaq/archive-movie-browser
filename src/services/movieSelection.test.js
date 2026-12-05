@@ -15,6 +15,29 @@ test('normalizes a valid Archive.org movie before opening the player', () => {
   assert.equal(movie.movie_link, 'https://archive.org/download/example/film.mp4');
 });
 
+test('keeps validated multiple episode links when selecting a movie', () => {
+  const movie = normalizeSelectedMovie({
+    movie_name: 'Series',
+    movie_link: 'https://archive.org/download/show/episode-1.mp4',
+    movie_links: [
+      { title: 'Episode 1', url: 'https://archive.org/download/show/episode-1.mp4' },
+      { title: 'Episode 2', url: 'https://archive.org/download/show/episode-2.mp4' },
+    ],
+  });
+  assert.equal(movie.movie_links.length, 2);
+  assert.equal(movie.movie_links[1].title, 'Episode 2');
+});
+
+test('falls back to the legacy movie_link when an optional episode array is malformed', () => {
+  const movie = normalizeSelectedMovie({
+    movie_name: 'Legacy',
+    movie_link: 'https://archive.org/download/show/movie.mp4',
+    movie_links: [{ title: 'Bad', url: 'https://example.com/blocked.mp4' }],
+  });
+  assert.equal(movie.movie_links.length, 1);
+  assert.equal(movie.movie_links[0].url, movie.movie_link);
+});
+
 test('rejects empty, malformed and non-Archive movie records safely', () => {
   for (const value of [
     null,

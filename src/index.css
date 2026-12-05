@@ -838,3 +838,13 @@
 .player-error-actions{display:flex;justify-content:center;align-items:center;flex-wrap:wrap;gap:12px}
 .player-error-actions a,.player-error-actions button{min-height:42px;padding:0 16px;display:inline-flex;align-items:center;justify-content:center;border:1px solid #d9e75d;background:transparent;color:#d9e75d;font:10px 'DM Mono',monospace;letter-spacing:.08em;text-decoration:none}
 .player-error-actions button{background:#d9e75d;color:#101010}
+
+/* Compact horizontal episode tabs sit between the poster/player chrome and video. */
+.episode-tabs{display:flex;gap:8px;overflow-x:auto;overscroll-behavior-x:contain;padding:12px 16px;background:#151514;border-bottom:1px solid #30302e;scrollbar-width:thin}
+.episode-tab{flex:0 0 auto;min-height:38px;padding:0 15px;border:1px solid #44443e;border-radius:2px;background:#1d1d1a;color:#c5c2b7;font:10px 'DM Mono',monospace;letter-spacing:.06em;white-space:nowrap}
+.episode-tab.active{background:#d9e75d;border-color:#d9e75d;color:#101010;font-weight:700}
+.episode-tab:focus-visible{outline:2px solid #f4f1e9;outline-offset:2px}
+.admin-form textarea.admin-video-links{width:100%;min-height:180px;resize:vertical;background:#101010;border:1px solid #393936;color:#eeeae2;padding:13px 14px;outline:none;font:12px/1.6 'DM Mono',monospace;letter-spacing:0;white-space:pre;tab-size:2}
+.admin-form textarea.admin-video-links:focus{border-color:#d9e75d}
+.admin-form textarea.admin-video-links::placeholder{color:#777}
+@media(max-width:650px){.episode-tabs{padding:10px;gap:7px}.episode-tab{min-height:36px;padding:0 12px;font-size:9px}}

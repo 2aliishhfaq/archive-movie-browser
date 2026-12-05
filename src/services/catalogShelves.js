@@ -30,6 +30,7 @@ export function groupCatalogRowsIntoShelves(rows, shelfLimit = 8) {
       category: shelf.category,
       poster: typeof row.poster === 'string' ? row.poster : null,
       movie_link: movieLink,
+      ...(Array.isArray(row.movie_links) ? { movie_links: row.movie_links } : {}),
     });
   }
 
