@@ -1,4 +1,5 @@
 import { normalizeCatalogData } from './catalogData.js';
+import { normalizeMovieLinks } from './movieLinks.js';
 
 /**
  * Validate one clicked/pending movie before it enters player state.
@@ -22,5 +23,12 @@ export function normalizeSelectedMovie(candidate) {
     return null;
   }
 
-  return movie;
+  let movieLinks;
+  try {
+    movieLinks = normalizeMovieLinks(candidate.movie_links, movie.movie_link);
+  } catch {
+    // A malformed optional episode array must not block the older single movie_link.
+    movieLinks = normalizeMovieLinks(movie.movie_link);
+  }
+  return { ...movie, movie_links: movieLinks };
 }
