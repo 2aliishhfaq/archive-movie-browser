@@ -1,5 +1,7 @@
 import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { getArchiveStreamUrl } from './services/archiveStream.js';
+import { normalizeSelectedMovie } from './services/movieSelection.js';
+import ErrorBoundary from './components/ErrorBoundary.jsx';
 import { readLocalStorage, writeLocalStorage, removeLocalStorage } from './services/safeStorage.js';
 import { normalizeCatalogData, getOptimizedPosterUrl } from './services/catalogData.js';
 import { normalizeHomeCatalog } from './services/catalogShelves.js';
@@ -26,6 +28,7 @@ function requestSignal(signal, timeoutMs) {
 }
 
 function getDownloadUrl(source, movieTitle, directArchive = false) {
+  if (typeof source !== 'string' || !source.trim()) return '';
   try {
     const url = new URL(source);
     const host = url.hostname.toLowerCase();
@@ -45,7 +48,7 @@ function getDownloadUrl(source, movieTitle, directArchive = false) {
       if (parts[0] === 'details' && parts[1]) return url.toString();
     }
     return url.toString();
-  } catch { return source; }
+  } catch { return typeof source === 'string' ? source : ''; }
 }
 
 function getArchiveEmbedUrl(source) {
@@ -559,6 +562,77 @@ function CategoryShelf({ shelf, shelfIndex, eagerPosterCount, compactPosters, on
   </section>;
 }
 
+
+function MoviePlayerModal({
+  selected,
+  onClose,
+  playback,
+  setPlayback,
+  archiveMedia,
+  onChangeSeason,
+  onChangeEpisode,
+  compactPosters,
+}) {
+  // Keep every movie-specific calculation inside the player boundary. A malformed
+  // legacy item or an unexpected player state must not crash the catalogue screen.
+  const archivePlayerUrl = getArchiveEmbedUrl(selected?.movie_link);
+  const downloadUrl = getDownloadUrl(selected?.movie_link, selected?.movie_name, selected?.direct_archive);
+  const downloadTarget = typeof downloadUrl === 'string' && downloadUrl.startsWith('https://archive-movie-proxy.2aliishhfaq.workers.dev/')
+    ? 'reelbox-download-target'
+    : undefined;
+  const sources = Array.isArray(playback?.sources) ? playback.sources : [];
+  const activeVideoSource = sources[playback?.index] || null;
+  const seasons = Array.isArray(archiveMedia?.seasons) ? archiveMedia.seasons : [];
+  const activeSeason = seasons.find(item => String(item.season) === archiveMedia.selectedSeason) || null;
+  const selectedPoster = getOptimizedPosterUrl(selected?.poster, { compact: compactPosters }) || selected?.poster || undefined;
+
+  return <section className="player-modal" role="dialog" aria-modal="true" aria-label={selected.movie_name} onClick={event => event.stopPropagation()}>
+    <div className="player-modal-top player-modal-top-clean">
+      <button className="close" onClick={onClose} aria-label="Close player">×</button>
+    </div>
+    <div className="video-frame">
+      {playback.status === 'idle' || playback.status === 'resolving'
+        ? <div className="player-loading" role="status"><span className="player-spinner" /><strong>Starting playback…</strong><small>Connecting to your video source. This may take a moment.</small></div>
+        : activeVideoSource
+          ? isHlsSource(activeVideoSource.url)
+            ? <HlsVideoPlayer key={activeVideoSource.url} source={activeVideoSource.url} poster={selectedPoster}
+                onPlaybackError={() => setPlayback(current => ({ ...current, status: 'fallback', sources: [], index: 0 }))} />
+            : <video key={activeVideoSource.url} controls autoPlay playsInline preload="metadata" poster={selectedPoster}
+                onLoadedMetadata={event => {
+                  if (playback.resumeAt > 0) {
+                    event.currentTarget.currentTime = getFailoverResumeTime(playback.resumeAt, event.currentTarget.duration);
+                    setPlayback(current => ({ ...current, resumeAt: 0 }));
+                  }
+                }}
+                onError={event => setPlayback(current => current.index + 1 < sources.length
+                  ? { ...current, index: current.index + 1, resumeAt: getFailoverResumeTime(event.currentTarget.currentTime, event.currentTarget.duration) }
+                  : { ...current, status: 'fallback', sources: [], index: 0, resumeAt: 0 })}>
+                <source src={getArchiveStreamUrl(activeVideoSource.url)} type="video/mp4" />
+                <a href={activeVideoSource.url}>Open video source</a>
+              </video>
+          : archivePlayerUrl
+            ? <iframe key={archivePlayerUrl} title={selected.movie_name + ' — Internet Archive fallback player'} src={archivePlayerUrl} width="640" height="480" allow="autoplay; fullscreen; picture-in-picture; encrypted-media" allowFullScreen loading="eager" referrerPolicy="strict-origin-when-cross-origin" />
+            : <div className="player-unavailable"><strong>This video could not start in the player.</strong><a href={selected.movie_link} target="_blank" rel="noreferrer">Open on Internet Archive</a></div>}
+    </div>
+    {seasons.length > 0 && activeSeason && <div className="episode-controls" aria-label="Season and episode selection">
+      <label>SEASON
+        <select value={archiveMedia.selectedSeason} onChange={event => onChangeSeason(event.target.value)} aria-label="Select season">
+          {seasons.map(item => <option key={item.season} value={String(item.season)}>Season {item.season}</option>)}
+        </select>
+      </label>
+      <label>EPISODE
+        <select value={archiveMedia.selectedEpisodeKey} onChange={event => onChangeEpisode(event.target.value)} aria-label="Select episode">
+          {activeSeason.episodes.map(episode => <option key={String(episode.season) + ':' + episode.episode} value={String(episode.season) + ':' + episode.episode}>
+            E{String(episode.episode).padStart(2, '0')} · {episode.title}
+          </option>)}
+        </select>
+      </label>
+    </div>}
+    <iframe name="reelbox-download-target" title="Reelbox download" className="download-target" aria-hidden="true" tabIndex={-1} />
+    <div className="player-info"><div><h2>{selected.movie_name}</h2></div><span className="download-caption">Keep a copy to watch offline</span><a className="download-button" href={downloadUrl} target={downloadTarget} aria-label={'Download ' + selected.movie_name} download>DOWNLOAD VIDEO ↓</a></div>
+  </section>;
+}
+
 function MovieBrowser() {
   const [initialCatalog] = useState(() => readHomeCatalogSnapshot());
   const compactPosters = typeof window !== 'undefined' && (
@@ -584,6 +658,14 @@ function MovieBrowser() {
   const [installPrompt, setInstallPrompt] = useState(null);
   const [showInstallNotice, setShowInstallNotice] = useState(false);
   const [installHelp, setInstallHelp] = useState(false);
+
+  function selectMovie(candidate) {
+    const movie = normalizeSelectedMovie(candidate);
+    if (!movie) return;
+    setArchiveMedia({ identifier: null, metadata: null, seasons: [], selectedSeason: '', selectedEpisodeKey: '' });
+    setPlayback({ status: 'resolving', sources: [], index: 0 });
+    setSelected(movie);
+  }
 
   const pageSize = 24;
   const params = useMemo(() => {
@@ -722,7 +804,7 @@ function MovieBrowser() {
         normalizeCatalogData({ movies: [pending] }).movies[0];
       if (!movie) return;
       window.__REELBOX_PENDING_MOVIE__ = null;
-      setSelected(movie);
+      selectMovie(movie);
     };
     openPendingMovie();
     window.addEventListener('reelbox:boot-movie-selected', openPendingMovie);
@@ -821,17 +903,6 @@ function MovieBrowser() {
     setCategory(nextCategory);
   }
 
-  const archivePlayerUrl = selected ? getArchiveEmbedUrl(selected.movie_link) : null;
-  const downloadUrl = selected ? getDownloadUrl(selected.movie_link, selected.movie_name, selected.direct_archive) : '';
-  const downloadTarget = downloadUrl.startsWith('https://archive-movie-proxy.2aliishhfaq.workers.dev/')
-    ? 'reelbox-download-target'
-    : undefined;
-  const activeVideoSource = playback.sources[playback.index] || null;
-  // Reuse the same bounded poster variants as catalogue cards; do not fetch 1200px
-  // originals when the player only needs a poster thumbnail.
-  const selectedPoster = selected
-    ? getOptimizedPosterUrl(selected.poster, { compact: compactPosters }) || selected.poster || undefined
-    : undefined;
   const showHomeShelves = !category && !debouncedQuery && page === 0 && homeShelves.length > 0;
 
   function openCategory(categoryName) {
@@ -935,12 +1006,12 @@ function MovieBrowser() {
               shelfIndex={shelfIndex}
               eagerPosterCount={eagerPosterCount}
               compactPosters={compactPosters}
-              onMovieClick={setSelected}
+              onMovieClick={selectMovie}
               onViewAll={openCategory}
             />)}
           </div>
         : loading ? <div className="grid">{Array.from({length:12},(_,i)=><div className="skeleton-card" key={i}/>)}</div>
-        : movies.length ? <div className="grid">{movies.map((movie,index)=><button className="movie-card" key={movie.id} onClick={()=>setSelected(movie)}>
+        : movies.length ? <div className="grid">{movies.map((movie,index)=><button className="movie-card" key={movie.id} onClick={()=>selectMovie(movie)}>
           <span className="poster-wrap"><img src={getOptimizedPosterUrl(movie.poster, { compact: compactPosters }) || imageFallback} alt="" width="480" height="720" loading={index < eagerPosterCount ? 'eager' : 'lazy'} fetchPriority={index < 2 ? 'high' : 'auto'} decoding="async" onError={e=>{e.currentTarget.src=imageFallback}}/><span className="play-badge">▶</span></span>
           <span className="movie-meta"><strong>{movie.movie_name}</strong><small>{movie.category || 'UNCATEGORIZED'}</small></span>
         </button>)}</div>
@@ -961,51 +1032,33 @@ function MovieBrowser() {
         <button className="install-action" type="button" onClick={() => setInstallHelp(false)}>GOT IT</button>
       </section>
     </div>}
-    {selected && <div className="modal-backdrop" role="presentation" onClick={()=>setSelected(null)}><section className="player-modal" role="dialog" aria-modal="true" aria-label={selected.movie_name} onClick={e=>e.stopPropagation()}>
-      <div className="player-modal-top player-modal-top-clean">
-        <button className="close" onClick={()=>setSelected(null)} aria-label="Close player">×</button>
-      </div>
-      <div className="video-frame">
-        {playback.status === 'idle' || playback.status === 'resolving'
-          ? <div className="player-loading" role="status"><span className="player-spinner" /><strong>Starting playback…</strong><small>Connecting to your video source. This may take a moment.</small></div>
-          : activeVideoSource
-            ? isHlsSource(activeVideoSource.url)
-              ? <HlsVideoPlayer key={activeVideoSource.url} source={activeVideoSource.url} poster={selectedPoster}
-                  onPlaybackError={() => setPlayback(current => ({ ...current, status: 'fallback', sources: [], index: 0 }))} />
-              : <video key={activeVideoSource.url} controls autoPlay playsInline preload="metadata" poster={selectedPoster}
-                  onLoadedMetadata={event => {
-                    if (playback.resumeAt > 0) {
-                      event.currentTarget.currentTime = getFailoverResumeTime(playback.resumeAt, event.currentTarget.duration);
-                      setPlayback(current => ({ ...current, resumeAt: 0 }));
-                    }
-                  }}
-                  onError={event => setPlayback(current => current.index + 1 < current.sources.length
-                    ? { ...current, index: current.index + 1, resumeAt: getFailoverResumeTime(event.currentTarget.currentTime, event.currentTarget.duration) }
-                    : { ...current, status: 'fallback', sources: [], index: 0, resumeAt: 0 })}>
-                  <source src={getArchiveStreamUrl(activeVideoSource.url)} type="video/mp4" />
-                  <a href={activeVideoSource.url}>Open video source</a>
-                </video>
-            : archivePlayerUrl
-              ? <iframe key={archivePlayerUrl} title={selected.movie_name + ' — Internet Archive fallback player'} src={archivePlayerUrl} width="640" height="480" allow="autoplay; fullscreen; picture-in-picture; encrypted-media" allowFullScreen loading="eager" referrerPolicy="strict-origin-when-cross-origin" />
-              : <div className="player-unavailable"><strong>This video could not start in the player.</strong><a href={selected.movie_link} target="_blank" rel="noreferrer">Open on Internet Archive</a></div>}
-      </div>
-      {archiveMedia.seasons.length > 0 && activeSeason && <div className="episode-controls" aria-label="Season and episode selection">
-        <label>SEASON
-          <select value={archiveMedia.selectedSeason} onChange={event => changeSeason(event.target.value)} aria-label="Select season">
-            {archiveMedia.seasons.map(item => <option key={item.season} value={String(item.season)}>Season {item.season}</option>)}
-          </select>
-        </label>
-        <label>EPISODE
-          <select value={archiveMedia.selectedEpisodeKey} onChange={event => changeEpisode(event.target.value)} aria-label="Select episode">
-            {activeSeason.episodes.map(episode => <option key={String(episode.season) + ':' + episode.episode} value={String(episode.season) + ':' + episode.episode}>
-              E{String(episode.episode).padStart(2, '0')} · {episode.title}
-            </option>)}
-          </select>
-        </label>
-      </div>}
-      <iframe name="reelbox-download-target" title="Reelbox download" className="download-target" aria-hidden="true" tabIndex={-1} />
-      <div className="player-info"><div><h2>{selected.movie_name}</h2></div><span className="download-caption">Keep a copy to watch offline</span><a className="download-button" href={downloadUrl} target={downloadTarget} aria-label={'Download ' + selected.movie_name} download>DOWNLOAD VIDEO ↓</a></div>
-    </section></div>}
+    {selected && <div className="modal-backdrop" role="presentation" onClick={() => setSelected(null)}>
+      <ErrorBoundary
+        key={String(selected.id) + ':' + selected.movie_link}
+        resetKey={String(selected.id) + ':' + selected.movie_link}
+        fallback={<section className="player-modal player-render-fallback" role="alert" onClick={event => event.stopPropagation()}>
+          <div className="player-unavailable">
+            <strong>This video panel hit a temporary display error.</strong>
+            <p>Your ReelBox catalogue is still available. Close this panel or open the film directly.</p>
+            <div className="player-error-actions">
+              <a href={selected.movie_link} target="_blank" rel="noreferrer">OPEN ON INTERNET ARCHIVE</a>
+              <button type="button" onClick={() => setSelected(null)}>CLOSE PLAYER</button>
+            </div>
+          </div>
+        </section>}
+      >
+        <MoviePlayerModal
+          selected={selected}
+          onClose={() => setSelected(null)}
+          playback={playback}
+          setPlayback={setPlayback}
+          archiveMedia={archiveMedia}
+          onChangeSeason={changeSeason}
+          onChangeEpisode={changeEpisode}
+          compactPosters={compactPosters}
+        />
+      </ErrorBoundary>
+    </div>}
   </main>;
 }
 

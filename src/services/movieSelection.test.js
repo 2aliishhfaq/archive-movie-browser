@@ -1,0 +1,32 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { normalizeSelectedMovie } from './movieSelection.js';
+
+test('normalizes a valid Archive.org movie before opening the player', () => {
+  const movie = normalizeSelectedMovie({
+    id: 42,
+    movie_name: '  Example Film  ',
+    category: 'Drama',
+    movie_link: 'https://archive.org/download/example/film.mp4',
+  });
+
+  assert.equal(movie.id, '42');
+  assert.equal(movie.movie_name, 'Example Film');
+  assert.equal(movie.movie_link, 'https://archive.org/download/example/film.mp4');
+});
+
+test('rejects empty, malformed and non-Archive movie records safely', () => {
+  for (const value of [
+    null,
+    undefined,
+    [],
+    {},
+    { movie_name: 'Missing link' },
+    { movie_name: 'Bad link', movie_link: 'not-a-url' },
+    { movie_name: 'Insecure', movie_link: 'http://archive.org/download/a/a.mp4' },
+    { movie_name: 'Untrusted host', movie_link: 'https://archive.org.example.com/download/a/a.mp4' },
+    { movie_name: 'Credentials', movie_link: 'https://user:pass@archive.org/download/a/a.mp4' },
+  ]) {
+    assert.equal(normalizeSelectedMovie(value), null);
+  }
+});
