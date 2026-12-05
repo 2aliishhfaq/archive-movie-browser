@@ -894,7 +894,11 @@ function MovieBrowser() {
     window.addEventListener('beforeinstallprompt', onBeforeInstall);
     window.addEventListener('appinstalled', onInstalled);
     try {
-      if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' })
+          .then(registration => registration.update().catch(() => {}))
+          .catch(() => {});
+      }
     } catch { /* Service workers are optional; they must not prevent the catalogue from rendering. */ }
     checkInstallState();
     const intervalId = window.setInterval(checkInstallState, INSTALL_CHECK_INTERVAL);
@@ -1096,6 +1100,17 @@ function MovieBrowser() {
 const AdminPanel = lazy(() => import('./AdminPanel.jsx'));
 
 export default function App() {
+  useEffect(() => {
+    // Keep the one-shot crash guard until the app has been stable for a while.
+    // This avoids repeated reloads when a lazy screen or catalogue request fails late.
+    const stableTimer = window.setTimeout(() => {
+      try {
+        window.sessionStorage.removeItem('reelbox-root-recovery-v1');
+        window.sessionStorage.removeItem('reelbox-root-crash-v1');
+      } catch { /* Recovery markers are optional. */ }
+    }, 30_000);
+    return () => window.clearTimeout(stableTimer);
+  }, []);
   return window.location.pathname === '/admin'
     ? <Suspense fallback={<main className="admin-shell" aria-busy="true"><p className="eyebrow">LOADING ADMIN…</p></main>}><AdminPanel /></Suspense>
     : <MovieBrowser />;

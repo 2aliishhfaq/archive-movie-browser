@@ -848,3 +848,20 @@
 .admin-form textarea.admin-video-links:focus{border-color:#d9e75d}
 .admin-form textarea.admin-video-links::placeholder{color:#777}
 @media(max-width:650px){.episode-tabs{padding:10px;gap:7px}.episode-tab{min-height:36px;padding:0 12px;font-size:9px}}
+
+/* Root-level recovery: keep the error readable and repair stale PWA shell data safely. */
+.app-crash-screen{min-height:100dvh;background:#101010;color:#f4f1e9;display:grid;place-items:center;padding:24px}
+.app-crash-card{width:min(100%,440px);display:flex;flex-direction:column;align-items:flex-start;gap:14px}
+.app-crash-mark{width:48px;height:48px;display:grid;place-items:center;background:#d9e75d;color:#101010;font:800 30px 'DM Sans',sans-serif;border-radius:3px}
+.app-crash-eyebrow{margin:12px 0 0;color:#d9e75d;font:10px 'DM Mono',monospace;letter-spacing:.18em}
+.app-crash-card h1{margin:0;font-size:clamp(25px,7vw,34px);line-height:1.12}
+.app-crash-copy,.app-crash-footnote{margin:0;color:#aaa;font-size:14px;line-height:1.65}
+.app-crash-primary,.app-crash-secondary{width:100%;min-height:48px;padding:0 16px;font:11px 'DM Mono',monospace;letter-spacing:.08em}
+.app-crash-primary{margin-top:8px;background:#d9e75d;border:1px solid #d9e75d;color:#101010;font-weight:700}
+.app-crash-primary:disabled{opacity:.65}
+.app-crash-secondary{background:transparent;border:1px solid #454540;color:#ddd}
+.app-crash-footnote{font-size:11px}
+
+.app-crash-diagnostic{width:100%;color:#b8b8b0;font:11px 'DM Mono',monospace}
+.app-crash-diagnostic summary{cursor:pointer;padding:8px 0}
+.app-crash-diagnostic code{display:block;overflow-wrap:anywhere;color:#d9e75d;white-space:pre-wrap}
