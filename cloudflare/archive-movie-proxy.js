@@ -37,10 +37,10 @@ export function catalogScope(url) {
 export function catalogCacheKeys(requestUrl, version, scope = "home") {
   const request = new URL(requestUrl);
   const fresh = new URL(request.origin);
-  fresh.pathname = "/__edge_cache/v6/catalog/" + encodeURIComponent(scope) + "/" + encodeURIComponent(version) + "/fresh";
+  fresh.pathname = "/__edge_cache/v7/catalog/" + encodeURIComponent(scope) + "/" + encodeURIComponent(version) + "/fresh";
   fresh.search = request.search;
   const stale = new URL(request.origin);
-  stale.pathname = "/__edge_cache/v6/catalog/" + encodeURIComponent(scope) + "/" + encodeURIComponent(version) + "/stale";
+  stale.pathname = "/__edge_cache/v7/catalog/" + encodeURIComponent(scope) + "/" + encodeURIComponent(version) + "/stale";
   stale.search = request.search;
   return [new Request(fresh.toString()), new Request(stale.toString())];
 }
@@ -48,16 +48,16 @@ export function catalogCacheKeys(requestUrl, version, scope = "home") {
 export function catalogVersionCacheKeys(requestUrl, scope = "home") {
   const request = new URL(requestUrl);
   const fresh = new URL(request.origin);
-  fresh.pathname = "/__edge_cache/v6/catalog-version/" + encodeURIComponent(scope) + "/fresh";
+  fresh.pathname = "/__edge_cache/v7/catalog-version/" + encodeURIComponent(scope) + "/fresh";
   const stale = new URL(request.origin);
-  stale.pathname = "/__edge_cache/v6/catalog-version/" + encodeURIComponent(scope) + "/stale";
+  stale.pathname = "/__edge_cache/v7/catalog-version/" + encodeURIComponent(scope) + "/stale";
   return [new Request(fresh.toString()), new Request(stale.toString())];
 }
 
 export function catalogFallbackCacheKey(requestUrl, version, scope = "home") {
   const request = new URL(requestUrl);
   const fallback = new URL(request.origin);
-  fallback.pathname = "/__edge_cache/v6/catalog/" + encodeURIComponent(scope) + "/" + encodeURIComponent(version) + "/fallback";
+  fallback.pathname = "/__edge_cache/v7/catalog/" + encodeURIComponent(scope) + "/" + encodeURIComponent(version) + "/fallback";
   fallback.search = request.search;
   return new Request(fallback.toString());
 }
@@ -65,7 +65,7 @@ export function catalogFallbackCacheKey(requestUrl, version, scope = "home") {
 export function catalogLastGoodCacheKey(requestUrl, scope = "home") {
   const request = new URL(requestUrl);
   const lastGood = new URL(request.origin);
-  lastGood.pathname = "/__edge_cache/v6/catalog/" + encodeURIComponent(scope) + "/last-good";
+  lastGood.pathname = "/__edge_cache/v7/catalog/" + encodeURIComponent(scope) + "/last-good";
   lastGood.search = request.search;
   return new Request(lastGood.toString());
 }
@@ -254,7 +254,7 @@ async function handleCatalog(request, ctx) {
   const cacheEnabled = Boolean(version);
   const [freshKey, staleKey] = cacheEnabled ? catalogCacheKeys(url, version, scope) : [null, null];
   const fallbackKey = cacheEnabled ? catalogFallbackCacheKey(url, version, scope) : null;
-  const lastGoodKey = cacheEnabled ? new Request(new URL("/__edge_cache/v6/catalog/" + encodeURIComponent(scope) + "/last-good" + url.search, url.origin)) : null;
+  const lastGoodKey = cacheEnabled ? new Request(new URL("/__edge_cache/v7/catalog/" + encodeURIComponent(scope) + "/last-good" + url.search, url.origin)) : null;
 
   if (cacheEnabled) {
     try {

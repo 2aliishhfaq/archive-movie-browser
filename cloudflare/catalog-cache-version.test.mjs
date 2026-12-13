@@ -7,9 +7,9 @@ test('catalogue cache keys are versioned so mutations cannot reuse previous cata
   const [newFresh, newStale] = catalogCacheKeys('https://worker.test/catalog?limit=24&offset=0', '13');
   assert.notEqual(oldFresh.url, newFresh.url);
   assert.notEqual(oldStale.url, newStale.url);
-  assert.ok(new URL(newFresh.url).pathname.includes('/__edge_cache/v6/catalog/home/13/fresh'));
-  assert.ok(new URL(newStale.url).pathname.includes('/__edge_cache/v6/catalog/home/13/stale'));
-  assert.ok(new URL(newFresh.url).pathname.includes('/__edge_cache/v6/catalog/home/13/fresh'));
+  assert.ok(new URL(newFresh.url).pathname.includes('/__edge_cache/v7/catalog/home/13/fresh'));
+  assert.ok(new URL(newStale.url).pathname.includes('/__edge_cache/v7/catalog/home/13/stale'));
+  assert.ok(new URL(newFresh.url).pathname.includes('/__edge_cache/v7/catalog/home/13/fresh'));
 });
 
 test('catalogue cache version reader accepts only a cacheable numeric Redis version', async () => {
@@ -43,8 +43,8 @@ test('catalogue cache version reader accepts only a cacheable numeric Redis vers
 test('outage fallback uses a separate versioned cache key from canonical catalogue data', () => {
   const [fresh] = catalogCacheKeys('https://worker.test/catalog?limit=24&offset=0', '42');
   const fallback = catalogFallbackCacheKey('https://worker.test/catalog?limit=24&offset=0', '42');
-  assert.ok(new URL(fresh.url).pathname.includes('/__edge_cache/v6/catalog/home/42/fresh'));
-  assert.ok(new URL(fallback.url).pathname.includes('/__edge_cache/v6/catalog/home/42/fallback'));
+  assert.ok(new URL(fresh.url).pathname.includes('/__edge_cache/v7/catalog/home/42/fresh'));
+  assert.ok(new URL(fallback.url).pathname.includes('/__edge_cache/v7/catalog/home/42/fallback'));
   assert.notEqual(fresh.url, fallback.url);
 });
 
@@ -65,8 +65,8 @@ function createCache() {
 
 test('catalogue version pointer uses a 15-second fresh key and bounded 24-hour outage key', async () => {
   const [fresh, stale] = catalogVersionCacheKeys('https://worker.test/catalog?limit=24');
-  assert.ok(new URL(fresh.url).pathname.includes('/__edge_cache/v6/catalog-version/home/fresh'));
-  assert.ok(new URL(stale.url).pathname.includes('/__edge_cache/v6/catalog-version/home/stale'));
+  assert.ok(new URL(fresh.url).pathname.includes('/__edge_cache/v7/catalog-version/home/fresh'));
+  assert.ok(new URL(stale.url).pathname.includes('/__edge_cache/v7/catalog-version/home/stale'));
   assert.notEqual(fresh.url, stale.url);
 
   const originalFetch = globalThis.fetch;
