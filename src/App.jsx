@@ -1,5 +1,5 @@
 import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
-import { getArchiveStreamUrl, getArchiveDownloadUrl, isArchiveDownloadUrl } from './services/archiveStream.js';
+import { getArchiveStreamUrl, getArchiveDownloadUrl, isArchiveDownloadUrl, getAdaptivePlaybackProfile, getArchivePreconnectOrigin } from './services/archiveStream.js';
 import { normalizeSelectedMovie, getSafeMovieLinks } from './services/movieSelection.js';
 import ErrorBoundary from './components/ErrorBoundary.jsx';
 import { readLocalStorage, writeLocalStorage, removeLocalStorage } from './services/safeStorage.js';
@@ -387,6 +387,33 @@ function MoviePlayerModal({
   const seasons = Array.isArray(archiveMedia?.seasons) ? archiveMedia.seasons : [];
   const activeSeason = seasons.find(item => String(item.season) === archiveMedia.selectedSeason) || null;
   const selectedPoster = getOptimizedPosterUrl(selected?.poster, { compact: compactPosters }) || selected?.poster || undefined;
+  const [playbackProfile, setPlaybackProfile] = useState(() => getAdaptivePlaybackProfile(
+    typeof navigator !== 'undefined' ? navigator.connection || navigator.mozConnection || navigator.webkitConnection : null
+  ));
+
+  useEffect(() => {
+    const connection = typeof navigator !== 'undefined'
+      ? navigator.connection || navigator.mozConnection || navigator.webkitConnection
+      : null;
+    if (!connection?.addEventListener) return undefined;
+    const updateProfile = () => setPlaybackProfile(getAdaptivePlaybackProfile(connection));
+    connection.addEventListener('change', updateProfile);
+    return () => connection.removeEventListener('change', updateProfile);
+  }, []);
+
+  useEffect(() => {
+    const origin = getArchivePreconnectOrigin(activeVideoSource?.url);
+    if (!origin || typeof document === 'undefined') return undefined;
+    const existing = Array.from(document.head.querySelectorAll('link[rel="preconnect"]'))
+      .find(link => link.href === origin);
+    if (existing) return undefined;
+    const hint = document.createElement('link');
+    hint.rel = 'preconnect';
+    hint.href = origin;
+    hint.crossOrigin = 'anonymous';
+    document.head.appendChild(hint);
+    return () => hint.remove();
+  }, [activeVideoSource?.url]);
 
   return <section className="player-modal" role="dialog" aria-modal="true" aria-label={selected.movie_name} onClick={event => event.stopPropagation()}>
     <div className="player-modal-top player-modal-top-clean">
@@ -406,7 +433,7 @@ function MoviePlayerModal({
       {playback.status === 'idle' || playback.status === 'resolving'
         ? <div className="player-loading" role="status"><span className="player-spinner" /><strong>Starting playback…</strong><small>Connecting to your video source. This may take a moment.</small></div>
         : activeVideoSource
-          ? <video key={activeVideoSource.url} controls autoPlay playsInline preload="metadata" poster={selectedPoster}
+          ? <video key={activeVideoSource.url} controls autoPlay playsInline preload={playbackProfile.preload} poster={selectedPoster}
                 onLoadedMetadata={event => {
                   if (playback.resumeAt > 0) {
                     event.currentTarget.currentTime = getFailoverResumeTime(playback.resumeAt, event.currentTarget.duration);
