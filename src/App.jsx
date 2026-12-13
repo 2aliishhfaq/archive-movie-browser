@@ -410,7 +410,6 @@ function MoviePlayerModal({
     const hint = document.createElement('link');
     hint.rel = 'preconnect';
     hint.href = origin;
-    hint.crossOrigin = 'anonymous';
     document.head.appendChild(hint);
     return () => hint.remove();
   }, [activeVideoSource?.url]);
