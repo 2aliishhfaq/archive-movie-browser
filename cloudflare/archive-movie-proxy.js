@@ -10,8 +10,10 @@ const CATALOG_ORIGIN = "https://reelboxe.vercel.app/api/movies";
 // A manual sync advances the catalogue version. Cache the tiny version pointer at the edge
 // for 15 seconds so routine catalogue requests do not hit Redis on every page view.
 const CATALOG_VERSION_TTL = 15;
-const CATALOG_VERSION_STALE_TTL = 31_536_000;
-const CATALOG_TTL = 31_536_000;
+const CATALOG_VERSION_STALE_TTL = 86_400; // Bound outage-time use of an old version pointer to 24 hours.
+const CATALOG_TTL = 86_400; // Fresh catalogue response.
+const CATALOG_STALE_TTL = 604_800; // Retain a separate 7-day outage snapshot.
+const CATALOG_LAST_GOOD_TTL = 2_592_000; // Keep the stable recovery snapshot for up to 30 days.
 const FALLBACK_TTL = 300;
 
 function withHeaders(response, extra = {}) {
@@ -163,23 +165,26 @@ async function archiveCatalogFallback(url) {
   };
 }
 
-async function cacheCatalogResponse(cache, freshKey, staleKey, lastGoodKey, body, source, ttl, ctx) {
+async function cacheCatalogResponse(cache, freshKey, staleKey, lastGoodKey, body, source, ctx) {
   const baseHeaders = new Headers({
     ...cors,
     "Content-Type": "application/json; charset=utf-8",
     "X-Content-Type-Options": "nosniff",
     "X-Data-Source": source
   });
-  const cachedResponse = new Response(body, {
+  const responseWithTtl = ttl => new Response(body, {
     status: 200,
     headers: new Headers([...baseHeaders, ["Cache-Control", "public, max-age=" + ttl]])
   });
-  ctx.waitUntil(Promise.all([
-    cache.put(freshKey, cachedResponse.clone()),
-    cache.put(staleKey, cachedResponse.clone()),
-    cache.put(lastGoodKey, cachedResponse.clone())
-  ]).catch(() => {}));
-  return withHeaders(cachedResponse, { "X-Cache": "EDGE-MISS", "Cache-Control": "no-store" });
+  const freshResponse = responseWithTtl(CATALOG_TTL);
+  const writes = Promise.all([
+    cache.put(freshKey, freshResponse),
+    cache.put(staleKey, responseWithTtl(CATALOG_STALE_TTL)),
+    cache.put(lastGoodKey, responseWithTtl(CATALOG_LAST_GOOD_TTL))
+  ]).catch(() => {});
+  if (ctx?.waitUntil) ctx.waitUntil(writes);
+  else await writes;
+  return withHeaders(freshResponse, { "X-Cache": "EDGE-MISS", "Cache-Control": "no-store" });
 }
 
 export async function readCatalogCacheVersion(scope = "home", requestUrl = "https://worker.invalid/catalog") {
@@ -250,8 +255,6 @@ async function handleCatalog(request, ctx) {
   const [freshKey, staleKey] = cacheEnabled ? catalogCacheKeys(url, version, scope) : [null, null];
   const fallbackKey = cacheEnabled ? catalogFallbackCacheKey(url, version, scope) : null;
   const lastGoodKey = cacheEnabled ? new Request(new URL("/__edge_cache/v6/catalog/" + encodeURIComponent(scope) + "/last-good" + url.search, url.origin)) : null;
-  // Search results are generation-invalidated on admin writes too, so they can share the long cache TTL.
-  const cacheTtl = CATALOG_TTL;
 
   if (cacheEnabled) {
     try {
@@ -279,7 +282,7 @@ async function handleCatalog(request, ctx) {
       if (parsed && typeof parsed === "object") {
         const source = "database";
         const response = cacheEnabled
-          ? await cacheCatalogResponse(cache, freshKey, staleKey, lastGoodKey, JSON.stringify(parsed), source, cacheTtl, ctx)
+          ? await cacheCatalogResponse(cache, freshKey, staleKey, lastGoodKey, JSON.stringify(parsed), source, ctx)
           : withHeaders(new Response(JSON.stringify(parsed), { status: 200, headers: { ...cors, "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" } }), { "X-Cache": "BYPASS-NO-VERSION" });
         const headers = new Headers(response.headers);
         const originCache = origin.headers.get("X-Cache");
