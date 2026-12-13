@@ -786,10 +786,20 @@ class ArchiveService {
   getMetadata(identifier) {
     this.metadata ||= new Map();
     if (!this.metadata.has(identifier)) {
-      this.metadata.set(identifier, fetch(`${ARCHIVE_METADATA_API}/${identifier}`, { signal: AbortSignal.timeout(15000) }).then((response) => {
+      const controller = typeof AbortController === 'function' ? new AbortController() : null;
+      const timeoutId = controller ? setTimeout(() => controller.abort(), 15000) : null;
+      const requestOptions = controller ? { signal: controller.signal } : {};
+      this.metadata.set(identifier, fetch(`${ARCHIVE_METADATA_API}/${identifier}`, requestOptions).then((response) => {
         if (!response.ok) throw new Error(`Failed to fetch metadata: ${response.status}`);
         return response.json();
-      }).catch((error) => { this.metadata.delete(identifier); throw error; })); // a failure is asked again
+      }).then((data) => {
+        if (timeoutId !== null) clearTimeout(timeoutId);
+        return data;
+      }).catch((error) => {
+        if (timeoutId !== null) clearTimeout(timeoutId);
+        this.metadata.delete(identifier);
+        throw error;
+      })); // a failure is asked again
     }
     return this.metadata.get(identifier);
   }

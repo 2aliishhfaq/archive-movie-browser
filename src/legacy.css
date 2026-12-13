@@ -1,0 +1,297 @@
+/* Compatibility layer for older Smart-TV browsers and Android WebViews. */
+
+/* Keep remote-control / keyboard focus visible even without :focus-visible support. */
+a:focus,
+button:focus,
+input:focus,
+select:focus,
+textarea:focus {
+  outline: 2px solid #e9f56b;
+  outline-offset: 3px;
+}
+
+/* Safe defaults for engines that do not understand @supports or CSS Grid. */
+.grid {
+  display: flex;
+  flex-wrap: wrap;
+  margin: -9px;
+}
+
+.grid > .movie-card {
+  flex: 0 0 calc(16.6667% - 18px);
+  width: calc(16.6667% - 18px);
+  margin: 9px;
+}
+
+.shelf-track,
+.reelbox-boot-track {
+  display: flex;
+}
+
+.shelf-movie-card,
+.reelbox-boot-card {
+  flex: 0 0 calc((100% - 108px) / 6);
+  width: calc((100% - 108px) / 6);
+  margin-right: 18px;
+}
+
+.modal-backdrop {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.app-crash-screen {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.app-crash-card {
+  width: 100%;
+  max-width: 440px;
+  margin: auto;
+}
+
+.player-modal {
+  width: 100%;
+  max-width: 1000px;
+}
+
+.admin-content {
+  width: 100%;
+  max-width: 780px;
+}
+
+/* Aspect-ratio fallback remains visible even where @supports is unavailable. */
+.poster-wrap,
+.reelbox-boot-poster,
+.skeleton-card,
+.reelbox-boot-skeleton {
+  height: 0;
+  padding-bottom: 150%;
+}
+
+.poster-wrap img,
+.reelbox-boot-poster img {
+  position: absolute;
+  inset: 0;
+}
+
+.video-frame {
+  position: relative;
+  height: 0;
+  min-height: 0;
+  padding-bottom: 56.25%;
+}
+
+/* CSS Grid arrived late on older TV browsers; use wrapping flex layouts there. */
+@supports not (display: grid) {
+  .category-shelves {
+    display: block;
+  }
+
+  .category-shelf {
+    margin-bottom: 36px;
+  }
+
+  .admin-form {
+    display: block;
+  }
+
+  .admin-form > * {
+    margin-bottom: 18px;
+  }
+
+  .admin-fields {
+    display: flex;
+  }
+
+  .admin-fields > * {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+
+  .app-crash-card {
+    margin: auto;
+  }
+
+  @media (max-width: 1050px) {
+    .grid > .movie-card {
+      flex-basis: calc(25% - 18px);
+      width: calc(25% - 18px);
+    }
+
+    .shelf-movie-card,
+    .reelbox-boot-card {
+      flex-basis: calc((100% - 60px) / 4);
+      width: calc((100% - 60px) / 4);
+      margin-right: 15px;
+    }
+  }
+
+  @media (max-width: 650px) {
+    .grid > .movie-card {
+      flex-basis: calc(50% - 18px);
+      width: calc(50% - 18px);
+    }
+
+    .shelf-movie-card,
+    .reelbox-boot-card {
+      flex-basis: 42%;
+      width: 42%;
+      margin-right: 11px;
+    }
+  }
+
+  @media (max-width: 420px) {
+    .grid {
+      margin: -5px;
+    }
+
+    .grid > .movie-card {
+      flex-basis: calc(50% - 10px);
+      width: calc(50% - 10px);
+      margin: 5px;
+    }
+  }
+}
+
+/* Restore the intended layouts when Grid is available. */
+@supports (display: grid) {
+  .grid {
+    display: grid;
+    margin: 0;
+  }
+
+  .grid > .movie-card {
+    flex: initial;
+    width: auto;
+    margin: 0;
+  }
+
+  .shelf-track,
+  .reelbox-boot-track {
+    display: grid;
+  }
+
+  .modal-backdrop,
+  .app-crash-screen {
+    display: grid;
+  }
+
+  .poster-wrap,
+  .reelbox-boot-poster,
+  .skeleton-card,
+  .reelbox-boot-skeleton {
+    height: auto;
+    padding-bottom: 0;
+  }
+
+  .poster-wrap img,
+  .reelbox-boot-poster img {
+    position: static;
+  }
+
+  .video-frame {
+    height: auto;
+    padding-bottom: 0;
+  }
+
+  .player-modal {
+    width: min(100%, 1000px);
+  }
+
+  .admin-content {
+    width: min(100%, 780px);
+  }
+
+  .app-crash-card {
+    width: min(100%, 440px);
+  }
+}
+
+/* Older browsers need intrinsic-ratio fallbacks for posters and the video stage. */
+@supports not (aspect-ratio: 1 / 1) {
+}
+
+/* Keep overlays bounded even when @supports itself is unavailable. */
+.player-modal {
+  max-height: 94vh;
+}
+
+.video-frame {
+  max-height: 68vh;
+}
+
+/* Dynamic viewport units are not available in older WebViews. */
+@supports not (height: 100dvh) {
+  .player-modal {
+    max-height: 94vh;
+  }
+
+  .video-frame {
+    max-height: 68vh;
+  }
+
+  .app-crash-screen {
+    min-height: 100vh;
+  }
+
+  @media (max-width: 650px) {
+    .player-modal {
+      max-height: 96vh;
+    }
+  }
+
+  @media (orientation: landscape) and (max-height: 520px) {
+    .player-modal {
+      max-height: 96vh;
+    }
+
+    .video-frame {
+      max-height: 68vh;
+    }
+  }
+}
+
+/* Functions such as min(), max() and clamp() are optional on older TV engines. */
+@supports not (width: min(100%, 1000px)) {
+  .player-modal {
+    width: 100%;
+    max-width: 1000px;
+  }
+
+  .admin-content {
+    width: 100%;
+    max-width: 780px;
+  }
+
+  .admin-shell,
+  .shell {
+    width: 100%;
+  }
+
+  .app-crash-card {
+    width: 100%;
+    max-width: 440px;
+  }
+}
+
+/* Older flexbox implementations do not support gap; add spacing to key controls. */
+@supports not (gap: 1px) {
+  .topbar-search,
+  .admin-tab {
+    margin-left: 8px;
+  }
+
+  .category-shelf-actions > * + *,
+  .episode-tabs > * + *,
+  .top-nav > * + * {
+    margin-left: 8px;
+  }
+
+  .search-row > * + * {
+    margin-top: 10px;
+  }
+}

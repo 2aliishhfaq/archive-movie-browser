@@ -20,12 +20,23 @@ function revealAppShell() {
 }
 
 function requestSignal(signal, timeoutMs) {
-  const timeoutSignal = typeof AbortSignal.timeout === 'function'
-    ? AbortSignal.timeout(timeoutMs)
-    : null;
-  if (!signal) return timeoutSignal || undefined;
-  if (!timeoutSignal || typeof AbortSignal.any !== 'function') return signal;
-  return AbortSignal.any([signal, timeoutSignal]);
+  if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
+    const timeoutSignal = AbortSignal.timeout(timeoutMs);
+    if (!signal) return timeoutSignal;
+    if (typeof AbortSignal.any === 'function') return AbortSignal.any([signal, timeoutSignal]);
+  }
+
+  // Older TV browsers do not implement AbortSignal.timeout/any. Keep request
+  // cancellation and a bounded timeout with the older AbortController API.
+  if (typeof AbortController !== 'function') return signal || undefined;
+  const controller = new AbortController();
+  const timeoutId = window.setTimeout(() => controller.abort(), timeoutMs);
+  controller.signal.addEventListener('abort', () => window.clearTimeout(timeoutId), { once: true });
+  if (signal) {
+    if (signal.aborted) controller.abort();
+    else signal.addEventListener('abort', () => controller.abort(), { once: true });
+  }
+  return controller.signal;
 }
 
 function getDownloadUrl(source, movieTitle, directArchive = false) {

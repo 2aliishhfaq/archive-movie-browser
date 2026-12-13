@@ -1,5 +1,6 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
+import legacy from '@vitejs/plugin-legacy';
 import { existsSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
@@ -33,7 +34,16 @@ function localApi() {
 }
 
 export default defineConfig({
-  plugins: [react(), localApi()],
+  plugins: [
+    react(),
+    legacy({
+      // Cover older Android TV/WebView and desktop browsers without sending
+      // the larger legacy bundle to modern browsers.
+      targets: ['Chrome >= 49', 'Firefox >= 45', 'Safari >= 10', 'iOS >= 10', 'Edge >= 15'],
+      polyfills: true,
+    }),
+    localApi(),
+  ],
   server: {
     port: 3000,
     open: true
