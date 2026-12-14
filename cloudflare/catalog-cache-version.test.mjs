@@ -148,7 +148,6 @@ test('rejects an Archive.org public search payload returned by the catalogue ori
     if (url.hostname === 'reelboxe.vercel.app' && url.searchParams.get('cacheVersion') === '1') {
       return Response.json({ version: '77', cacheable: true });
     }
-    if (url.hostname === 'reelboxe.vercel.app' && url.pathname === '/api/app-lock') return Response.json({ locked: false });
     if (url.hostname === 'reelboxe.vercel.app') {
       return Response.json({
         movies: [{
