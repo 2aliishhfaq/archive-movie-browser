@@ -103,10 +103,12 @@ test('groups SQL rows into capped shelves with category totals', () => {
   assert.equal(shelves[0].movies.every(movie => movie.category === 'Action'), true);
 });
 
-test('ignores malformed SQL rows and safely applies the maximum shelf size', () => {
+test('ignores malformed and non-Admin SQL rows and safely applies the maximum shelf size', () => {
   const rows = [
     null,
     { category: 'Action', movie_name: 'No link', id: 1 },
+    { id: 'archive-public', movie_name: 'Public Archive result', category: 'Action', movie_link: 'https://archive.org/details/public' },
+    { id: null, movie_name: 'No database ID', category: 'Action', movie_link: 'https://archive.org/details/no-id' },
     ...Array.from({ length: 10 }, (_, i) => ({
       id: i + 1,
       movie_name: 'Film ' + i,
@@ -118,6 +120,7 @@ test('ignores malformed SQL rows and safely applies the maximum shelf size', () 
   const shelves = groupCatalogRowsIntoShelves(rows, 99);
   assert.equal(shelves.length, 1);
   assert.equal(shelves[0].movies.length, 8);
+  assert.equal(shelves[0].movies.every(movie => /^\\d+$/.test(movie.id)), true);
 });
 
 
@@ -134,4 +137,18 @@ test('keeps JSONB episode links on grouped movie cards for the player', () => {
     movie_links: links,
   }]);
   assert.deepEqual(result[0].movies[0].movie_links, links);
+});
+
+
+test('drops previously cached public Archive cards from flat home snapshots', () => {
+  const data = normalizeHomeCatalog({
+    total: 2,
+    movies: [
+      { id: 'archive-public', movie_name: 'Public Archive result', category: 'Archive.org', movie_link: 'https://archive.org/details/public' },
+      movie(77, 'Admin-published film', 'Action'),
+    ],
+  });
+  assert.equal(data.shelves.length, 1);
+  assert.equal(data.shelves[0].category, 'Action');
+  assert.deepEqual(data.shelves[0].movies.map(item => item.id), ['77']);
 });
