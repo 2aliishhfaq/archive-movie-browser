@@ -120,7 +120,7 @@ test('ignores malformed and non-Admin SQL rows and safely applies the maximum sh
   const shelves = groupCatalogRowsIntoShelves(rows, 99);
   assert.equal(shelves.length, 1);
   assert.equal(shelves[0].movies.length, 8);
-  assert.equal(shelves[0].movies.every(movie => /^\\d+$/.test(movie.id)), true);
+  assert.equal(shelves[0].movies.every(movie => /^\d+$/.test(movie.id)), true);
 });
 
 
