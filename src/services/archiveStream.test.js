@@ -67,7 +67,7 @@ test('rejects unsafe or malformed download URLs', () => {
 
 test('download action uses top-level Archive attachment navigation, not a hidden iframe', async () => {
   const app = await readFile(new URL('../App.jsx', import.meta.url), 'utf8');
-  assert.match(app, /const downloadUrl = getArchiveMovieDownloadUrl\(selected\?\.id, selectedEpisodeIndex\)/);
+  assert.match(app, /const downloadUrl = getArchiveMovieDownloadUrl\(selected\?\.id, selectedEpisodeIndex, activeArchiveEpisode\?\.file \|\| ''\)/);
   assert.match(app, /<a className="download-button" href=\{downloadUrl\} aria-label=/);
   assert.doesNotMatch(app, /reelbox-download-target/);
   assert.doesNotMatch(app, /target=\{downloadTarget\}/);
@@ -98,4 +98,20 @@ test('download URL rejects non-database ids and invalid episode indexes', () => 
   for (const [id, episode] of [['archive-private', 0], ['59', -1], ['59', 40], ['59', 1.5], ['', 0]]) {
     assert.equal(getArchiveMovieDownloadUrl(id, episode), '');
   }
+});
+
+
+test('private download URL can select a nested Archive episode filename without exposing the Archive host', () => {
+  const result = new URL(getArchiveMovieDownloadUrl('59', 0, 'Season 1/episode 02.ia.mp4'));
+  assert.equal(result.searchParams.get('id'), '59');
+  assert.equal(result.searchParams.get('episode'), '0');
+  assert.equal(result.searchParams.get('file'), 'Season 1/episode 02.ia.mp4');
+  assert.equal(result.hostname, 'archive-movie-proxy.2aliishhfaq.workers.dev');
+  assert.equal(result.searchParams.has('url'), false);
+});
+
+test('private download URL rejects path traversal and non-video filenames', () => {
+  assert.equal(getArchiveMovieDownloadUrl('59', 0, '../private.mp4'), '');
+  assert.equal(getArchiveMovieDownloadUrl('59', 0, 'Season 1/../../private.mp4'), '');
+  assert.equal(getArchiveMovieDownloadUrl('59', 0, 'movie.mkv'), '');
 });
