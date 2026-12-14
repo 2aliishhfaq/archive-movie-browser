@@ -7,6 +7,12 @@ on:
       - 'cloudflare/**'
       - 'package.json'
       - 'package-lock.json'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'cloudflare/**'
+      - 'package.json'
+      - 'package-lock.json'
   workflow_dispatch:
 
 permissions:
@@ -33,6 +39,7 @@ jobs:
       - name: Verify proxy tests
         run: npm run test:stream
       - name: Deploy the configured archive-movie-proxy Worker
+        if: github.event_name != 'pull_request'
         working-directory: cloudflare
         run: npx --no-install wrangler deploy --config wrangler.jsonc
         env:
