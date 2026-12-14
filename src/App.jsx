@@ -806,8 +806,8 @@ function MovieBrowser() {
               onViewAll={openCategory}
             />)}
           </div>
-        : loading ? <div className="grid">{Array.from({length:12},(_,i)=><div className="skeleton-card" key={i}/>)}</div>
-        : movies.length ? <div className="grid">{movies.map((movie,index)=><button className="movie-card" key={movie.id} onClick={()=>selectMovie(movie)}>
+        : loading ? <div className="grid catalog-grid">{Array.from({length:12},(_,i)=><div className="skeleton-card" key={i}/>)}</div>
+        : movies.length ? <div className="grid catalog-grid">{movies.map((movie,index)=><button className="movie-card" key={movie.id} onClick={()=>selectMovie(movie)}>
           <span className="poster-wrap"><img src={getOptimizedPosterUrl(movie.poster, { compact: compactPosters }) || imageFallback} alt="" width="480" height="720" loading={index < eagerPosterCount ? 'eager' : 'lazy'} fetchPriority={index < 2 ? 'high' : 'auto'} decoding="async" onError={e=>{e.currentTarget.src=imageFallback}}/><span className="play-badge">▶</span></span>
           <span className="movie-meta"><strong>{movie.movie_name}</strong><small>{movie.category || 'UNCATEGORIZED'}</small></span>
         </button>)}</div>
