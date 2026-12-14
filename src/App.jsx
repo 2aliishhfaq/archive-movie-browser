@@ -5,6 +5,7 @@ import ErrorBoundary from './components/ErrorBoundary.jsx';
 import { readLocalStorage, writeLocalStorage, removeLocalStorage } from './services/safeStorage.js';
 import { normalizeCatalogData, getOptimizedPosterUrl } from './services/catalogData.js';
 import { normalizeHomeCatalog } from './services/catalogShelves.js';
+import { getArchiveCatalogFallbackBlockReason } from './services/catalogFallback.js';
 import { CATALOG_EDGE_URL, MOVIE_CHANGE_KEY } from './services/catalogClient.js';
 import { buildArchivePlaybackSources, getArchiveItemFileName, getArchiveItemIdentifier, getArchiveVideoCandidates, groupArchiveSeasons, getFailoverResumeTime, getStartupFallbackPlan } from './services/archivePlayback.js';
 
@@ -154,6 +155,9 @@ async function resolveArchivePlaybackSources(source, signal) {
 }
 
 async function fetchArchiveCatalog(searchParams, signal) {
+  const categoryFallbackBlockReason = getArchiveCatalogFallbackBlockReason(searchParams);
+  if (categoryFallbackBlockReason) throw new Error(categoryFallbackBlockReason);
+
   if (searchParams.get('categories') === '1') {
     return { data: { categories: ['Archive.org'] } };
   }

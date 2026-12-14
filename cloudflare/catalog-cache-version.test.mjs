@@ -63,6 +63,56 @@ function createCache() {
   };
 }
 
+test('category outage never serves a previously cached unfiltered Archive fallback', async () => {
+  const originalFetch = globalThis.fetch;
+  const originalCaches = globalThis.caches;
+  const cache = createCache();
+  const waits = [];
+  const requestUrl = 'https://worker.test/catalog?category=Action%20Movie&limit=24';
+  const scope = catalogScope(new URL(requestUrl));
+  const poisonedFallback = catalogFallbackCacheKey(requestUrl, '42', scope);
+  await cache.put(poisonedFallback, Response.json({
+    movies: [{
+      id: 'archive-wrong',
+      movie_name: 'graphics',
+      category: 'Archive.org',
+      movie_link: 'https://archive.org/details/graphics'
+    }],
+    total: 1,
+    source: 'archive.org'
+  }));
+  globalThis.caches = { default: cache };
+  let archiveCalls = 0;
+  globalThis.fetch = async input => {
+    const url = new URL(input);
+    if (url.hostname === 'reelboxe.vercel.app' && url.searchParams.get('cacheVersion') === '1') {
+      return Response.json({ version: '42', cacheable: true });
+    }
+    if (url.hostname === 'reelboxe.vercel.app') {
+      return new Response('temporary database outage', { status: 503 });
+    }
+    archiveCalls += 1;
+    throw new Error('Archive.org must not be queried for curated category fallback');
+  };
+
+  try {
+    const ctx = { waitUntil(promise) { waits.push(promise); } };
+    const response = await (await import('./archive-movie-proxy.js')).default.fetch(
+      new Request(requestUrl), {}, ctx
+    );
+    const payload = await response.json();
+    assert.equal(response.status, 503);
+    assert.equal(payload.source, 'unavailable');
+    assert.deepEqual(payload.movies, []);
+    assert.equal(archiveCalls, 0, 'category fallback must not query broad Archive.org search');
+    await Promise.all(waits);
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalCaches === undefined) delete globalThis.caches;
+    else globalThis.caches = originalCaches;
+  }
+});
+
 test('catalogue version pointer uses a 15-second fresh key and bounded 24-hour outage key', async () => {
   const [fresh, stale] = catalogVersionCacheKeys('https://worker.test/catalog?limit=24');
   assert.ok(new URL(fresh.url).pathname.includes('/__edge_cache/v7/catalog-version/home/fresh'));

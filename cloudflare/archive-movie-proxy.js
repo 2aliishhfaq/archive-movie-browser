@@ -127,6 +127,11 @@ async function archiveCatalogFallback(url) {
   if (params.get("categories") === "1") {
     return { categories: ["Archive.org"] };
   }
+  // Archive.org search cannot reproduce ReelBox's curated database category. Never
+  // substitute unrelated public Archive items for a category collection.
+  if (String(params.get("category") || "").trim()) {
+    throw new Error("Curated category fallback is unavailable");
+  }
   const limit = Math.min(24, Math.max(1, Number.parseInt(params.get("limit") || "24", 10) || 24));
   const offset = Math.max(0, Number.parseInt(params.get("offset") || "0", 10) || 0);
   const query = String(params.get("q") || "").trim().slice(0, 100)
@@ -303,7 +308,10 @@ async function handleCatalog(request, ctx) {
 
   // Archive.org is an outage fallback, never the canonical catalogue. Keep it in a
   // separate short-lived key so a temporary database outage cannot poison the year-long cache.
-  if (cacheEnabled) {
+  // Older deployments may have cached unfiltered Archive results under a category-scoped
+  // fallback key; do not serve those poisoned entries after the category guard is deployed.
+  const hasCategoryFilter = Boolean(String(url.searchParams.get("category") || "").trim());
+  if (cacheEnabled && !hasCategoryFilter) {
     try {
       const fallback = await cache.match(fallbackKey);
       if (fallback) return withHeaders(fallback, {
