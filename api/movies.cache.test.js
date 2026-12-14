@@ -246,3 +246,76 @@ test('authenticated Admin library reads remain available while the public app is
     }
   }
 });
+
+
+test('the existing movies endpoint exposes persistent Admin app lock controls', async () => {
+  const previous = {
+    url: process.env.KV_REST_API_URL,
+    token: process.env.KV_REST_API_TOKEN,
+    admin: process.env.MOVIES_ADMIN_TOKEN,
+    db: process.env.DATABASE_URL,
+    fetch: globalThis.fetch,
+  };
+  process.env.KV_REST_API_URL = 'https://redis.test';
+  process.env.KV_REST_API_TOKEN = 'redis-token';
+  process.env.MOVIES_ADMIN_TOKEN = 'admin-token';
+  delete process.env.DATABASE_URL;
+  let stored = '0';
+  globalThis.fetch = async (url, options) => {
+    assert.equal(String(url), 'https://redis.test/pipeline');
+    const commands = JSON.parse(options.body);
+    return Response.json(commands.map(([command, key, value]) => {
+      assert.equal(key, 'reelbox:app-lock:v1');
+      if (command === 'GET') return { result: stored };
+      if (command === 'SET') { stored = value; return { result: 'OK' }; }
+      throw new Error('Unexpected Redis command');
+    }));
+  };
+  const response = () => ({
+    statusCode: 0, headers: {},
+    setHeader(name, value) { this.headers[name] = value; },
+    end(body) { this.body = body; },
+  });
+  try {
+    const denied = response();
+    await handler({ method: 'POST', headers: {}, body: { action: 'app-lock', locked: true }, query: {} }, denied);
+    assert.equal(denied.statusCode, 401, 'lock mutations must require an Admin token');
+
+    const initialStatus = response();
+    await handler({ method: 'GET', headers: {}, query: { appLock: '1' } }, initialStatus);
+    assert.equal(initialStatus.statusCode, 200);
+    assert.deepEqual(JSON.parse(initialStatus.body), { locked: false });
+
+    const lock = response();
+    await handler({
+      method: 'POST', headers: { authorization: 'Bearer admin-token' },
+      body: { action: 'app-lock', locked: true }, query: {},
+    }, lock);
+    assert.equal(lock.statusCode, 200);
+    assert.deepEqual(JSON.parse(lock.body), { locked: true });
+    assert.equal(stored, '1');
+
+    const lockedStatus = response();
+    await handler({ method: 'GET', headers: {}, query: { appLock: '1' } }, lockedStatus);
+    assert.deepEqual(JSON.parse(lockedStatus.body), { locked: true });
+
+    const unlock = response();
+    await handler({
+      method: 'POST', headers: { authorization: 'Bearer admin-token' },
+      body: { action: 'app-lock', locked: false }, query: {},
+    }, unlock);
+    assert.equal(unlock.statusCode, 200);
+    assert.deepEqual(JSON.parse(unlock.body), { locked: false });
+    assert.equal(stored, '0');
+  } finally {
+    globalThis.fetch = previous.fetch;
+    for (const [key, value] of Object.entries({
+      KV_REST_API_URL: previous.url,
+      KV_REST_API_TOKEN: previous.token,
+      MOVIES_ADMIN_TOKEN: previous.admin,
+      DATABASE_URL: previous.db,
+    })) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+  }
+});
