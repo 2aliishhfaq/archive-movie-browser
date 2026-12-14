@@ -75,7 +75,7 @@
         const KEY = 'reelbox-home-shelves-v2';
         const endpoint = 'https://archive-movie-proxy.2aliishhfaq.workers.dev/catalog?grouped=1&shelfLimit=8&catalogShape=5';
         const isPublishedMovie = movie => movie &&
-          /^\\d{1,18}$/.test(String(movie.id ?? '')) &&
+          /^\d{1,18}$/.test(String(movie.id ?? '')) &&
           typeof movie.movie_name === 'string' && movie.movie_name.trim() &&
           typeof movie.movie_link === 'string' && movie.movie_link.trim();
         const isValid = data => data && (
