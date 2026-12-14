@@ -34,7 +34,7 @@ function setup({ ignoreRange = false, failFirstBlock = false, failCachePutStart 
   globalThis.fetch = async (input, init = {}) => {
     const requestUrl = String(input);
     const parsedUrl = new URL(requestUrl);
-    if (parsedUrl.hostname === 'reelboxe.vercel.app' && parsedUrl.pathname === '/api/app-lock') {
+    if (parsedUrl.hostname === 'reelboxe.vercel.app' && parsedUrl.pathname === '/api/movies' && parsedUrl.searchParams.get('appLock') === '1') {
       return Response.json({ locked: false });
     }
     const headers = new Headers(init.headers || {});
