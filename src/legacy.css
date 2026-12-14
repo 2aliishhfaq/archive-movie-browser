@@ -404,3 +404,22 @@ textarea:focus {
     min-height: 40px;
   }
 }
+
+
+/* Keep legacy WebView flex sizing from shrinking cards inside modern CSS Grid.
+   These must remain after the flex fallback breakpoints above: width:50% / 25%
+   on a grid item makes every poster occupy only part of its own grid cell. */
+@supports (display: grid) {
+  .catalog-grid {
+    display: grid;
+    width: 100%;
+    margin: 0;
+  }
+  .catalog-grid > .movie-card {
+    flex: initial;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    margin: 0;
+  }
+}
