@@ -365,7 +365,6 @@ test('private download route streams an attachment using only movie id and episo
   const originalCaches = globalThis.caches;
   const archiveCalls = [];
   const catalogueCalls = [];
-  const source = publishedMovieFixture.movie_links[1].url;
   globalThis.caches = { default: {
     async match() { return undefined; },
     async put() {}
