@@ -7,7 +7,7 @@ const cors = {
 const allowed = host => host === "archive.org" || host.endsWith(".archive.org");
 const jsonHeaders = { ...cors, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
 const CATALOG_ORIGIN = "https://reelboxe.vercel.app/api/movies";
-const APP_LOCK_ORIGIN = "https://reelboxe.vercel.app/api/app-lock";
+const APP_LOCK_ORIGIN = "https://reelboxe.vercel.app/api/movies?appLock=1";
 const APP_LOCK_CACHE_TTL = 1; // Propagate lock changes within one second without adding an origin round trip per MP4 byte range.
 // A manual sync advances the catalogue version. Cache the tiny version pointer at the edge
 // for 15 seconds so routine catalogue requests do not hit Redis on every page view.
