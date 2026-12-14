@@ -307,7 +307,6 @@ function MoviePlayerModal({
   // legacy item or an unexpected player state must not crash the catalogue screen.
   const selectedVideoLink = videoLinks[selectedEpisodeIndex]?.url || selected?.movie_link || '';
   const archivePlayerUrl = getArchiveEmbedUrl(selectedVideoLink);
-  const downloadUrl = getArchiveMovieDownloadUrl(selected?.id, selectedEpisodeIndex, activeArchiveEpisode?.file || '');
   const sources = Array.isArray(playback?.sources) ? playback.sources : [];
   const activeVideoSource = sources[playback?.index] || null;
   const seasons = Array.isArray(archiveMedia?.seasons) ? archiveMedia.seasons : [];
@@ -315,6 +314,7 @@ function MoviePlayerModal({
   const activeArchiveEpisode = activeSeason?.episodes.find(item =>
     String(item.season) + ':' + item.episode === archiveMedia.selectedEpisodeKey
   ) || null;
+  const downloadUrl = getArchiveMovieDownloadUrl(selected?.id, selectedEpisodeIndex, activeArchiveEpisode?.file || '');
   const selectedPoster = getOptimizedPosterUrl(selected?.poster, { compact: compactPosters }) || selected?.poster || undefined;
   const activeSourceKey = activeVideoSource
     ? activeVideoSource.url + (playback.proxyFallback ? ':direct' : ':proxy')
