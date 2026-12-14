@@ -72,6 +72,62 @@
           document.documentElement.classList.add('reelbox-app-ready');
           return;
         }
+        // Hide cached public cards until the server confirms that the app is open.
+        if (root) root.style.visibility = 'hidden';
+        fetch('/api/app-lock', { headers: { Accept: 'application/json' }, cache: 'no-store' })
+          .then(response => {
+            if (!response.ok) throw new Error('Access check unavailable');
+            return response.json();
+          })
+          .then(state => {
+            if (typeof state.locked !== 'boolean') throw new Error('Invalid access state');
+            window.__REELBOX_APP_LOCK_STATE__ = state;
+            if (!state.locked) {
+              if (root) root.style.visibility = 'visible';
+              return;
+            }
+            const card = document.createElement('section');
+            card.style.cssText = 'max-width:520px;margin:18vh auto 0;padding:32px;border:1px solid #45453d;background:#191918;text-align:center';
+            const label = document.createElement('p');
+            label.textContent = 'REELBOX ACCESS CONTROL';
+            label.style.cssText = 'font:10px monospace;letter-spacing:.18em;color:#d9e75d';
+            const title = document.createElement('h1');
+            title.textContent = 'The app is locked.';
+            title.style.cssText = 'font-size:clamp(28px,6vw,42px);margin:18px 0 12px';
+            const message = document.createElement('p');
+            message.textContent = 'Sign in to the Admin Dashboard to reopen the public app.';
+            message.style.cssText = 'color:#aaa;margin-bottom:24px';
+            const link = document.createElement('a');
+            link.href = '/admin';
+            link.textContent = 'ADMIN LOGIN';
+            link.style.cssText = 'display:inline-flex;min-height:46px;align-items:center;justify-content:center;padding:0 22px;background:#d9e75d;color:#101010;font:700 11px monospace;letter-spacing:.1em;text-decoration:none';
+            card.append(label, title, message, link);
+            root.replaceChildren(card);
+            root.setAttribute('aria-busy', 'false');
+            root.style.visibility = 'visible';
+            document.documentElement.classList.add('reelbox-app-ready');
+          })
+          .catch(() => {
+            window.__REELBOX_APP_LOCK_STATE__ = { locked: true, unavailable: true };
+            if (!root) return;
+            const card = document.createElement('section');
+            card.style.cssText = 'max-width:520px;margin:18vh auto 0;padding:32px;border:1px solid #45453d;background:#191918;text-align:center';
+            const title = document.createElement('h1');
+            title.textContent = 'Access check unavailable.';
+            title.style.cssText = 'font-size:clamp(26px,6vw,38px);margin:0 0 16px';
+            const message = document.createElement('p');
+            message.textContent = 'Public access remains disabled until the Admin access service is available.';
+            message.style.cssText = 'color:#aaa;margin-bottom:24px';
+            const link = document.createElement('a');
+            link.href = '/admin';
+            link.textContent = 'ADMIN LOGIN';
+            link.style.cssText = 'display:inline-flex;min-height:46px;align-items:center;padding:0 22px;background:#d9e75d;color:#101010;font:700 11px monospace;text-decoration:none';
+            card.append(title, message, link);
+            root.replaceChildren(card);
+            root.setAttribute('aria-busy', 'false');
+            root.style.visibility = 'visible';
+            document.documentElement.classList.add('reelbox-app-ready');
+          });
         const KEY = 'reelbox-home-shelves-v2';
         const endpoint = 'https://archive-movie-proxy.2aliishhfaq.workers.dev/catalog?grouped=1&shelfLimit=8&catalogShape=5';
         const isPublishedMovie = movie => movie &&
