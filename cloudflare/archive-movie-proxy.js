@@ -14,7 +14,6 @@ const CATALOG_VERSION_STALE_TTL = 86_400; // Bound outage-time use of an old ver
 const CATALOG_TTL = 86_400; // Fresh catalogue response.
 const CATALOG_STALE_TTL = 604_800; // Retain a separate 7-day outage snapshot.
 const CATALOG_LAST_GOOD_TTL = 2_592_000; // Keep the stable recovery snapshot for up to 30 days.
-const FALLBACK_TTL = 300;
 
 function withHeaders(response, extra = {}) {
   const headers = new Headers(response.headers);
@@ -37,10 +36,10 @@ export function catalogScope(url) {
 export function catalogCacheKeys(requestUrl, version, scope = "home") {
   const request = new URL(requestUrl);
   const fresh = new URL(request.origin);
-  fresh.pathname = "/__edge_cache/v7/catalog/" + encodeURIComponent(scope) + "/" + encodeURIComponent(version) + "/fresh";
+  fresh.pathname = "/__edge_cache/v8/catalog/" + encodeURIComponent(scope) + "/" + encodeURIComponent(version) + "/fresh";
   fresh.search = request.search;
   const stale = new URL(request.origin);
-  stale.pathname = "/__edge_cache/v7/catalog/" + encodeURIComponent(scope) + "/" + encodeURIComponent(version) + "/stale";
+  stale.pathname = "/__edge_cache/v8/catalog/" + encodeURIComponent(scope) + "/" + encodeURIComponent(version) + "/stale";
   stale.search = request.search;
   return [new Request(fresh.toString()), new Request(stale.toString())];
 }
@@ -48,125 +47,52 @@ export function catalogCacheKeys(requestUrl, version, scope = "home") {
 export function catalogVersionCacheKeys(requestUrl, scope = "home") {
   const request = new URL(requestUrl);
   const fresh = new URL(request.origin);
-  fresh.pathname = "/__edge_cache/v7/catalog-version/" + encodeURIComponent(scope) + "/fresh";
+  fresh.pathname = "/__edge_cache/v8/catalog-version/" + encodeURIComponent(scope) + "/fresh";
   const stale = new URL(request.origin);
-  stale.pathname = "/__edge_cache/v7/catalog-version/" + encodeURIComponent(scope) + "/stale";
+  stale.pathname = "/__edge_cache/v8/catalog-version/" + encodeURIComponent(scope) + "/stale";
   return [new Request(fresh.toString()), new Request(stale.toString())];
-}
-
-export function catalogFallbackCacheKey(requestUrl, version, scope = "home") {
-  const request = new URL(requestUrl);
-  const fallback = new URL(request.origin);
-  fallback.pathname = "/__edge_cache/v7/catalog/" + encodeURIComponent(scope) + "/" + encodeURIComponent(version) + "/fallback";
-  fallback.search = request.search;
-  return new Request(fallback.toString());
 }
 
 export function catalogLastGoodCacheKey(requestUrl, scope = "home") {
   const request = new URL(requestUrl);
   const lastGood = new URL(request.origin);
-  lastGood.pathname = "/__edge_cache/v7/catalog/" + encodeURIComponent(scope) + "/last-good";
+  lastGood.pathname = "/__edge_cache/v8/catalog/" + encodeURIComponent(scope) + "/last-good";
   lastGood.search = request.search;
   return new Request(lastGood.toString());
 }
 
-function archiveVideoFile(files = []) {
-  return files
-    .filter(file => file && typeof file.name === "string" && file.name.length < 500)
-    .map(file => {
-      const name = file.name.toLowerCase();
-      const extension = name.split(".").pop();
-      const format = String(file.format || "").toLowerCase();
-      let score = 0;
-      if (["mp4", "m4v", "mpeg4"].includes(extension)) {
-        score = 1000;
-        if (name.endsWith(".ia.mp4")) score += 240;
-        else if (format.includes("h.264") || format.includes("h264")) score += 150;
-        else if (/_512kb\\.mp4$/.test(name)) score += 80;
-        if (file.source && file.source !== "original") score += 10;
-      }
-      return { file, score, size: Number(file.size || 0) };
-    })
-    .filter(item => item.score > 0)
-    .sort((a, b) => b.score - a.score || b.size - a.size)[0]?.file || null;
+function isPublishedMovieRecord(movie) {
+  const id = String(movie?.id ?? "");
+  const link = typeof movie?.movie_link === "string" ? movie.movie_link.trim() : "";
+  return /^[0-9]{1,18}$/.test(id) &&
+    typeof movie?.movie_name === "string" &&
+    Boolean(movie.movie_name.trim()) &&
+    /^https:\/\//i.test(link);
 }
 
-function archiveDownloadUrl(identifier, filename) {
-  return "https://archive.org/download/" + encodeURIComponent(identifier) + "/" +
-    filename.split("/").map(encodeURIComponent).join("/");
-}
-
-async function mapArchiveDoc(doc, resolveVideoFile) {
-  const identifier = String(doc.identifier || "").trim();
-  if (!/^[a-zA-Z0-9._-]{1,200}$/.test(identifier)) return null;
-  let movieLink = "https://archive.org/details/" + encodeURIComponent(identifier);
-  if (resolveVideoFile) {
-    try {
-      const metadataResponse = await fetch("https://archive.org/metadata/" + encodeURIComponent(identifier), {
-        headers: { Accept: "application/json" },
-        signal: AbortSignal.timeout(6000)
-      });
-      if (metadataResponse.ok) {
-        const metadata = await metadataResponse.json();
-        const file = archiveVideoFile(metadata.files);
-        if (file) movieLink = archiveDownloadUrl(identifier, file.name);
-      }
-    } catch { /* The Archive.org details embed remains playable if file metadata is unavailable. */ }
+/**
+ * The public catalogue may contain only records with real numeric IDs from the
+ * Admin-managed database. Archive.org metadata/search records have no such ID.
+ */
+export function isPublishedCatalogPayload(payload) {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return false;
+  if (Array.isArray(payload.movies)) return payload.movies.every(isPublishedMovieRecord);
+  if (Array.isArray(payload.shelves)) {
+    return payload.shelves.every(shelf =>
+      shelf &&
+      typeof shelf.category === "string" &&
+      Boolean(shelf.category.trim()) &&
+      Array.isArray(shelf.movies) &&
+      shelf.movies.every(isPublishedMovieRecord)
+    );
   }
-  return {
-    id: "archive-" + identifier,
-    movie_name: String(doc.title || identifier).trim().slice(0, 240),
-    category: "Archive.org",
-    poster: "https://archive.org/services/img/" + encodeURIComponent(identifier),
-    movie_link: movieLink,
-    direct_archive: movieLink.includes("/details/")
-  };
-}
-async function archiveCatalogFallback(url) {
-  const params = url.searchParams;
-  if (params.get("categories") === "1") {
-    return { categories: ["Archive.org"] };
+  if (Array.isArray(payload.categories)) {
+    return payload.categories.every(category => typeof category === "string" && Boolean(category.trim()));
   }
-  // Archive.org search cannot reproduce ReelBox's curated database category. Never
-  // substitute unrelated public Archive items for a category collection.
-  if (String(params.get("category") || "").trim()) {
-    throw new Error("Curated category fallback is unavailable");
+  if (Object.prototype.hasOwnProperty.call(payload, "movie")) {
+    return payload.movie === null || isPublishedMovieRecord(payload.movie);
   }
-  const limit = Math.min(24, Math.max(1, Number.parseInt(params.get("limit") || "24", 10) || 24));
-  const offset = Math.max(0, Number.parseInt(params.get("offset") || "0", 10) || 0);
-  const query = String(params.get("q") || "").trim().slice(0, 100)
-    .replace(/["\x5b\x5d{}:*]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-  const searchUrl = new URL("https://archive.org/advancedsearch.php");
-  searchUrl.searchParams.set("q", query ? "mediatype:movies AND (" + query + ")" : "mediatype:movies");
-  searchUrl.searchParams.append("fl[]", "identifier");
-  searchUrl.searchParams.append("fl[]", "title");
-  searchUrl.searchParams.set("rows", String(limit));
-  searchUrl.searchParams.set("page", String(Math.floor(offset / limit) + 1));
-  searchUrl.searchParams.set("output", "json");
-  searchUrl.searchParams.append("sort[]", "downloads desc");
-
-  const searchResponse = await fetch(searchUrl.toString(), {
-    headers: { Accept: "application/json" },
-    signal: AbortSignal.timeout(9000)
-  });
-  if (!searchResponse.ok) throw new Error("Archive.org search HTTP " + searchResponse.status);
-  const searchData = await searchResponse.json();
-  const docs = searchData?.response?.docs || [];
-  const movies = [];
-  // Resolve direct video file URLs for only two results to stay within the Worker CPU budget.
-  for (let index = 0; index < docs.length; index += 4) {
-    const batch = await Promise.all(docs.slice(index, index + 4).map((doc, batchIndex) => mapArchiveDoc(doc, index + batchIndex < 2)));
-    movies.push(...batch.filter(Boolean));
-  }
-  return {
-    movies,
-    total: Number(searchData?.response?.numFound || movies.length),
-    limit,
-    offset,
-    source: "archive.org"
-  };
+  return false;
 }
 
 async function cacheCatalogResponse(cache, freshKey, staleKey, lastGoodKey, body, source, ctx) {
@@ -243,7 +169,7 @@ export async function resolveCachedCatalogVersion(requestUrl, cache, ctx) {
       const staleVersion = (await stale.text()).trim();
       if (/^[0-9]{1,24}$/.test(staleVersion)) return staleVersion;
     }
-  } catch { /* Without a known version, the live Archive.org fallback remains available. */ }
+  } catch { /* No cache version means the catalogue API will be queried without edge caching. */ }
   return null;
 }
 
@@ -257,8 +183,7 @@ async function handleCatalog(request, ctx) {
   const version = await resolveCachedCatalogVersion(url, cache, ctx);
   const cacheEnabled = Boolean(version);
   const [freshKey, staleKey] = cacheEnabled ? catalogCacheKeys(url, version, scope) : [null, null];
-  const fallbackKey = cacheEnabled ? catalogFallbackCacheKey(url, version, scope) : null;
-  const lastGoodKey = cacheEnabled ? new Request(new URL("/__edge_cache/v7/catalog/" + encodeURIComponent(scope) + "/last-good" + url.search, url.origin)) : null;
+  const lastGoodKey = cacheEnabled ? catalogLastGoodCacheKey(url, scope) : null;
 
   if (cacheEnabled) {
     try {
@@ -269,7 +194,7 @@ async function handleCatalog(request, ctx) {
 
   let stale = null;
   if (cacheEnabled) {
-    try { stale = await cache.match(staleKey); } catch { /* The Archive.org fallback still works without cache. */ }
+    try { stale = await cache.match(staleKey); } catch { /* Continue to the canonical database origin. */ }
   }
 
   const originUrl = new URL(CATALOG_ORIGIN);
@@ -283,7 +208,7 @@ async function handleCatalog(request, ctx) {
       const body = await origin.text();
       let parsed;
       try { parsed = JSON.parse(body); } catch { parsed = null; }
-      if (parsed && typeof parsed === "object") {
+      if (isPublishedCatalogPayload(parsed)) {
         const source = "database";
         const response = cacheEnabled
           ? await cacheCatalogResponse(cache, freshKey, staleKey, lastGoodKey, JSON.stringify(parsed), source, ctx)
@@ -302,57 +227,17 @@ async function handleCatalog(request, ctx) {
   if (cacheEnabled) {
     try {
       const lastGood = await cache.match(lastGoodKey);
-      if (lastGood) return withHeaders(lastGood, { "X-Cache": "EDGE-LAST-GOOD", "Warning": '110 - "Serving previous catalogue snapshot"', "Cache-Control": "no-store" });
-    } catch { /* Continue to the separately cached Archive.org fallback. */ }
+      if (lastGood) return withHeaders(lastGood, { "X-Cache": "EDGE-LAST-GOOD", "Warning": '110 - "Serving previous database catalogue snapshot"', "Cache-Control": "no-store" });
+    } catch { /* Fail closed rather than searching public Archive.org listings. */ }
   }
 
-  // Archive.org is an outage fallback, never the canonical catalogue. Keep it in a
-  // separate short-lived key so a temporary database outage cannot poison the year-long cache.
-  // Older deployments may have cached unfiltered Archive results under a category-scoped
-  // fallback key; do not serve those poisoned entries after the category guard is deployed.
-  const hasCategoryFilter = Boolean(String(url.searchParams.get("category") || "").trim());
-  if (cacheEnabled && !hasCategoryFilter) {
-    try {
-      const fallback = await cache.match(fallbackKey);
-      if (fallback) return withHeaders(fallback, {
-        "X-Cache": "ARCHIVE-FALLBACK-HIT",
-        "X-Movies-Cache-Version": version,
-        "Cache-Control": "no-store"
-      });
-    } catch { /* Continue to the live Archive.org fallback. */ }
-  }
-
-  try {
-    const archiveData = await archiveCatalogFallback(url);
-    const body = JSON.stringify(archiveData);
-    if (cacheEnabled) {
-      const fallbackResponse = new Response(body, {
-        status: 200,
-        headers: {
-          ...cors,
-          "Content-Type": "application/json; charset=utf-8",
-          "X-Content-Type-Options": "nosniff",
-          "X-Data-Source": "archive.org",
-          "Cache-Control": "public, max-age=" + FALLBACK_TTL
-        }
-      });
-      ctx.waitUntil(cache.put(fallbackKey, fallbackResponse.clone()).catch(() => {}));
-      return withHeaders(fallbackResponse, {
-        "X-Cache": "ARCHIVE-FALLBACK",
-        "X-Movies-Cache-Version": version,
-        "Cache-Control": "no-store"
-      });
-    }
-    return new Response(body, {
-      status: 200,
-      headers: { ...cors, "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Cache": "BYPASS-NO-VERSION" }
-    });
-  } catch {
-    return Response.json(
-      { error: "Catalogue temporarily unavailable", movies: [], total: 0, source: "unavailable" },
-      { status: 503, headers: { ...jsonHeaders, "Retry-After": "30", "X-Cache": "UNAVAILABLE" } }
-    );
-  }
+  // Archive.org is a video-file origin, not a public catalogue source. When the
+  // Admin-published database cannot answer, return an empty service error instead.
+  return Response.json(
+    { error: "Published catalogue temporarily unavailable", movies: [], total: 0, source: "unavailable" },
+    { status: 503, headers: { ...jsonHeaders, "Retry-After": "30", "X-Cache": "UNAVAILABLE" } }
+  );
+}
 }
 
 function safeDownloadName(requestedTitle, finalUrl, contentType) {
