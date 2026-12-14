@@ -547,7 +547,7 @@ function MovieBrowser() {
           setMovies([]);
           setTotal(homeCatalog.total);
           if (homeCatalog.shelves.length) {
-            writeLocalStorage('reelbox-home-shelves-v1', JSON.stringify(homeCatalog));
+            writeLocalStorage('reelbox-home-shelves-v2', JSON.stringify(homeCatalog));
           }
         } else {
           const safeCatalog = normalizeCatalogData(data);
