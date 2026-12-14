@@ -864,6 +864,64 @@ function MovieBrowser() {
 
 const AdminPanel = lazy(() => import('./AdminPanel.jsx'));
 
+function AppLockScreen({ unavailable = false }) {
+  useEffect(() => {
+    document.documentElement.classList.add('reelbox-app-ready');
+    document.getElementById('reelbox-boot')?.remove();
+  }, []);
+  return <main className="app-lock-screen">
+    <section className="app-lock-card" role="alert">
+      <span className="app-lock-mark">R</span>
+      <p className="eyebrow">REELBOX ACCESS CONTROL</p>
+      <h1>{unavailable ? 'Access check unavailable.' : 'The app is locked.'}</h1>
+      <p>{unavailable
+        ? 'ReelBox cannot verify access right now. Public access stays disabled until the Admin access service is available.'
+        : 'This public app has been locked by its administrator. Sign in to the Admin Dashboard to reopen it.'}</p>
+      <a className="app-lock-link" href="/admin">ADMIN LOGIN</a>
+      {unavailable && <button className="app-lock-retry" type="button" onClick={() => window.location.reload()}>RETRY ACCESS CHECK</button>}
+    </section>
+  </main>;
+}
+
+function AppAccessGate() {
+  const [access, setAccess] = useState('checking');
+
+  useEffect(() => {
+    let active = true;
+    let inFlight = false;
+    const checkAccess = async () => {
+      if (inFlight) return;
+      inFlight = true;
+      try {
+        const response = await fetch('/api/app-lock', {
+          headers: { Accept: 'application/json' },
+          cache: 'no-store',
+          signal: typeof AbortSignal.timeout === 'function' ? AbortSignal.timeout(3000) : undefined,
+        });
+        if (!response.ok) throw new Error('Access check failed');
+        const data = await response.json();
+        if (typeof data.locked !== 'boolean') throw new Error('Invalid access response');
+        if (active) setAccess(data.locked ? 'locked' : 'open');
+      } catch {
+        if (active) setAccess('unavailable');
+      } finally {
+        inFlight = false;
+      }
+    };
+    checkAccess();
+    const interval = window.setInterval(checkAccess, 5000);
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+    };
+  }, []);
+
+  if (access === 'locked') return <AppLockScreen />;
+  if (access === 'unavailable') return <AppLockScreen unavailable />;
+  if (access !== 'open') return <main className="app-lock-screen"><p className="eyebrow">VERIFYING REELBOX ACCESS…</p></main>;
+  return <MovieBrowser />;
+}
+
 export default function App() {
   useEffect(() => {
     // Keep the one-shot crash guard until the app has been stable for a while.
@@ -878,5 +936,5 @@ export default function App() {
   }, []);
   return window.location.pathname === '/admin'
     ? <Suspense fallback={<main className="admin-shell" aria-busy="true"><p className="eyebrow">LOADING ADMIN…</p></main>}><AdminPanel /></Suspense>
-    : <MovieBrowser />;
+    : <AppAccessGate />;
 }

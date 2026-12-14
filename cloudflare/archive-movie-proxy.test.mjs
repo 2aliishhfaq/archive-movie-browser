@@ -33,6 +33,10 @@ function setup({ ignoreRange = false, failFirstBlock = false, failCachePutStart 
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async (input, init = {}) => {
     const requestUrl = String(input);
+    const parsedUrl = new URL(requestUrl);
+    if (parsedUrl.hostname === 'reelboxe.vercel.app' && parsedUrl.pathname === '/api/app-lock') {
+      return Response.json({ locked: false });
+    }
     const headers = new Headers(init.headers || {});
     const rangeHeader = headers.get('Range');
     upstreamCalls.push({ url: requestUrl, method: init.method || 'GET', range: rangeHeader });
@@ -97,7 +101,7 @@ test('returns exact 206 bytes while caching the 1 MiB startup MP4 block', async 
     await env.flushCache();
     assert.equal(env.upstreamCalls.length, 1);
     assert.equal(env.upstreamCalls[0].range, 'bytes=0-' + (FIRST_CHUNK - 1));
-    assert.equal(env.entries.size, 1);
+    assert.equal(env.entries.size, 2, 'one lock-status entry plus one MP4 range block should be cached');
   } finally { env.restore(); }
 });
 
