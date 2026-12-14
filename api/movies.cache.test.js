@@ -165,3 +165,84 @@ test('rejects a malformed episode URL in an otherwise valid movie payload', () =
   });
   assert.match(result, /valid HTTPS Internet Archive URL/);
 });
+
+
+test('public movie API refuses catalogue reads while the Admin app lock is enabled', async () => {
+  const previous = {
+    url: process.env.KV_REST_API_URL,
+    token: process.env.KV_REST_API_TOKEN,
+    admin: process.env.MOVIES_ADMIN_TOKEN,
+    db: process.env.DATABASE_URL,
+    fetch: globalThis.fetch,
+  };
+  process.env.KV_REST_API_URL = 'https://redis.test';
+  process.env.KV_REST_API_TOKEN = 'redis-token';
+  process.env.MOVIES_ADMIN_TOKEN = 'admin-token';
+  delete process.env.DATABASE_URL;
+  globalThis.fetch = async (url, options) => {
+    assert.equal(String(url), 'https://redis.test/pipeline');
+    assert.deepEqual(JSON.parse(options.body), [['GET', 'reelbox:app-lock:v1']]);
+    return Response.json([{ result: '1' }]);
+  };
+  const response = {
+    statusCode: 0, headers: {},
+    setHeader(name, value) { this.headers[name] = value; },
+    end(body) { this.body = body; },
+  };
+  try {
+    await handler({ method: 'GET', headers: {}, query: { categories: '1' } }, response);
+    assert.equal(response.statusCode, 423);
+    assert.match(JSON.parse(response.body).error, /ReelBox is locked/);
+  } finally {
+    globalThis.fetch = previous.fetch;
+    for (const [key, value] of Object.entries({
+      KV_REST_API_URL: previous.url,
+      KV_REST_API_TOKEN: previous.token,
+      MOVIES_ADMIN_TOKEN: previous.admin,
+      DATABASE_URL: previous.db,
+    })) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+  }
+});
+
+test('authenticated Admin library reads remain available while the public app is locked', async () => {
+  const previous = {
+    url: process.env.KV_REST_API_URL,
+    token: process.env.KV_REST_API_TOKEN,
+    admin: process.env.MOVIES_ADMIN_TOKEN,
+    db: process.env.DATABASE_URL,
+    fetch: globalThis.fetch,
+  };
+  process.env.KV_REST_API_URL = 'https://redis.test';
+  process.env.KV_REST_API_TOKEN = 'redis-token';
+  process.env.MOVIES_ADMIN_TOKEN = 'admin-token';
+  delete process.env.DATABASE_URL;
+  globalThis.fetch = async () => {
+    throw new Error('Admin library requests must not need to read public lock state');
+  };
+  const response = {
+    statusCode: 0, headers: {},
+    setHeader(name, value) { this.headers[name] = value; },
+    end(body) { this.body = body; },
+  };
+  try {
+    await handler({
+      method: 'GET',
+      headers: { authorization: 'Bearer admin-token' },
+      query: { admin: '1', limit: '1' },
+    }, response);
+    assert.equal(response.statusCode, 503);
+    assert.match(JSON.parse(response.body).error, /Database is not configured/);
+  } finally {
+    globalThis.fetch = previous.fetch;
+    for (const [key, value] of Object.entries({
+      KV_REST_API_URL: previous.url,
+      KV_REST_API_TOKEN: previous.token,
+      MOVIES_ADMIN_TOKEN: previous.admin,
+      DATABASE_URL: previous.db,
+    })) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+  }
+});
