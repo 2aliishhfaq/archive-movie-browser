@@ -400,7 +400,8 @@ function MoviePlayerModal({
         </select>
       </label>
     </div>}
-    <div className="player-info"><div><h2>{selected.movie_name}</h2></div><span className="download-caption">Keep a copy to watch offline</span><a className="download-button" href={downloadUrl} aria-label={'Download ' + selected.movie_name}>DOWNLOAD VIDEO ↓</a></div>
+    <iframe title="ReelBox download handler" name="reelbox-download-frame" hidden aria-hidden="true" tabIndex={-1} referrerPolicy="no-referrer" />
+    <div className="player-info"><div><h2>{selected.movie_name}</h2></div><span className="download-caption">Keep a copy to watch offline</span><a className="download-button" href={downloadUrl} target="reelbox-download-frame" rel="noreferrer" aria-label={'Download ' + selected.movie_name}>DOWNLOAD VIDEO ↓</a></div>
   </section>;
 }
 
