@@ -21,12 +21,59 @@ function AdminPanel() {
   const [availableCategories, setAvailableCategories] = useState([]);
   const [pendingCacheScopes, setPendingCacheScopes] = useState([]);
   const [cacheRetryBusy, setCacheRetryBusy] = useState(false);
+  const [appLocked, setAppLocked] = useState(null);
+  const [appLockBusy, setAppLockBusy] = useState(false);
+  const [appLockError, setAppLockError] = useState('');
+  const [appLockMessage, setAppLockMessage] = useState('');
 
   useEffect(() => {
     const controller = new AbortController();
     fetchCategoryOptions(controller.signal).then(setAvailableCategories).catch(() => {});
     return () => controller.abort();
   }, []);
+
+  async function loadAppLock(authToken = token) {
+    if (!authToken.trim()) return;
+    setAppLockError('');
+    try {
+      const response = await fetch('/api/app-lock', {
+        headers: { Authorization: 'Bearer ' + authToken.trim() },
+        cache: 'no-store',
+      });
+      const data = await response.json();
+      if (!response.ok || typeof data.locked !== 'boolean') throw new Error(data.error || 'Could not read app lock status.');
+      setAppLocked(data.locked);
+    } catch (err) {
+      setAppLocked(null);
+      setAppLockError(err.message || 'Could not read app lock status.');
+    }
+  }
+
+  async function toggleAppLock() {
+    if (!token.trim() || appLockBusy || appLocked === null) return;
+    const action = appLocked ? 'unlock' : 'lock';
+    setAppLockBusy(true);
+    setAppLockError('');
+    setAppLockMessage('');
+    try {
+      const response = await fetch('/api/app-lock', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token.trim() },
+        body: JSON.stringify({ action }),
+      });
+      const data = await response.json();
+      if (!response.ok || typeof data.locked !== 'boolean') throw new Error(data.error || 'Could not update app lock.');
+      setAppLocked(data.locked);
+      setAppLockMessage(data.locked
+        ? 'Public ReelBox is locked. Visitors must sign in through the Admin Dashboard before the app can be reopened.'
+        : 'Public ReelBox is unlocked and available to visitors.');
+    } catch (err) {
+      setAppLockError(err.message || 'Could not update app lock.');
+      await loadAppLock();
+    } finally {
+      setAppLockBusy(false);
+    }
+  }
 
   async function loadAdminMovies(authToken = token) {
     if (!authToken.trim()) return;
@@ -49,6 +96,7 @@ function AdminPanel() {
         setToken(saved);
         setAuthorized(true);
         loadAdminMovies(saved);
+        loadAppLock(saved);
       })
       .catch(() => window.sessionStorage.removeItem('archive-admin-token'));
   }, []);
@@ -63,7 +111,7 @@ function AdminPanel() {
       if (!response.ok) throw new Error('Incorrect password. Access denied.');
       window.sessionStorage.setItem('archive-admin-token', authToken);
       setAuthorized(true);
-      await loadAdminMovies(authToken);
+      await Promise.all([loadAdminMovies(authToken), loadAppLock(authToken)]);
     } catch (err) { setError(err.message || 'Could not verify password.'); }
     finally { setAuthBusy(false); }
   }
@@ -212,6 +260,21 @@ function AdminPanel() {
         <p className="eyebrow">COLLECTION MANAGEMENT</p>
         <h1>Bring films<br/><em>into the archive.</em></h1>
         <p className="admin-copy">Search Internet Archive movie records or add one video URL / a JSON array of episodes under a single poster. Duplicate imports and unsupported files are skipped.</p>
+        <section className="dashboard-section app-lock-dashboard" aria-live="polite">
+          <div className="dashboard-section-heading"><p className="eyebrow">SITE ACCESS CONTROL</p><h2>Public app lock</h2>
+            <p>Lock the public ReelBox for visitors. Admin sign-in remains available, and only an authenticated Admin can unlock it again.</p>
+          </div>
+          <div className="app-lock-dashboard-status">
+            <span className={appLocked === true ? 'app-lock-indicator is-locked' : appLocked === false ? 'app-lock-indicator is-open' : 'app-lock-indicator is-unknown'} />
+            <strong>{appLocked === true ? 'PUBLIC APP LOCKED' : appLocked === false ? 'PUBLIC APP UNLOCKED' : 'CHECKING APP STATUS…'}</strong>
+          </div>
+          <button className={appLocked ? 'admin-clear app-lock-action' : 'admin-submit app-lock-action'} type="button"
+            onClick={toggleAppLock} disabled={appLockBusy || appLocked === null}>
+            {appLockBusy ? 'UPDATING ACCESS…' : appLocked ? 'UNLOCK PUBLIC APP' : 'LOCK PUBLIC APP'}
+          </button>
+          {appLockError && <div className="admin-message admin-error" role="alert">{appLockError}</div>}
+          {appLockMessage && <div className="admin-message" role="status">{appLockMessage}</div>}
+        </section>
         <section className="dashboard-section" id="movie-editor">
           <div className="dashboard-section-heading"><p className="eyebrow">YOUR MOVIE LIBRARY</p><h2>{editingId ? 'Edit movie' : 'Add your own movie'}</h2><p>Add one Archive.org URL for a single film, or a JSON array for a series with multiple episodes.</p></div>
           <form className="admin-form" onSubmit={publishMovie}>
