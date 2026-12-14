@@ -390,13 +390,10 @@ function MoviePlayerModal({
   const activeSourceKey = activeVideoSource
     ? activeVideoSource.url + (playback.proxyFallback ? ':direct' : ':proxy')
     : '';
-  const [metadataLoaded, setMetadataLoaded] = useState(false);
+  const [loadedSourceKey, setLoadedSourceKey] = useState('');
+  const metadataLoaded = Boolean(activeSourceKey) && loadedSourceKey === activeSourceKey;
 
   // Do not let a stalled edge request leave the player loading forever.
-  useEffect(() => {
-    setMetadataLoaded(false);
-  }, [activeSourceKey]);
-
   useEffect(() => {
     if (!activeVideoSource || metadataLoaded) return undefined;
     const timeoutMs = playback.proxyFallback ? 25_000 : 12_000;
@@ -436,7 +433,7 @@ function MoviePlayerModal({
         : activeVideoSource
           ? <video key={activeVideoSource.url + (playback.proxyFallback ? ':direct' : ':proxy')} controls autoPlay playsInline preload="metadata" poster={selectedPoster}
                 onLoadedMetadata={event => {
-                  setMetadataLoaded(true);
+                  setLoadedSourceKey(activeSourceKey);
                   if (playback.resumeAt > 0) {
                     event.currentTarget.currentTime = getFailoverResumeTime(playback.resumeAt, event.currentTarget.duration);
                     setPlayback(current => ({ ...current, resumeAt: 0 }));
