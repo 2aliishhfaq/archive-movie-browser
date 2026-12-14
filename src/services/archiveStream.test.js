@@ -11,6 +11,12 @@ import {
   isFmp4FileName,
 } from './archiveStream.js';
 
+test('download attachment targets a hidden frame instead of navigating the mobile browser tab', async () => {
+  const app = await readFile(new URL('../App.jsx', import.meta.url), 'utf8');
+  assert.match(app, /<iframe title="ReelBox download handler" name="reelbox-download-frame" hidden/);
+  assert.match(app, /className="download-button" href=\{downloadUrl\} target="reelbox-download-frame" rel="noreferrer"/);
+});
+
 test('uses the proven eight MiB range block size after the startup block', () => {
   assert.equal(FMP4_RANGE_CHUNK_BYTES, 8 * 1024 * 1024);
 });
