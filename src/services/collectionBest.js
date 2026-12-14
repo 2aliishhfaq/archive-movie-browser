@@ -13,8 +13,20 @@ const SCRAPE = 'https://archive.org/services/search/v1/scrape';
 // the returned cursor if the best films start turning up further down.
 export async function collectionUploads(id) {
   const params = new URLSearchParams({ q: `collection:"${id}" AND mediatype:movies`, fields: 'identifier', sorts: 'downloads desc', count: '10000' });
-  const answer = await (await fetch(`${SCRAPE}?${params}`)).json();
-  return { identifiers: (answer.items || []).map(item => item.identifier), total: answer.total || 0 };
+  const controller = typeof AbortController === 'function' ? new AbortController() : null;
+  const timeoutId = controller ? setTimeout(() => controller.abort(), 8000) : null;
+  try {
+    const response = await fetch(`${SCRAPE}?${params}`, controller ? { signal: controller.signal } : {});
+    if (!response.ok) throw new Error(`Archive.org scrape HTTP ${response.status}`);
+    const answer = await response.json();
+    if (!answer || !Array.isArray(answer.items)) throw new Error('Archive.org returned an invalid collection response');
+    return {
+      identifiers: answer.items.map(item => item?.identifier).filter(id => typeof id === 'string'),
+      total: Number(answer.total) || 0,
+    };
+  } finally {
+    if (timeoutId !== null) clearTimeout(timeoutId);
+  }
 }
 
 // An upload the site may show as a film of the collection

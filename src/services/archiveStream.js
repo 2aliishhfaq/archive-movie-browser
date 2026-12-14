@@ -5,8 +5,9 @@ const ARCHIVE_HOST = host => host === 'archive.org' || host.endsWith('.archive.o
 const FMP4_EXTENSION = /\.(?:mp4|m4v|mpeg4)$/i;
 
 /**
- * Route public Internet Archive MP4 files through the range-aware edge proxy.
- * Keep non-Archive URLs untouched; the Worker intentionally only allows archive.org.
+ * Route Archive.org MP4 files through the existing range-aware edge proxy.
+ * The Worker serves a 1 MiB startup block, then aligned 8 MiB cached blocks.
+ * If the Worker is unavailable, the player retries the same Archive URL directly.
  */
 export function getArchiveStreamUrl(source) {
   try {
@@ -18,6 +19,31 @@ export function getArchiveStreamUrl(source) {
     return proxy.toString();
   } catch {
     return source;
+  }
+}
+
+export function getArchiveDownloadUrl(source) {
+  if (typeof source !== 'string' || !source.trim()) return '';
+  try {
+    const url = new URL(source);
+    const host = url.hostname.toLowerCase();
+    if (url.protocol === 'https:' && (host === 'archive.org' || host.endsWith('.archive.org'))) {
+      const parts = url.pathname.split('/').filter(Boolean);
+      if (parts[0] === 'download' && parts[1]) url.searchParams.set('download', '1');
+    }
+    return url.toString();
+  } catch {
+    return '';
+  }
+}
+
+export function isArchiveDownloadUrl(source) {
+  try {
+    const url = new URL(source);
+    const host = url.hostname.toLowerCase();
+    return url.protocol === 'https:' && (host === 'archive.org' || host.endsWith('.archive.org')) && url.pathname.startsWith('/download/');
+  } catch {
+    return false;
   }
 }
 

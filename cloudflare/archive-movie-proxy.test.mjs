@@ -307,3 +307,10 @@ test('keeps multi-range requests on transparent upstream passthrough', async () 
     assert.equal(env.upstreamCalls[0].range, 'bytes=0-10,20-30');
   } finally { env.restore(); }
 });
+
+
+test('disables the legacy HLS endpoint for the MP4-only playback architecture', async () => {
+  const response = await worker.fetch(new Request('https://archive-movie-proxy.2aliishhfaq.workers.dev/hls?url=' + encodeURIComponent(ARCHIVE_URL)), {}, {});
+  assert.equal(response.status, 410);
+  assert.match((await response.json()).error, /MP4 directly/);
+});

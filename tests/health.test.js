@@ -14,10 +14,12 @@ function response() {
 test('healthy health checks are cached briefly at the shared edge', async () => {
   let databaseChecks = 0;
   let redisChecks = 0;
+  let neonOptions;
+  let redisOptions;
   const handler = createHealthHandler({
     env: { DATABASE_URL: 'postgres://test', KV_REST_API_URL: 'https://redis.test', KV_REST_API_TOKEN: 'secret' },
-    neonClient: () => async () => { databaseChecks += 1; return [{ ok: 1 }]; },
-    fetchImpl: async () => { redisChecks += 1; return Response.json({ result: 'PONG' }); },
+    neonClient: (_url, options) => { neonOptions = options; return async () => { databaseChecks += 1; return [{ ok: 1 }]; }; },
+    fetchImpl: async (_url, options) => { redisChecks += 1; redisOptions = options; return Response.json({ result: 'PONG' }); },
   });
   const res = response();
   await handler({ method: 'GET' }, res);
@@ -26,13 +28,15 @@ test('healthy health checks are cached briefly at the shared edge', async () => 
   assert.deepEqual(JSON.parse(res.body).checks, { database: true, redis: true });
   assert.equal(databaseChecks, 1);
   assert.equal(redisChecks, 1);
+  assert.ok(neonOptions.fetchOptions.signal instanceof AbortSignal);
+  assert.ok(redisOptions.signal instanceof AbortSignal);
 });
 
 test('unhealthy or degraded health responses are never cached', async () => {
   const handler = createHealthHandler({
     env: { DATABASE_URL: 'postgres://test', KV_REST_API_URL: 'https://redis.test', KV_REST_API_TOKEN: 'secret' },
-    neonClient: () => async () => [{ ok: 1 }],
-    fetchImpl: async () => new Response('unavailable', { status: 503 }),
+    neonClient: (_url, options) => { assert.ok(options.fetchOptions.signal instanceof AbortSignal); return async () => [{ ok: 1 }]; },
+    fetchImpl: async (_url, options) => { assert.ok(options.signal instanceof AbortSignal); return new Response('unavailable', { status: 503 }); },
   });
   const res = response();
   await handler({ method: 'GET' }, res);

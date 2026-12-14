@@ -7,9 +7,9 @@ test('catalogue cache keys are versioned so mutations cannot reuse previous cata
   const [newFresh, newStale] = catalogCacheKeys('https://worker.test/catalog?limit=24&offset=0', '13');
   assert.notEqual(oldFresh.url, newFresh.url);
   assert.notEqual(oldStale.url, newStale.url);
-  assert.ok(new URL(newFresh.url).pathname.includes('/__edge_cache/v6/catalog/home/13/fresh'));
-  assert.ok(new URL(newStale.url).pathname.includes('/__edge_cache/v6/catalog/home/13/stale'));
-  assert.ok(new URL(newFresh.url).pathname.includes('/__edge_cache/v6/catalog/home/13/fresh'));
+  assert.ok(new URL(newFresh.url).pathname.includes('/__edge_cache/v7/catalog/home/13/fresh'));
+  assert.ok(new URL(newStale.url).pathname.includes('/__edge_cache/v7/catalog/home/13/stale'));
+  assert.ok(new URL(newFresh.url).pathname.includes('/__edge_cache/v7/catalog/home/13/fresh'));
 });
 
 test('catalogue cache version reader accepts only a cacheable numeric Redis version', async () => {
@@ -43,8 +43,8 @@ test('catalogue cache version reader accepts only a cacheable numeric Redis vers
 test('outage fallback uses a separate versioned cache key from canonical catalogue data', () => {
   const [fresh] = catalogCacheKeys('https://worker.test/catalog?limit=24&offset=0', '42');
   const fallback = catalogFallbackCacheKey('https://worker.test/catalog?limit=24&offset=0', '42');
-  assert.ok(new URL(fresh.url).pathname.includes('/__edge_cache/v6/catalog/home/42/fresh'));
-  assert.ok(new URL(fallback.url).pathname.includes('/__edge_cache/v6/catalog/home/42/fallback'));
+  assert.ok(new URL(fresh.url).pathname.includes('/__edge_cache/v7/catalog/home/42/fresh'));
+  assert.ok(new URL(fallback.url).pathname.includes('/__edge_cache/v7/catalog/home/42/fallback'));
   assert.notEqual(fresh.url, fallback.url);
 });
 
@@ -63,10 +63,10 @@ function createCache() {
   };
 }
 
-test('catalogue version pointer uses distinct 15-second fresh and one-year stale edge keys', async () => {
+test('catalogue version pointer uses a 15-second fresh key and bounded 24-hour outage key', async () => {
   const [fresh, stale] = catalogVersionCacheKeys('https://worker.test/catalog?limit=24');
-  assert.ok(new URL(fresh.url).pathname.includes('/__edge_cache/v6/catalog-version/home/fresh'));
-  assert.ok(new URL(stale.url).pathname.includes('/__edge_cache/v6/catalog-version/home/stale'));
+  assert.ok(new URL(fresh.url).pathname.includes('/__edge_cache/v7/catalog-version/home/fresh'));
+  assert.ok(new URL(stale.url).pathname.includes('/__edge_cache/v7/catalog-version/home/stale'));
   assert.notEqual(fresh.url, stale.url);
 
   const originalFetch = globalThis.fetch;
@@ -83,7 +83,7 @@ test('catalogue version pointer uses distinct 15-second fresh and one-year stale
     await Promise.all(waits);
     assert.equal(originCalls, 1);
     assert.equal((await cache.match(fresh)).headers.get('Cache-Control'), 'public, max-age=15');
-    assert.equal((await cache.match(stale)).headers.get('Cache-Control'), 'public, max-age=31536000');
+    assert.equal((await cache.match(stale)).headers.get('Cache-Control'), 'public, max-age=86400');
 
     assert.equal(await resolveCachedCatalogVersion('https://worker.test/catalog', cache, ctx), '42');
     assert.equal(originCalls, 1, 'fresh pointer hit should avoid another Vercel/Redis version check');
@@ -157,6 +157,12 @@ test('a failed origin refresh keeps the previous good catalogue visible until th
     assert.equal(first.headers.get('X-Cache'), 'EDGE-MISS');
     await Promise.all(waits.splice(0));
     assert.equal((await first.json()).movies[0].id, '100');
+
+    const [freshCatalog, staleCatalog] = catalogCacheKeys(requestUrl, '100', 'category:action');
+    const lastGoodCatalog = catalogLastGoodCacheKey(requestUrl, 'category:action');
+    assert.equal((await cache.match(freshCatalog)).headers.get('Cache-Control'), 'public, max-age=86400');
+    assert.equal((await cache.match(staleCatalog)).headers.get('Cache-Control'), 'public, max-age=604800');
+    assert.equal((await cache.match(lastGoodCatalog)).headers.get('Cache-Control'), 'public, max-age=2592000');
 
     const [freshPointer] = catalogVersionCacheKeys(requestUrl, 'category:action');
     cache.entries.delete(freshPointer.url); // simulate the 15-second pointer expiry

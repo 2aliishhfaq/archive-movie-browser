@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { bestOfCollection } from './collectionBest.js';
+import { bestOfCollection, collectionUploads } from './collectionBest.js';
 
 test("a collection's best films: identified, one per film, well rated, best known first, never recent", () => {
   const index = {
@@ -29,4 +29,29 @@ test("Jev's judgement: highlights lead by confidence, the rest stay best known f
     metropolis: { choice: 'highlight', confidence: 0.92 },
   };
   assert.deepEqual(rankByJudgement(films, verdicts).map(f => f.id), ['metropolis', 'strangelove', 'robocop', 'breathless', 'nosferatu'], 'an unsure stray and an unjudged film stay with the rest');
+});
+
+
+test('collection scrape uses a timeout and normalizes the Archive.org response', async t => {
+  let request;
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    request = { url: String(url), options };
+    return Response.json({ items: [{ identifier: 'film-one' }, { identifier: 42 }, { identifier: 'film-two' }], total: 12 });
+  });
+
+  const result = await collectionUploads('feature_films');
+  const url = new URL(request.url);
+  assert.equal(url.origin, 'https://archive.org');
+  assert.match(url.pathname, /services\/search\/v1\/scrape$/);
+  assert.equal(url.searchParams.get('count'), '10000');
+  assert.deepEqual(result, { identifiers: ['film-one', 'film-two'], total: 12 });
+  assert.ok(request.options.signal instanceof AbortSignal);
+});
+
+test('collection scrape reports Archive.org HTTP and response-shape failures', async t => {
+  t.mock.method(globalThis, 'fetch', async () => new Response('Unavailable', { status: 503 }));
+  await assert.rejects(collectionUploads('feature_films'), /Archive.org scrape HTTP 503/);
+
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ items: 'not-an-array' }));
+  await assert.rejects(collectionUploads('feature_films'), /invalid collection response/);
 });

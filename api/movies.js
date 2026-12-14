@@ -5,8 +5,8 @@ import { normalizeMovieLinks } from '../src/services/movieLinks.js';
 import { categoryCacheScope, createCachedLoader, mutationCacheScopes, movieCacheScope, normalizeCategory, resolveCacheScope } from '../src/services/catalogCache.js';
 export { mutationCacheScopes, resolveCacheScope } from '../src/services/catalogCache.js';
 
-// Stable versioned catalogue entries stay warm for 10 years; mutations rotate the namespace.
-const CACHE_TTL = 315_360_000;
+// Versioned entries are disposable: mutations rotate generations, and abandoned generations expire.
+const CACHE_TTL = 604_800; // 7 days
 const CACHE_VERSION_PREFIX = 'movies:cache-version:';
 const cacheVersionKey = scope => CACHE_VERSION_PREFIX + scope;
 const json = (res, status, body, headers = {}) => {

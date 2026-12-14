@@ -1,6 +1,22 @@
 import { normalizeCatalogData } from './catalogData.js';
 import { normalizeMovieLinks } from './movieLinks.js';
 
+/** Never let malformed legacy episode metadata escape into a React render. */
+export function getSafeMovieLinks(movie) {
+  if (!movie || typeof movie !== 'object' || Array.isArray(movie)) return [];
+  try {
+    const links = normalizeMovieLinks(movie.movie_links, movie.movie_link);
+    if (links.length) return links;
+  } catch {
+    // Older cached rows may contain invalid optional movie_links JSON.
+  }
+  try {
+    return normalizeMovieLinks(movie.movie_link);
+  } catch {
+    return [];
+  }
+}
+
 /**
  * Validate one clicked/pending movie before it enters player state.
  * Catalogue data can outlive API/schema changes in a browser's local snapshot.
@@ -23,12 +39,5 @@ export function normalizeSelectedMovie(candidate) {
     return null;
   }
 
-  let movieLinks;
-  try {
-    movieLinks = normalizeMovieLinks(candidate.movie_links, movie.movie_link);
-  } catch {
-    // A malformed optional episode array must not block the older single movie_link.
-    movieLinks = normalizeMovieLinks(movie.movie_link);
-  }
-  return { ...movie, movie_links: movieLinks };
+  return { ...movie, movie_links: getSafeMovieLinks(candidate) };
 }

@@ -1,6 +1,7 @@
 import { neon } from '@neondatabase/serverless';
 
 const HEALTH_CACHE_CONTROL = 'public, max-age=0, s-maxage=30, stale-while-revalidate=60';
+const HEALTH_CHECK_TIMEOUT_MS = 2500;
 
 export function createHealthHandler({ neonClient = neon, fetchImpl = fetch, env = process.env } = {}) {
   return async function healthHandler(req, res) {
@@ -9,7 +10,9 @@ export function createHealthHandler({ neonClient = neon, fetchImpl = fetch, env 
     const checks = { database: false, redis: false };
     try {
       if (env.DATABASE_URL) {
-        const sql = neonClient(env.DATABASE_URL);
+        const sql = neonClient(env.DATABASE_URL, {
+          fetchOptions: { signal: AbortSignal.timeout(HEALTH_CHECK_TIMEOUT_MS) },
+        });
         await sql`SELECT 1 AS ok`;
         checks.database = true;
       }

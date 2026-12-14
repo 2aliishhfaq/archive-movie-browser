@@ -10,8 +10,10 @@ const CATALOG_ORIGIN = "https://reelboxe.vercel.app/api/movies";
 // A manual sync advances the catalogue version. Cache the tiny version pointer at the edge
 // for 15 seconds so routine catalogue requests do not hit Redis on every page view.
 const CATALOG_VERSION_TTL = 15;
-const CATALOG_VERSION_STALE_TTL = 31_536_000;
-const CATALOG_TTL = 31_536_000;
+const CATALOG_VERSION_STALE_TTL = 86_400; // Bound outage-time use of an old version pointer to 24 hours.
+const CATALOG_TTL = 86_400; // Fresh catalogue response.
+const CATALOG_STALE_TTL = 604_800; // Retain a separate 7-day outage snapshot.
+const CATALOG_LAST_GOOD_TTL = 2_592_000; // Keep the stable recovery snapshot for up to 30 days.
 const FALLBACK_TTL = 300;
 
 function withHeaders(response, extra = {}) {
@@ -35,10 +37,10 @@ export function catalogScope(url) {
 export function catalogCacheKeys(requestUrl, version, scope = "home") {
   const request = new URL(requestUrl);
   const fresh = new URL(request.origin);
-  fresh.pathname = "/__edge_cache/v6/catalog/" + encodeURIComponent(scope) + "/" + encodeURIComponent(version) + "/fresh";
+  fresh.pathname = "/__edge_cache/v7/catalog/" + encodeURIComponent(scope) + "/" + encodeURIComponent(version) + "/fresh";
   fresh.search = request.search;
   const stale = new URL(request.origin);
-  stale.pathname = "/__edge_cache/v6/catalog/" + encodeURIComponent(scope) + "/" + encodeURIComponent(version) + "/stale";
+  stale.pathname = "/__edge_cache/v7/catalog/" + encodeURIComponent(scope) + "/" + encodeURIComponent(version) + "/stale";
   stale.search = request.search;
   return [new Request(fresh.toString()), new Request(stale.toString())];
 }
@@ -46,16 +48,16 @@ export function catalogCacheKeys(requestUrl, version, scope = "home") {
 export function catalogVersionCacheKeys(requestUrl, scope = "home") {
   const request = new URL(requestUrl);
   const fresh = new URL(request.origin);
-  fresh.pathname = "/__edge_cache/v6/catalog-version/" + encodeURIComponent(scope) + "/fresh";
+  fresh.pathname = "/__edge_cache/v7/catalog-version/" + encodeURIComponent(scope) + "/fresh";
   const stale = new URL(request.origin);
-  stale.pathname = "/__edge_cache/v6/catalog-version/" + encodeURIComponent(scope) + "/stale";
+  stale.pathname = "/__edge_cache/v7/catalog-version/" + encodeURIComponent(scope) + "/stale";
   return [new Request(fresh.toString()), new Request(stale.toString())];
 }
 
 export function catalogFallbackCacheKey(requestUrl, version, scope = "home") {
   const request = new URL(requestUrl);
   const fallback = new URL(request.origin);
-  fallback.pathname = "/__edge_cache/v6/catalog/" + encodeURIComponent(scope) + "/" + encodeURIComponent(version) + "/fallback";
+  fallback.pathname = "/__edge_cache/v7/catalog/" + encodeURIComponent(scope) + "/" + encodeURIComponent(version) + "/fallback";
   fallback.search = request.search;
   return new Request(fallback.toString());
 }
@@ -63,7 +65,7 @@ export function catalogFallbackCacheKey(requestUrl, version, scope = "home") {
 export function catalogLastGoodCacheKey(requestUrl, scope = "home") {
   const request = new URL(requestUrl);
   const lastGood = new URL(request.origin);
-  lastGood.pathname = "/__edge_cache/v6/catalog/" + encodeURIComponent(scope) + "/last-good";
+  lastGood.pathname = "/__edge_cache/v7/catalog/" + encodeURIComponent(scope) + "/last-good";
   lastGood.search = request.search;
   return new Request(lastGood.toString());
 }
@@ -82,8 +84,7 @@ function archiveVideoFile(files = []) {
         else if (format.includes("h.264") || format.includes("h264")) score += 150;
         else if (/_512kb\\.mp4$/.test(name)) score += 80;
         if (file.source && file.source !== "original") score += 10;
-      } else if (extension === "webm") score = 760;
-      else if (extension === "ogv" || extension === "ogg") score = 620;
+      }
       return { file, score, size: Number(file.size || 0) };
     })
     .filter(item => item.score > 0)
@@ -163,23 +164,26 @@ async function archiveCatalogFallback(url) {
   };
 }
 
-async function cacheCatalogResponse(cache, freshKey, staleKey, lastGoodKey, body, source, ttl, ctx) {
+async function cacheCatalogResponse(cache, freshKey, staleKey, lastGoodKey, body, source, ctx) {
   const baseHeaders = new Headers({
     ...cors,
     "Content-Type": "application/json; charset=utf-8",
     "X-Content-Type-Options": "nosniff",
     "X-Data-Source": source
   });
-  const cachedResponse = new Response(body, {
+  const responseWithTtl = ttl => new Response(body, {
     status: 200,
     headers: new Headers([...baseHeaders, ["Cache-Control", "public, max-age=" + ttl]])
   });
-  ctx.waitUntil(Promise.all([
-    cache.put(freshKey, cachedResponse.clone()),
-    cache.put(staleKey, cachedResponse.clone()),
-    cache.put(lastGoodKey, cachedResponse.clone())
-  ]).catch(() => {}));
-  return withHeaders(cachedResponse, { "X-Cache": "EDGE-MISS", "Cache-Control": "no-store" });
+  const freshResponse = responseWithTtl(CATALOG_TTL);
+  const writes = Promise.all([
+    cache.put(freshKey, freshResponse),
+    cache.put(staleKey, responseWithTtl(CATALOG_STALE_TTL)),
+    cache.put(lastGoodKey, responseWithTtl(CATALOG_LAST_GOOD_TTL))
+  ]).catch(() => {});
+  if (ctx?.waitUntil) ctx.waitUntil(writes);
+  else await writes;
+  return withHeaders(freshResponse, { "X-Cache": "EDGE-MISS", "Cache-Control": "no-store" });
 }
 
 export async function readCatalogCacheVersion(scope = "home", requestUrl = "https://worker.invalid/catalog") {
@@ -249,9 +253,7 @@ async function handleCatalog(request, ctx) {
   const cacheEnabled = Boolean(version);
   const [freshKey, staleKey] = cacheEnabled ? catalogCacheKeys(url, version, scope) : [null, null];
   const fallbackKey = cacheEnabled ? catalogFallbackCacheKey(url, version, scope) : null;
-  const lastGoodKey = cacheEnabled ? new Request(new URL("/__edge_cache/v6/catalog/" + encodeURIComponent(scope) + "/last-good" + url.search, url.origin)) : null;
-  // Search results are generation-invalidated on admin writes too, so they can share the long cache TTL.
-  const cacheTtl = CATALOG_TTL;
+  const lastGoodKey = cacheEnabled ? new Request(new URL("/__edge_cache/v7/catalog/" + encodeURIComponent(scope) + "/last-good" + url.search, url.origin)) : null;
 
   if (cacheEnabled) {
     try {
@@ -279,7 +281,7 @@ async function handleCatalog(request, ctx) {
       if (parsed && typeof parsed === "object") {
         const source = "database";
         const response = cacheEnabled
-          ? await cacheCatalogResponse(cache, freshKey, staleKey, lastGoodKey, JSON.stringify(parsed), source, cacheTtl, ctx)
+          ? await cacheCatalogResponse(cache, freshKey, staleKey, lastGoodKey, JSON.stringify(parsed), source, ctx)
           : withHeaders(new Response(JSON.stringify(parsed), { status: 200, headers: { ...cors, "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" } }), { "X-Cache": "BYPASS-NO-VERSION" });
         const headers = new Headers(response.headers);
         const originCache = origin.headers.get("X-Cache");
@@ -373,10 +375,7 @@ function safeDownloadName(requestedTitle, finalUrl, contentType) {
 }
 
 
-const MAX_HLS_PLAYLIST_BYTES = 2 * 1024 * 1024;
 const MAX_REDIRECTS = 5;
-const HLS_SEGMENT_TTL = 3600;
-const HLS_PLAYLIST_TTL = 60;
 const FMP4_FIRST_CHUNK_BYTES = 1 * 1024 * 1024;
 const FMP4_RANGE_CHUNK_BYTES = 8 * 1024 * 1024;
 const FMP4_RANGE_CACHE_TTL = 3600;
@@ -433,170 +432,6 @@ function streamingHeaders(upstream, request, extra = {}) {
   }
   return headers;
 }
-
-async function readBoundedText(response, maxBytes) {
-  const reader = response.body?.getReader();
-  if (!reader) return "";
-  const chunks = [];
-  let size = 0;
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      size += value.byteLength;
-      if (size > maxBytes) {
-        await reader.cancel();
-        throw new Error("HLS playlist exceeds the size limit");
-      }
-      chunks.push(value);
-    }
-  } finally {
-    try { reader.releaseLock(); } catch {}
-  }
-  const bytes = new Uint8Array(size);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return new TextDecoder().decode(bytes);
-}
-
-function hlsResourceUrl(requestUrl, targetUrl) {
-  const proxy = new URL("/hls", requestUrl);
-  proxy.searchParams.set("url", targetUrl.toString());
-  return proxy.toString();
-}
-
-function rewriteHlsPlaylist(text, playlistUrl, requestUrl) {
-  const rewrite = rawUri => {
-    if (!rawUri || /^(?:data:|skd:|urn:)/i.test(rawUri)) return rawUri;
-    try {
-      const resolved = new URL(rawUri, playlistUrl);
-      return isAllowedArchiveUrl(resolved) ? hlsResourceUrl(requestUrl, resolved) : rawUri;
-    } catch { return rawUri; }
-  };
-  return text.split(/\r?\n/).map(line => {
-    const trimmed = line.trim();
-    if (!trimmed) return line;
-    if (trimmed.startsWith("#")) {
-      return line.replace(/URI="([^"]+)"/gi, (_match, uri) => 'URI="' + rewrite(uri) + '"');
-    }
-    return rewrite(trimmed);
-  }).join("\n");
-}
-
-function isHlsPlaylist(target, contentType) {
-  return /\.m3u8?$/i.test(target.pathname) ||
-    /(?:mpegurl|vnd\.apple\.mpegurl)/i.test(contentType || "");
-}
-
-function isCacheableHlsSegment(target) {
-  return /\.(?:ts|m4s|aac|vtt|mp4|cmfv|cmfa)$/i.test(target.pathname);
-}
-
-async function handleHls(request, ctx) {
-  if (!["GET", "HEAD"].includes(request.method)) {
-    return Response.json({ error: "Method not allowed" }, {
-      status: 405, headers: { ...jsonHeaders, Allow: "GET, HEAD, OPTIONS" }
-    });
-  }
-  const url = new URL(request.url);
-  const raw = url.searchParams.get("url");
-  if (!raw || raw.length > 8192) {
-    return Response.json({ error: "Provide a valid ?url=https://archive.org/... address" }, {
-      status: 400, headers: jsonHeaders
-    });
-  }
-  let target;
-  try { target = new URL(raw); } catch {
-    return Response.json({ error: "Invalid upstream URL" }, { status: 400, headers: jsonHeaders });
-  }
-  if (!isAllowedArchiveUrl(target)) {
-    return Response.json({ error: "Only HTTPS Internet Archive hosts are allowed" }, {
-      status: 403, headers: jsonHeaders
-    });
-  }
-
-  const hasRange = request.headers.has("Range");
-  const cache = caches.default;
-  const cacheKey = new Request(request.url, { method: "GET" });
-  const cacheableCandidate = request.method === "GET" && !hasRange;
-  if (cacheableCandidate) {
-    try {
-      const cached = await cache.match(cacheKey);
-      if (cached) return withHeaders(cached, { "X-Cache": "HLS-HIT" });
-    } catch {}
-  }
-
-  const upstreamHeaders = new Headers();
-  for (const name of ["Range", "If-Range", "If-None-Match", "If-Modified-Since"]) {
-    const value = request.headers.get(name);
-    if (value) upstreamHeaders.set(name, value);
-  }
-  let fetched;
-  try {
-    fetched = await fetchArchiveResource(target, { method: request.method, headers: upstreamHeaders });
-  } catch {
-    return Response.json({ error: "Archive stream could not be reached safely" }, {
-      status: 502, headers: { ...jsonHeaders, "X-Stream-Error": "upstream" }
-    });
-  }
-
-  const upstream = fetched.response;
-  const finalUrl = new URL(fetched.finalUrl);
-  const contentType = upstream.headers.get("Content-Type") || "";
-  if (request.method === "HEAD" || !upstream.ok || !isHlsPlaylist(finalUrl, contentType)) {
-    const headers = streamingHeaders(upstream, request);
-    if (cacheableCandidate && request.method === "GET" && upstream.status === 200 &&
-        isCacheableHlsSegment(finalUrl) &&
-        Number(upstream.headers.get("Content-Length") || 0) > 0 &&
-        Number(upstream.headers.get("Content-Length")) <= 32 * 1024 * 1024 &&
-        !upstream.headers.has("Set-Cookie")) {
-      headers.set("Cache-Control", "public, max-age=" + HLS_SEGMENT_TTL);
-      const response = new Response(upstream.body, { status: upstream.status, headers });
-      try {
-        const clone = response.clone();
-        ctx.waitUntil(cache.put(cacheKey, clone).catch(() => {}));
-      } catch {}
-      return withHeaders(response, { "X-Cache": "HLS-MISS" });
-    }
-    return new Response(request.method === "HEAD" ? null : upstream.body, {
-      status: upstream.status, statusText: upstream.statusText, headers
-    });
-  }
-
-  const length = Number(upstream.headers.get("Content-Length") || 0);
-  if (length > MAX_HLS_PLAYLIST_BYTES) {
-    try { await upstream.body?.cancel(); } catch {}
-    return Response.json({ error: "HLS playlist exceeds the size limit" }, {
-      status: 502, headers: jsonHeaders
-    });
-  }
-  let playlist;
-  try { playlist = await readBoundedText(upstream, MAX_HLS_PLAYLIST_BYTES); } catch {
-    return Response.json({ error: "Could not read HLS playlist" }, { status: 502, headers: jsonHeaders });
-  }
-  const rewritten = rewriteHlsPlaylist(playlist, finalUrl, url);
-  const isVod = /#EXT-X-ENDLIST(?:\r?\n|$)/.test(rewritten);
-  const headers = new Headers({
-    ...cors,
-    "Content-Type": "application/vnd.apple.mpegurl; charset=utf-8",
-    "X-Content-Type-Options": "nosniff",
-    "X-Stream-Proxy": "archive-hls",
-    "X-Cache": isVod ? "HLS-VOD-MISS" : "HLS-LIVE-BYPASS",
-    "Cache-Control": isVod ? "public, max-age=" + HLS_PLAYLIST_TTL : "no-store"
-  });
-  const response = new Response(rewritten, { status: upstream.status, headers });
-  if (cacheableCandidate && isVod) {
-    try {
-      const clone = response.clone();
-      ctx.waitUntil(cache.put(cacheKey, clone).catch(() => {}));
-    } catch {}
-  }
-  return response;
-}
-
 
 function parseExplicitByteRange(value) {
   const match = /^bytes=(\d+)-(\d*)$/i.exec(String(value || "").trim());
@@ -934,11 +769,11 @@ export default {
       return Response.json({
         ok: true, service: "archive-movie-proxy", status: "ready",
         catalogueCache: true, archiveFallback: true,
-        rangeStreaming: true, fmp4RangeCache: true, rangeChunkBytes: FMP4_RANGE_CHUNK_BYTES, hlsProxy: true, secureArchiveAllowlist: true
+        rangeStreaming: true, fmp4RangeCache: true, rangeChunkBytes: FMP4_RANGE_CHUNK_BYTES, hlsProxy: false, secureArchiveAllowlist: true
       }, { headers: jsonHeaders });
     }
     if (url.pathname === "/catalog") return handleCatalog(request, ctx);
-    if (url.pathname === "/hls") return handleHls(request, ctx);
+    if (url.pathname === "/hls") return Response.json({ error: "HLS is disabled; ReelBox streams MP4 directly from Internet Archive." }, { status: 410, headers: jsonHeaders });
     if (url.pathname === "/stream" || url.pathname === "/") return handleStreamProxy(request, ctx);
 
     return Response.json({ error: "Not found" }, { status: 404, headers: jsonHeaders });

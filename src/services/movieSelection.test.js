@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { normalizeSelectedMovie } from './movieSelection.js';
+import { normalizeSelectedMovie, getSafeMovieLinks } from './movieSelection.js';
 
 test('normalizes a valid Archive.org movie before opening the player', () => {
   const movie = normalizeSelectedMovie({
@@ -52,4 +52,29 @@ test('rejects empty, malformed and non-Archive movie records safely', () => {
   ]) {
     assert.equal(normalizeSelectedMovie(value), null);
   }
+});
+
+
+test('safe player-link lookup falls back to the primary movie URL for stale episode metadata', () => {
+  const fallback = 'https://archive.org/download/show/episode-1.mp4';
+  const tooManyLinks = Array.from({ length: 41 }, (_, index) => ({
+    title: 'Episode ' + (index + 1),
+    url: 'https://archive.org/download/show/episode-' + (index + 1) + '.mp4',
+  }));
+
+  for (const movieLinks of [
+    '[broken json',
+    { not: 'an array' },
+    tooManyLinks,
+    [{ title: 'Bad', url: 'https://example.com/video.mp4' }],
+  ]) {
+    assert.deepEqual(getSafeMovieLinks({ movie_link: fallback, movie_links: movieLinks }), [
+      { title: 'Episode 1', url: fallback },
+    ]);
+  }
+});
+
+test('safe player-link lookup never throws for missing or wholly invalid movie data', () => {
+  assert.deepEqual(getSafeMovieLinks(null), []);
+  assert.deepEqual(getSafeMovieLinks({ movie_link: 'not-a-url', movie_links: '[broken' }), []);
 });

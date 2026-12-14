@@ -198,12 +198,12 @@
               card.className = 'reelbox-boot-card';
               card.setAttribute('role', 'listitem');
               card.setAttribute('aria-label', 'Open ' + movie.movie_name);
-              card.addEventListener('click', () => {
+              card.addEventListener('click', event => {
                 window.__REELBOX_PENDING_MOVIE__ = movie;
                 window.dispatchEvent(new Event('reelbox:boot-movie-selected'));
-                const status = document.createElement('small');
-                status.textContent = 'OPENING…';
-                card.append(status);
+                // Avoid leaving a mouse click's focus ring on the poster. Keyboard
+                // activation keeps focus so the shelf remains accessible.
+                if (event.detail > 0) card.blur();
               }, { once: true });
 
               const poster = document.createElement('span');

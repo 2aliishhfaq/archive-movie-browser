@@ -1,13 +1,10 @@
 import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
-import { getArchiveStreamUrl } from './services/archiveStream.js';
-import { normalizeSelectedMovie } from './services/movieSelection.js';
-import { normalizeMovieLinks } from './services/movieLinks.js';
+import { getArchiveStreamUrl, getArchiveDownloadUrl, isArchiveDownloadUrl } from './services/archiveStream.js';
+import { normalizeSelectedMovie, getSafeMovieLinks } from './services/movieSelection.js';
 import ErrorBoundary from './components/ErrorBoundary.jsx';
 import { readLocalStorage, writeLocalStorage, removeLocalStorage } from './services/safeStorage.js';
 import { normalizeCatalogData, getOptimizedPosterUrl } from './services/catalogData.js';
 import { normalizeHomeCatalog } from './services/catalogShelves.js';
-import { HLS_PLAYBACK_CONFIG } from './services/hlsPlayback.js';
-import { createHlsRecoveryController, getNativeHlsRecoveryAction, HLS_RECOVERY_LIMITS } from './services/hlsRecovery.js';
 import { CATALOG_EDGE_URL, MOVIE_CHANGE_KEY } from './services/catalogClient.js';
 import { buildArchivePlaybackSources, getArchiveItemFileName, getArchiveItemIdentifier, getArchiveVideoCandidates, groupArchiveSeasons, getFailoverResumeTime } from './services/archivePlayback.js';
 
@@ -37,30 +34,6 @@ function requestSignal(signal, timeoutMs) {
     else signal.addEventListener('abort', () => controller.abort(), { once: true });
   }
   return controller.signal;
-}
-
-function getDownloadUrl(source, movieTitle, directArchive = false) {
-  if (typeof source !== 'string' || !source.trim()) return '';
-  try {
-    const url = new URL(source);
-    const host = url.hostname.toLowerCase();
-    if (host === 'archive.org' || host.endsWith('.archive.org')) {
-      const parts = url.pathname.split('/').filter(Boolean);
-      if (parts[0] === 'download' && parts[1]) {
-        if (directArchive) {
-          url.searchParams.set('download', '1');
-          return url.toString();
-        }
-        const proxy = new URL('https://archive-movie-proxy.2aliishhfaq.workers.dev/');
-        proxy.searchParams.set('url', url.toString());
-        proxy.searchParams.set('download', '1');
-        proxy.searchParams.set('filename', movieTitle || 'Reelbox Movie');
-        return proxy.toString();
-      }
-      if (parts[0] === 'details' && parts[1]) return url.toString();
-    }
-    return url.toString();
-  } catch { return typeof source === 'string' ? source : ''; }
 }
 
 function getArchiveEmbedUrl(source) {
@@ -104,192 +77,7 @@ function isDirectVideoUrl(source) {
   return Boolean(getVideoMimeType(source));
 }
 
-function isHlsSource(source) {
-  try { return /\.m3u8?$/i.test(new URL(source).pathname); }
-  catch { return false; }
-}
-
-let hlsLibraryPromise;
-function loadHlsJs() {
-  if (window.Hls) return Promise.resolve(window.Hls);
-  if (hlsLibraryPromise) return hlsLibraryPromise;
-  hlsLibraryPromise = new Promise((resolve, reject) => {
-    const script = document.createElement('script');
-    let settled = false;
-    const finish = (error, Hls) => {
-      if (settled) return;
-      settled = true;
-      window.clearTimeout(timeoutId);
-      script.onload = null;
-      script.onerror = null;
-      if (error) {
-        script.remove();
-        reject(error);
-      } else resolve(Hls);
-    };
-    const timeoutId = window.setTimeout(() => {
-      finish(new Error('HLS playback engine load timed out'));
-    }, HLS_RECOVERY_LIMITS.scriptLoadTimeoutMs);
-    script.src = 'https://cdn.jsdelivr.net/npm/hls.js@1.7.4/dist/hls.min.js';
-    script.async = true;
-    script.crossOrigin = 'anonymous';
-    script.onload = () => window.Hls
-      ? finish(null, window.Hls)
-      : finish(new Error('HLS.js failed to initialize'));
-    script.onerror = () => finish(new Error('Could not load HLS playback engine'));
-    document.head.appendChild(script);
-  }).catch(error => {
-    // Do not pin a transient CDN failure for the lifetime of this page.
-    hlsLibraryPromise = null;
-    throw error;
-  });
-  return hlsLibraryPromise;
-}
-
-function HlsVideoPlayer({ source, poster, onPlaybackError }) {
-  const videoRef = useRef(null);
-  const errorCallbackRef = useRef(onPlaybackError);
-  const isNativeHlsRef = useRef(false);
-  errorCallbackRef.current = onPlaybackError;
-
-  useEffect(() => {
-    const video = videoRef.current;
-    if (!video) return undefined;
-    let hls = null;
-    let hlsRecovery = null;
-    let active = true;
-    isNativeHlsRef.current = false;
-    let nativeRetryTimer = null;
-    let nativeOfflineTimer = null;
-    let startupTimer = null;
-    let nativeRecoveryAttempts = 0;
-    let nativeMetadataHandler = null;
-    let hasReportedPlaybackError = false;
-    const proxyUrl = CATALOG_EDGE_URL + '/hls?url=' + encodeURIComponent(source);
-    startupTimer = window.setTimeout(() => reportPlaybackError(), HLS_RECOVERY_LIMITS.startupTimeoutMs);
-
-    const clearRecoveryTimers = () => {
-      if (nativeRetryTimer !== null) window.clearTimeout(nativeRetryTimer);
-      if (nativeOfflineTimer !== null) window.clearTimeout(nativeOfflineTimer);
-      if (startupTimer !== null) window.clearTimeout(startupTimer);
-      nativeRetryTimer = null;
-      nativeOfflineTimer = null;
-      startupTimer = null;
-      if (nativeMetadataHandler) video.removeEventListener('loadedmetadata', nativeMetadataHandler);
-      nativeMetadataHandler = null;
-    };
-    const reportPlaybackError = () => {
-      if (!active || hasReportedPlaybackError) return;
-      hasReportedPlaybackError = true;
-      clearRecoveryTimers();
-      hlsRecovery?.cleanup();
-      window.removeEventListener('online', recoverNativePlayback);
-      errorCallbackRef.current?.();
-    };
-    const handleStartupReady = () => {
-      if (startupTimer !== null) window.clearTimeout(startupTimer);
-      startupTimer = null;
-    };
-    const recoverNativePlayback = () => {
-      if (!active || !isNativeHlsRef.current) return;
-      if (nativeOfflineTimer !== null) window.clearTimeout(nativeOfflineTimer);
-      nativeOfflineTimer = null;
-      const resumeAt = Number.isFinite(video.currentTime) ? video.currentTime : 0;
-      nativeMetadataHandler = () => {
-        nativeMetadataHandler = null;
-        if (!active) return;
-        if (resumeAt > 0 && Number.isFinite(video.duration)) {
-          video.currentTime = Math.min(resumeAt, Math.max(0, video.duration - 0.25));
-        }
-        video.play().catch(() => {});
-      };
-      video.addEventListener('loadedmetadata', nativeMetadataHandler, { once: true });
-      video.load();
-    };
-    const handleNativeVideoError = () => {
-      if (!active || !isNativeHlsRef.current || !video.error) return;
-      // Native HLS browsers own their internal retry logic. Only restart once for an
-      // explicit network error, preserving the playhead; decoder/format errors fallback.
-      const nativeAction = getNativeHlsRecoveryAction({
-        mediaErrorCode: video.error.code,
-        attempts: nativeRecoveryAttempts,
-        online: navigator.onLine !== false,
-      });
-      if (nativeAction === 'retry-network' || nativeAction === 'wait-online') {
-        nativeRecoveryAttempts += 1;
-        if (nativeAction === 'wait-online') {
-          nativeOfflineTimer = window.setTimeout(reportPlaybackError, HLS_RECOVERY_LIMITS.offlineWaitMs);
-          window.addEventListener('online', recoverNativePlayback, { once: true });
-        } else {
-          nativeRetryTimer = window.setTimeout(recoverNativePlayback, 1000);
-        }
-        return;
-      }
-      reportPlaybackError();
-    };
-
-
-    const startPlayback = async () => {
-      // Safari and some TV browsers have native HLS decoders.
-      if (video.canPlayType('application/vnd.apple.mpegurl')) {
-        isNativeHlsRef.current = true;
-        video.src = proxyUrl;
-        video.addEventListener('loadedmetadata', handleStartupReady, { once: true });
-        video.load();
-        video.play().catch(() => {});
-        return;
-      }
-
-      const Hls = await loadHlsJs();
-      if (!active) return;
-      if (!Hls.isSupported()) {
-        reportPlaybackError();
-        return;
-      }
-
-      hls = new Hls(HLS_PLAYBACK_CONFIG);
-      hlsRecovery = createHlsRecoveryController({
-        hls,
-        networkErrorType: Hls.ErrorTypes.NETWORK_ERROR,
-        mediaErrorType: Hls.ErrorTypes.MEDIA_ERROR,
-        isOnline: () => navigator.onLine !== false,
-        onFallback: reportPlaybackError,
-        addOnlineListener: listener => window.addEventListener('online', listener),
-        removeOnlineListener: listener => window.removeEventListener('online', listener),
-      });
-      hls.on(Hls.Events.ERROR, (_event, data) => hlsRecovery?.handleError(data));
-      hls.on(Hls.Events.MANIFEST_PARSED, () => {
-        handleStartupReady();
-        if (active) video.play().catch(() => {});
-      });
-      hls.loadSource(proxyUrl);
-      hls.attachMedia(video);
-    };
-
-    video.addEventListener('error', handleNativeVideoError);
-    startPlayback().catch(reportPlaybackError);
-
-    return () => {
-      active = false;
-      video.removeEventListener('error', handleNativeVideoError);
-      video.removeEventListener('loadedmetadata', handleStartupReady);
-      window.removeEventListener('online', recoverNativePlayback);
-      clearRecoveryTimers();
-      hlsRecovery?.cleanup();
-      if (hls) hls.destroy();
-      video.pause();
-      video.removeAttribute('src');
-      video.load();
-    };
-  }, [source]);
-
-  return <video ref={videoRef} controls autoPlay playsInline preload="metadata" poster={poster || undefined} />;
-}
-
 async function resolveArchivePlaybackSources(source, signal) {
-  if (isHlsSource(source)) {
-    return { sources: [{ server: 'HLS', url: source }], identifier: null, metadata: null, seasons: [], selectedEpisode: null };
-  }
   const directSource = isDirectVideoUrl(source) ? source : null;
   const identifier = getArchiveItemIdentifier(source);
   if (!identifier) {
@@ -592,15 +380,14 @@ function MoviePlayerModal({
   // legacy item or an unexpected player state must not crash the catalogue screen.
   const selectedVideoLink = videoLinks[selectedEpisodeIndex]?.url || selected?.movie_link || '';
   const archivePlayerUrl = getArchiveEmbedUrl(selectedVideoLink);
-  const downloadUrl = getDownloadUrl(selectedVideoLink, selected?.movie_name, selected?.direct_archive);
-  const downloadTarget = typeof downloadUrl === 'string' && downloadUrl.startsWith('https://archive-movie-proxy.2aliishhfaq.workers.dev/')
-    ? 'reelbox-download-target'
-    : undefined;
+  const downloadUrl = getArchiveDownloadUrl(selectedVideoLink);
+  const downloadTarget = isArchiveDownloadUrl(downloadUrl) ? 'reelbox-download-target' : undefined;
   const sources = Array.isArray(playback?.sources) ? playback.sources : [];
   const activeVideoSource = sources[playback?.index] || null;
   const seasons = Array.isArray(archiveMedia?.seasons) ? archiveMedia.seasons : [];
   const activeSeason = seasons.find(item => String(item.season) === archiveMedia.selectedSeason) || null;
   const selectedPoster = getOptimizedPosterUrl(selected?.poster, { compact: compactPosters }) || selected?.poster || undefined;
+  // Conservative startup: let the 1 MiB Worker startup block establish playback first.
 
   return <section className="player-modal" role="dialog" aria-modal="true" aria-label={selected.movie_name} onClick={event => event.stopPropagation()}>
     <div className="player-modal-top player-modal-top-clean">
@@ -620,20 +407,25 @@ function MoviePlayerModal({
       {playback.status === 'idle' || playback.status === 'resolving'
         ? <div className="player-loading" role="status"><span className="player-spinner" /><strong>Starting playback…</strong><small>Connecting to your video source. This may take a moment.</small></div>
         : activeVideoSource
-          ? isHlsSource(activeVideoSource.url)
-            ? <HlsVideoPlayer key={activeVideoSource.url} source={activeVideoSource.url} poster={selectedPoster}
-                onPlaybackError={() => setPlayback(current => ({ ...current, status: 'fallback', sources: [], index: 0 }))} />
-            : <video key={activeVideoSource.url} controls autoPlay playsInline preload="metadata" poster={selectedPoster}
+          ? <video key={activeVideoSource.url + (playback.proxyFallback ? ':direct' : ':proxy')} controls autoPlay playsInline preload="metadata" poster={selectedPoster}
                 onLoadedMetadata={event => {
                   if (playback.resumeAt > 0) {
                     event.currentTarget.currentTime = getFailoverResumeTime(playback.resumeAt, event.currentTarget.duration);
                     setPlayback(current => ({ ...current, resumeAt: 0 }));
                   }
                 }}
-                onError={event => setPlayback(current => current.index + 1 < sources.length
-                  ? { ...current, index: current.index + 1, resumeAt: getFailoverResumeTime(event.currentTarget.currentTime, event.currentTarget.duration) }
-                  : { ...current, status: 'fallback', sources: [], index: 0, resumeAt: 0 })}>
-                <source src={getArchiveStreamUrl(activeVideoSource.url)} type="video/mp4" />
+                onError={event => {
+                  const resumeAt = getFailoverResumeTime(event.currentTarget.currentTime, event.currentTarget.duration);
+                  const proxyUrl = getArchiveStreamUrl(activeVideoSource.url);
+                  if (!playback.proxyFallback && proxyUrl !== activeVideoSource.url) {
+                    setPlayback(current => ({ ...current, proxyFallback: true, resumeAt }));
+                    return;
+                  }
+                  setPlayback(current => current.index + 1 < sources.length
+                    ? { ...current, index: current.index + 1, proxyFallback: false, resumeAt }
+                    : { ...current, status: 'fallback', sources: [], index: 0, proxyFallback: false, resumeAt: 0 });
+                }}>
+                <source src={playback.proxyFallback ? activeVideoSource.url : getArchiveStreamUrl(activeVideoSource.url)} type="video/mp4" />
                 <a href={activeVideoSource.url}>Open video source</a>
               </video>
           : archivePlayerUrl
@@ -687,8 +479,17 @@ function MovieBrowser() {
   const [installHelp, setInstallHelp] = useState(false);
 
   function selectMovie(candidate) {
-    const movie = normalizeSelectedMovie(candidate);
-    if (!movie) return;
+    let movie = null;
+    try {
+      movie = normalizeSelectedMovie(candidate);
+    } catch {
+      // A stale or partially-written catalogue row must not crash the whole app.
+    }
+    if (!movie) {
+      setError('This film has an invalid or unavailable playback link');
+      return;
+    }
+    setError('');
     setSelectedEpisodeIndex(0);
     setArchiveMedia({ identifier: null, metadata: null, seasons: [], selectedSeason: '', selectedEpisodeKey: '' });
     setPlayback({ status: 'resolving', sources: [], index: 0 });
@@ -696,7 +497,7 @@ function MovieBrowser() {
   }
 
   function selectMovieEpisode(index) {
-    const links = normalizeMovieLinks(selected?.movie_links, selected?.movie_link);
+    const links = getSafeMovieLinks(selected);
     if (!Number.isInteger(index) || index < 0 || index >= links.length || index === selectedEpisodeIndex) return;
     setSelectedEpisodeIndex(index);
     setArchiveMedia({ identifier: null, metadata: null, seasons: [], selectedSeason: '', selectedEpisodeKey: '' });
@@ -834,13 +635,12 @@ function MovieBrowser() {
   useEffect(() => {
     const openPendingMovie = () => {
       const pending = window.__REELBOX_PENDING_MOVIE__;
-      if (!pending || (!movies.length && !homeShelves.length)) return;
-      const visibleMovies = [...movies, ...homeShelves.flatMap(shelf => shelf.movies)];
-      const movie = visibleMovies.find(item => String(item.id) === String(pending.id) || item.movie_link === pending.movie_link) ||
-        normalizeCatalogData({ movies: [pending] }).movies[0];
-      if (!movie) return;
+      if (!pending || typeof pending !== 'object') return;
+      // The boot screen has its own cache and can render before the React catalogue
+      // finishes loading. Do not wait for `movies`/`homeShelves`: the clicked card
+      // already contains the complete movie record needed to open the player.
       window.__REELBOX_PENDING_MOVIE__ = null;
-      selectMovie(movie);
+      selectMovie(pending);
     };
     openPendingMovie();
     window.addEventListener('reelbox:boot-movie-selected', openPendingMovie);
@@ -961,7 +761,7 @@ function MovieBrowser() {
     let active = true;
     setArchiveMedia({ identifier: null, metadata: null, seasons: [], selectedSeason: '', selectedEpisodeKey: '' });
     setPlayback({ status: 'resolving', sources: [], index: 0 });
-    const videoLinks = normalizeMovieLinks(selected.movie_links, selected.movie_link);
+    const videoLinks = getSafeMovieLinks(selected);
     const selectedVideoLink = videoLinks[selectedEpisodeIndex]?.url || selected.movie_link;
     resolveArchivePlaybackSources(selectedVideoLink, controller.signal)
       .then(media => {
@@ -1000,6 +800,8 @@ function MovieBrowser() {
               const extra = alternatives.filter(option => !retained.some(item => item.url === option.url));
               return { ...current, status: 'ready', sources: [...retained, ...extra], index: retained.length ? current.index : 0 };
             });
+          }).catch(() => {
+            // Metadata enrichment is optional; the already-open video remains playable.
           });
         }
       })
@@ -1098,7 +900,7 @@ function MovieBrowser() {
           onChangeSeason={changeSeason}
           onChangeEpisode={changeEpisode}
           compactPosters={compactPosters}
-          videoLinks={normalizeMovieLinks(selected.movie_links, selected.movie_link)}
+          videoLinks={getSafeMovieLinks(selected)}
           selectedEpisodeIndex={selectedEpisodeIndex}
           onSelectEpisode={selectMovieEpisode}
         />
