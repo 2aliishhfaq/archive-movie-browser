@@ -380,7 +380,7 @@ export function resolvePublishedMovieDownload(movie, episodeIndex = 0, requested
   const rawMovieName = typeof movie.movie_name === "string" ? movie.movie_name.trim().slice(0, 180) : "ReelBox Movie";
   const rawEpisodeName = entry && typeof entry === "object" && !Array.isArray(entry) &&
     typeof entry.title === "string" ? entry.title.trim().slice(0, 100) : "";
-  const fileStem = fileName.split("/").pop().replace(/\.(?:mp4|m4v|mpeg4)$/i, "").replace(/[._]+/g, " ").trim();
+  const fileStem = fileName.split("/").pop().replace(/(?:\.ia)?\.(?:mp4|m4v|mpeg4)$/i, "").replace(/[._]+/g, " ").trim();
   const title = requestedFileName && fileStem
     ? rawMovieName + " - " + fileStem
     : entries.length > 1 && rawEpisodeName && !/^episode\s+\d+$/i.test(rawEpisodeName)
