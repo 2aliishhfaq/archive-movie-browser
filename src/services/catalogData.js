@@ -1,6 +1,6 @@
 /** Only numeric database IDs can identify records explicitly published in the Admin dashboard. */
 export function isPublishedCatalogMovieId(value) {
-  return /^\\d{1,18}$/.test(String(value ?? ''));
+  return /^\d{1,18}$/.test(String(value ?? ''));
 }
 
 /** Normalize database catalogue JSON before it reaches React rendering. */
