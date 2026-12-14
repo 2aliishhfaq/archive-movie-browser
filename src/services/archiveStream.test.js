@@ -7,6 +7,7 @@ import {
   getArchiveStreamUrl,
   getArchiveDownloadUrl,
   getArchiveMovieDownloadUrl,
+  getArchiveMovieDirectDownloadUrl,
   isArchiveDownloadUrl,
   isFmp4FileName,
 } from './archiveStream.js';
@@ -73,10 +74,48 @@ test('rejects unsafe or malformed download URLs', () => {
 
 test('download action stays in a hidden frame instead of navigating the visible browser tab', async () => {
   const app = await readFile(new URL('../App.jsx', import.meta.url), 'utf8');
-  assert.match(app, /const downloadUrl = getArchiveMovieDownloadUrl\(selected\?\.id, selectedEpisodeIndex, activeArchiveEpisode\?\.file \|\| ''\)/);
+  assert.match(app, /const downloadUrl = getArchiveMovieDirectDownloadUrl\(selectedVideoLink, downloadFileName\)/);
   assert.match(app, /<iframe title="ReelBox download handler" name="reelbox-download-frame" hidden/);
   assert.match(app, /className="download-button" href=\{downloadUrl\} target="reelbox-download-frame" rel="noreferrer"/);
   assert.doesNotMatch(app, /className="download-button"[^>]*\sdownload(?:\s|>|=)/);
+});
+
+test('movie downloads point directly to the canonical Archive.org MP4 attachment URL', () => {
+  const result = new URL(getArchiveMovieDirectDownloadUrl(
+    'https://archive.org/details/example-film',
+    'Season 1/episode 02.ia.mp4'
+  ));
+  assert.equal(result.origin, 'https://archive.org');
+  assert.equal(result.pathname, '/download/example-film/Season%201/episode%2002.ia.mp4');
+  assert.equal(result.searchParams.get('download'), '1');
+});
+
+test('movie download can derive its MP4 filename from the published Archive download URL', () => {
+  const result = new URL(getArchiveMovieDirectDownloadUrl(
+    'https://archive.org/download/example-film/feature%20cut.mp4'
+  ));
+  assert.equal(result.origin, 'https://archive.org');
+  assert.equal(result.pathname, '/download/example-film/feature%20cut.mp4');
+  assert.equal(result.searchParams.get('download'), '1');
+});
+
+test('direct Archive download rejects unsafe hosts, path traversal, and non-MP4 files', () => {
+  for (const [source, file] of [
+    ['https://example.com/details/example', 'movie.mp4'],
+    ['http://archive.org/details/example', 'movie.mp4'],
+    ['https://archive.org.evil.test/details/example', 'movie.mp4'],
+    ['https://archive.org/details/example', '../private.mp4'],
+    ['https://archive.org/details/example', 'folder/../../private.mp4'],
+    ['https://archive.org/details/example', 'movie.mkv'],
+    ['https://archive.org/details/example', ''],
+  ]) assert.equal(getArchiveMovieDirectDownloadUrl(source, file), '');
+});
+
+test('player download link uses Archive.org directly and never targets the Worker download route', async () => {
+  const app = await readFile(new URL('../App.jsx', import.meta.url), 'utf8');
+  assert.match(app, /getArchiveMovieDirectDownloadUrl\(selectedVideoLink, downloadFileName\)/);
+  assert.match(app, /target="reelbox-download-frame"/);
+  assert.doesNotMatch(app, /getArchiveMovieDownloadUrl\(/);
 });
 
 test('legacy Archive download helper adds the origin attachment flag for compatibility', () => {

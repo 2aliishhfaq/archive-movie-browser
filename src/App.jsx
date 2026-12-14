@@ -1,5 +1,5 @@
 import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
-import { getArchiveStreamUrl, getArchiveMovieDownloadUrl } from './services/archiveStream.js';
+import { getArchiveStreamUrl, getArchiveMovieDirectDownloadUrl } from './services/archiveStream.js';
 import { normalizeSelectedMovie, getSafeMovieLinks } from './services/movieSelection.js';
 import ErrorBoundary from './components/ErrorBoundary.jsx';
 import { readLocalStorage, writeLocalStorage, removeLocalStorage } from './services/safeStorage.js';
@@ -314,7 +314,8 @@ function MoviePlayerModal({
   const activeArchiveEpisode = activeSeason?.episodes.find(item =>
     String(item.season) + ':' + item.episode === archiveMedia.selectedEpisodeKey
   ) || null;
-  const downloadUrl = getArchiveMovieDownloadUrl(selected?.id, selectedEpisodeIndex, activeArchiveEpisode?.file || '');
+  const downloadFileName = activeArchiveEpisode?.file || activeVideoSource?.fileName || getArchiveItemFileName(selectedVideoLink) || '';
+  const downloadUrl = getArchiveMovieDirectDownloadUrl(selectedVideoLink, downloadFileName);
   const selectedPoster = getOptimizedPosterUrl(selected?.poster, { compact: compactPosters }) || selected?.poster || undefined;
   const activeSourceKey = activeVideoSource
     ? activeVideoSource.url + (playback.proxyFallback ? ':direct' : ':proxy')

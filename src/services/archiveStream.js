@@ -37,6 +37,45 @@ export function getArchiveDownloadUrl(source) {
   }
 }
 
+/**
+ * Build the browser's direct Internet Archive attachment URL from a published
+ * movie's already-validated Archive source and selected MP4 filename.
+ * The browser downloads bytes from Archive.org; the Worker is not in this path.
+ */
+export function getArchiveMovieDirectDownloadUrl(source, fileName = '') {
+  if (typeof source !== 'string' || !source.trim()) return '';
+  try {
+    const origin = new URL(source);
+    const host = origin.hostname.toLowerCase();
+    if (origin.protocol !== 'https:' ||
+        (host !== 'archive.org' && !host.endsWith('.archive.org')) ||
+        origin.username || origin.password) return '';
+
+    const parts = origin.pathname.split('/').filter(Boolean);
+    if (!['download', 'details', 'embed'].includes(parts[0]) ||
+        !/^[a-zA-Z0-9._-]{1,200}$/.test(parts[1] || '')) return '';
+
+    let selectedFile = typeof fileName === 'string' && fileName ? fileName : '';
+    if (!selectedFile && parts[0] === 'download' && parts.length > 2) {
+      selectedFile = parts.slice(2).map(part => decodeURIComponent(part)).join('/');
+    }
+    if (!selectedFile || selectedFile.length > 500 ||
+        selectedFile.startsWith('/') ||
+        selectedFile.split('/').some(part => !part || part === '.' || part === '..' ||
+          part.includes(String.fromCharCode(92)) ||
+          [...part].some(character => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127)) ||
+        !/\.(?:mp4|m4v|mpeg4)$/i.test(selectedFile)) return '';
+
+    const url = new URL('https://archive.org/download/' +
+      encodeURIComponent(parts[1]) + '/' +
+      selectedFile.split('/').map(part => encodeURIComponent(part)).join('/'));
+    url.searchParams.set('download', '1');
+    return url.toString();
+  } catch {
+    return '';
+  }
+}
+
 export function isArchiveDownloadUrl(source) {
   try {
     const url = new URL(source);
