@@ -1,7 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import worker, { appLockCacheKey, catalogCacheKeys, catalogLastGoodCacheKey, catalogResilientCacheKey, catalogScope, catalogVersionCacheKeys, isPublishedCatalogPayload, readAppLockStatus, readCatalogCacheVersion, resolveCachedCatalogVersion } from './archive-movie-proxy.js';
+import worker, { appLockCacheKey, appLockStaleCacheKey, catalogCacheKeys, catalogLastGoodCacheKey, catalogResilientCacheKey, catalogScope, catalogVersionCacheKeys, isPublishedCatalogPayload, readAppLockStatus, readCatalogCacheVersion, resolveCachedCatalogVersion } from './archive-movie-proxy.js';
 
+test('last-known app lock state survives Redis/Vercel outages while preserving locked state', async () => {
+  const originalFetch = globalThis.fetch;
+  const cache = createCache();
+  const staleKey = appLockStaleCacheKey('https://worker.test/catalog');
+  try {
+    await cache.put(staleKey, Response.json({ locked: true }, { headers: { 'Cache-Control': 'public, max-age=86400' } }));
+    globalThis.fetch = async () => { throw new Error('Redis/Vercel unavailable'); };
+    assert.deepEqual(await readAppLockStatus('https://worker.test/catalog', cache), { locked: true, stale: true });
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
 test('catalogue cache keys are versioned so mutations cannot reuse previous catalogue entries', () => {
   const [oldFresh, oldStale] = catalogCacheKeys('https://worker.test/catalog?limit=24&offset=0', '12');
   const [newFresh, newStale] = catalogCacheKeys('https://worker.test/catalog?limit=24&offset=0', '13');
