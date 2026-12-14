@@ -893,7 +893,7 @@ function AppAccessGate() {
       if (inFlight) return;
       inFlight = true;
       try {
-        const response = await fetch('/api/app-lock', {
+        const response = await fetch('/api/movies?appLock=1', {
           headers: { Accept: 'application/json' },
           cache: 'no-store',
           signal: typeof AbortSignal.timeout === 'function' ? AbortSignal.timeout(3000) : undefined,
