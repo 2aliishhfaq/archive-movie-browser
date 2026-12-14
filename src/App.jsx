@@ -6,7 +6,7 @@ import { readLocalStorage, writeLocalStorage, removeLocalStorage } from './servi
 import { normalizeCatalogData, getOptimizedPosterUrl } from './services/catalogData.js';
 import { normalizeHomeCatalog } from './services/catalogShelves.js';
 import { CATALOG_EDGE_URL, MOVIE_CHANGE_KEY } from './services/catalogClient.js';
-import { buildArchivePlaybackSources, getArchiveItemFileName, getArchiveItemIdentifier, getArchiveVideoCandidates, groupArchiveSeasons, getFailoverResumeTime } from './services/archivePlayback.js';
+import { buildArchivePlaybackSources, getArchiveItemFileName, getArchiveItemIdentifier, getArchiveVideoCandidates, groupArchiveSeasons, getFailoverResumeTime, getStartupFallbackPlan } from './services/archivePlayback.js';
 
 const imageFallback = 'https://placehold.co/480x720/171717/f5f5f5?text=No+Poster';
 const INSTALL_CHECK_INTERVAL = 24 * 60 * 60 * 1000;
@@ -387,7 +387,34 @@ function MoviePlayerModal({
   const seasons = Array.isArray(archiveMedia?.seasons) ? archiveMedia.seasons : [];
   const activeSeason = seasons.find(item => String(item.season) === archiveMedia.selectedSeason) || null;
   const selectedPoster = getOptimizedPosterUrl(selected?.poster, { compact: compactPosters }) || selected?.poster || undefined;
-  // Conservative startup: let the 1 MiB Worker startup block establish playback first.
+  const activeSourceKey = activeVideoSource
+    ? activeVideoSource.url + (playback.proxyFallback ? ':direct' : ':proxy')
+    : '';
+  const [metadataLoaded, setMetadataLoaded] = useState(false);
+
+  // Do not let a stalled edge request leave the player loading forever.
+  useEffect(() => {
+    setMetadataLoaded(false);
+  }, [activeSourceKey]);
+
+  useEffect(() => {
+    if (!activeVideoSource || metadataLoaded) return undefined;
+    const timeoutMs = playback.proxyFallback ? 25_000 : 12_000;
+    const timer = window.setTimeout(() => {
+      const plan = getStartupFallbackPlan({
+        proxyAttempt: !playback.proxyFallback && getArchiveStreamUrl(activeVideoSource.url) !== activeVideoSource.url,
+        hasNextSource: playback.index + 1 < sources.length,
+      });
+      if (plan === 'direct') {
+        setPlayback(current => ({ ...current, proxyFallback: true, resumeAt: 0 }));
+      } else if (plan === 'next-source') {
+        setPlayback(current => ({ ...current, index: current.index + 1, proxyFallback: false, resumeAt: 0 }));
+      } else {
+        setPlayback(current => ({ ...current, status: 'fallback', sources: [], index: 0, proxyFallback: false, resumeAt: 0 }));
+      }
+    }, timeoutMs);
+    return () => window.clearTimeout(timer);
+  }, [activeSourceKey, activeVideoSource, metadataLoaded, playback.index, playback.proxyFallback, sources.length]);
 
   return <section className="player-modal" role="dialog" aria-modal="true" aria-label={selected.movie_name} onClick={event => event.stopPropagation()}>
     <div className="player-modal-top player-modal-top-clean">
@@ -409,6 +436,7 @@ function MoviePlayerModal({
         : activeVideoSource
           ? <video key={activeVideoSource.url + (playback.proxyFallback ? ':direct' : ':proxy')} controls autoPlay playsInline preload="metadata" poster={selectedPoster}
                 onLoadedMetadata={event => {
+                  setMetadataLoaded(true);
                   if (playback.resumeAt > 0) {
                     event.currentTarget.currentTime = getFailoverResumeTime(playback.resumeAt, event.currentTarget.duration);
                     setPlayback(current => ({ ...current, resumeAt: 0 }));
