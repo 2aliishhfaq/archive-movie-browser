@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import worker from './archive-movie-proxy.js';
+import worker, { resolvePublishedMovieDownload } from './archive-movie-proxy.js';
 
 const FIRST_CHUNK = 1 * 1024 * 1024;
 const CHUNK = 8 * 1024 * 1024;
@@ -317,4 +317,181 @@ test('disables the legacy HLS endpoint for the MP4-only playback architecture', 
   const response = await worker.fetch(new Request('https://archive-movie-proxy.2aliishhfaq.workers.dev/hls?url=' + encodeURIComponent(ARCHIVE_URL)), {}, {});
   assert.equal(response.status, 410);
   assert.match((await response.json()).error, /MP4 directly/);
+});
+
+
+const publishedMovieFixture = {
+  id: 59,
+  movie_name: 'Feature Film',
+  movie_link: 'https://archive.org/download/feature-film/feature.mp4',
+  movie_links: [
+    { title: 'Episode 1', url: 'https://archive.org/download/feature-film/episode-1.mp4' },
+    { title: 'Episode 2', url: 'https://archive.org/download/feature-film/episode-2.ia.mp4' }
+  ]
+};
+
+test('resolves a selected MP4 only from a published movie database record', () => {
+  const selected = resolvePublishedMovieDownload(publishedMovieFixture, 1);
+  assert.equal(selected.target.hostname, 'archive.org');
+  assert.equal(selected.target.pathname, '/download/feature-film/episode-2.ia.mp4');
+  assert.equal(selected.target.searchParams.get('download'), '1');
+  assert.equal(selected.title, 'Feature Film - Episode 2');
+  assert.equal(selected.target.toString().includes('private-download'), false);
+});
+
+test('rejects invalid ids, episode indexes, off-Archive hosts and non-MP4 download files', () => {
+  assert.equal(resolvePublishedMovieDownload({ ...publishedMovieFixture, id: 'archive-59' }, 0), null);
+  assert.equal(resolvePublishedMovieDownload(publishedMovieFixture, 40), null);
+  assert.equal(resolvePublishedMovieDownload(publishedMovieFixture, 2), null);
+  assert.equal(resolvePublishedMovieDownload({
+    ...publishedMovieFixture,
+    movie_links: [{ url: 'https://archive.org.evil.test/download/feature-film/movie.mp4' }]
+  }, 0), null);
+  assert.equal(resolvePublishedMovieDownload({
+    ...publishedMovieFixture,
+    movie_links: [{ url: 'https://archive.org/download/feature-film/movie.mkv' }]
+  }, 0), null);
+  assert.equal(resolvePublishedMovieDownload({
+    ...publishedMovieFixture,
+    movie_links: [{ url: 'https://archive.org/details/feature-film' }]
+  }, 0), null);
+});
+
+test('private download route streams an attachment using only movie id and episode index in the browser URL', async () => {
+  const originalFetch = globalThis.fetch;
+  const originalCaches = globalThis.caches;
+  const archiveCalls = [];
+  const catalogueCalls = [];
+  const source = publishedMovieFixture.movie_links[1].url;
+  globalThis.caches = { default: {
+    async match() { return undefined; },
+    async put() {}
+  } };
+  globalThis.fetch = async (input, init = {}) => {
+    const target = new URL(String(input));
+    if (target.hostname === 'reelboxe.vercel.app' && target.pathname === '/api/movies' &&
+        target.searchParams.get('appLock') === '1') return Response.json({ locked: false });
+    if (target.hostname === 'reelboxe.vercel.app' && target.pathname === '/api/movies' &&
+        target.searchParams.get('id') === '59') {
+      catalogueCalls.push(target.toString());
+      return Response.json({ movie: publishedMovieFixture });
+    }
+    if (target.hostname === 'archive.org') {
+      archiveCalls.push({ url: target.toString(), method: init.method, range: new Headers(init.headers || {}).get('Range') });
+      return new Response(new Uint8Array([1, 2, 3, 4]), {
+        status: 200,
+        headers: {
+          'Content-Type': 'video/mp4',
+          'Content-Length': '4',
+          'Accept-Ranges': 'bytes'
+        }
+      });
+    }
+    throw new Error('Unexpected upstream request: ' + target.toString());
+  };
+
+  try {
+    const browserUrl = 'https://archive-movie-proxy.2aliishhfaq.workers.dev/download?id=59&episode=1';
+    const response = await worker.fetch(new Request(browserUrl), {}, { waitUntil() {} });
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get('Content-Disposition'), /attachment;/);
+    assert.match(response.headers.get('Content-Disposition'), /Feature Film - Episode 2\.mp4/);
+    assert.equal(response.headers.get('Content-Type'), 'video/mp4');
+    assert.equal(response.headers.get('Cache-Control'), 'private, no-store');
+    assert.equal(response.headers.get('X-Download-Proxy'), 'ReelBox');
+    assert.equal(response.headers.get('Location'), null);
+    assert.equal(catalogueCalls.length, 1);
+    assert.equal(new URL(catalogueCalls[0]).searchParams.get('id'), '59');
+    assert.equal(archiveCalls.length, 1);
+    assert.equal(archiveCalls[0].url, 'https://archive.org/download/feature-film/episode-2.ia.mp4?download=1');
+    assert.equal(browserUrl.includes('archive.org/download'), false);
+    assert.equal(JSON.stringify(await response.arrayBuffer()).includes('archive.org'), false);
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalCaches === undefined) delete globalThis.caches;
+    else globalThis.caches = originalCaches;
+  }
+});
+
+test('private download route returns an attachment response without buffering full MP4 data', async () => {
+  const originalFetch = globalThis.fetch;
+  const originalCaches = globalThis.caches;
+  const largeTotal = 80 * 1024 * 1024;
+  let archiveCalls = 0;
+  globalThis.caches = { default: { async match() { return undefined; }, async put() {} } };
+  globalThis.fetch = async (input, init = {}) => {
+    const target = new URL(String(input));
+    if (target.pathname === '/api/movies' && target.searchParams.get('appLock') === '1') return Response.json({ locked: false });
+    if (target.pathname === '/api/movies' && target.searchParams.get('id') === '59') return Response.json({
+      movie: { id: 59, movie_name: 'Feature Film', movie_link: publishedMovieFixture.movie_link, movie_links: [publishedMovieFixture.movie_link] }
+    });
+    if (target.hostname === 'archive.org') {
+      archiveCalls += 1;
+      assert.equal(init.method, 'GET');
+      return new Response(new ReadableStream({
+        start(controller) { controller.enqueue(new Uint8Array(1024)); }
+      }), { status: 200, headers: { 'Content-Type': 'video/mp4', 'Content-Length': String(largeTotal) } });
+    }
+    throw new Error('Unexpected request');
+  };
+  try {
+    const response = await worker.fetch(new Request('https://archive-movie-proxy.2aliishhfaq.workers.dev/download?id=59&episode=0'), {}, { waitUntil() {} });
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('Content-Length'), String(largeTotal));
+    assert.equal(archiveCalls, 1);
+    const reader = response.body.getReader();
+    const first = await reader.read();
+    assert.equal(first.value.byteLength, 1024);
+    await reader.cancel();
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalCaches === undefined) delete globalThis.caches;
+    else globalThis.caches = originalCaches;
+  }
+});
+
+test('locked ReelBox rejects private downloads before looking up any movie or Archive source', async () => {
+  const originalFetch = globalThis.fetch;
+  const originalCaches = globalThis.caches;
+  const calls = [];
+  globalThis.caches = { default: { async match() { return undefined; }, async put() {} } };
+  globalThis.fetch = async input => {
+    const target = new URL(String(input));
+    calls.push(target.toString());
+    if (target.searchParams.get('appLock') === '1') return Response.json({ locked: true });
+    throw new Error('Catalogue/Archive lookup must not run while locked');
+  };
+  try {
+    const response = await worker.fetch(new Request('https://archive-movie-proxy.2aliishhfaq.workers.dev/download?id=59&episode=0'), {}, { waitUntil() {} });
+    assert.equal(response.status, 423);
+    assert.equal(calls.length, 1);
+    assert.equal(new URL(calls[0]).searchParams.get('appLock'), '1');
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalCaches === undefined) delete globalThis.caches;
+    else globalThis.caches = originalCaches;
+  }
+});
+
+test('private download route rejects unlisted movie ids without reaching Archive.org', async () => {
+  const originalFetch = globalThis.fetch;
+  const originalCaches = globalThis.caches;
+  let archiveCalls = 0;
+  globalThis.caches = { default: { async match() { return undefined; }, async put() {} } };
+  globalThis.fetch = async input => {
+    const target = new URL(String(input));
+    if (target.searchParams.get('appLock') === '1') return Response.json({ locked: false });
+    if (target.searchParams.get('id') === '987654') return Response.json({ movie: null });
+    if (target.hostname === 'archive.org') archiveCalls += 1;
+    throw new Error('Unexpected request');
+  };
+  try {
+    const response = await worker.fetch(new Request('https://archive-movie-proxy.2aliishhfaq.workers.dev/download?id=987654&episode=0'), {}, { waitUntil() {} });
+    assert.equal(response.status, 404);
+    assert.equal(archiveCalls, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalCaches === undefined) delete globalThis.caches;
+    else globalThis.caches = originalCaches;
+  }
 });
