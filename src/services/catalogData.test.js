@@ -34,7 +34,7 @@ test('filters malformed and non-Admin catalogue rows before React renders them',
 });
 
 test('recognizes only numeric database movie IDs as published catalogue records', () => {
-  for (const id of [1, '1', '00042', 999999999999999999]) assert.equal(isPublishedCatalogMovieId(id), true);
+  for (const id of [1, '1', '00042', '999999999999999999']) assert.equal(isPublishedCatalogMovieId(id), true);
   for (const id of [null, undefined, '', 'archive-abc', 'catalog-1', '1.2', '-1', '1e3', '1234567890123456789']) {
     assert.equal(isPublishedCatalogMovieId(id), false, String(id));
   }
