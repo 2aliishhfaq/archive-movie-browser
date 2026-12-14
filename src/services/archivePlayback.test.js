@@ -8,6 +8,7 @@ import {
   isFastStartArchiveFileName,
   getArchiveVideoCandidates,
   getFailoverResumeTime,
+  getStartupFallbackPlan,
   groupArchiveSeasons,
 } from './archivePlayback.js';
 
@@ -89,4 +90,18 @@ test('prefers the best derivative when Archive has duplicate files for one episo
     { name: 'S01E01.ia.mp4', format: 'MPEG4', source: 'derivative', size: '5000' },
   ]);
   assert.equal(seasons[0].episodes[0].file, 'S01E01.ia.mp4');
+});
+
+
+test('startup watchdog bypasses a stalled Worker proxy before trying another source', () => {
+  assert.equal(getStartupFallbackPlan({ proxyAttempt: true, hasNextSource: true }), 'direct');
+  assert.equal(getStartupFallbackPlan({ proxyAttempt: true, hasNextSource: false }), 'direct');
+});
+
+test('startup watchdog advances to another Archive source after direct startup stalls', () => {
+  assert.equal(getStartupFallbackPlan({ proxyAttempt: false, hasNextSource: true }), 'next-source');
+});
+
+test('startup watchdog falls back to the Archive embed when every MP4 source stalls', () => {
+  assert.equal(getStartupFallbackPlan({ proxyAttempt: false, hasNextSource: false }), 'archive-embed');
 });

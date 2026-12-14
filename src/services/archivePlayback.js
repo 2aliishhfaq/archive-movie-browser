@@ -173,3 +173,14 @@ export function groupArchiveSeasons(files = []) {
       episodes: seasonEpisodes.sort((left, right) => left.episode - right.episode || left.file.localeCompare(right.file)),
     }));
 }
+
+
+/**
+ * Startup watchdog policy: bypass a stalled edge proxy, then try another Archive
+ * storage source, and finally let the caller use the Archive.org embedded player.
+ */
+export function getStartupFallbackPlan({ proxyAttempt = false, hasNextSource = false } = {}) {
+  if (proxyAttempt) return 'direct';
+  if (hasNextSource) return 'next-source';
+  return 'archive-embed';
+}
