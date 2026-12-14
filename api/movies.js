@@ -1,4 +1,5 @@
 import { neon } from '@neondatabase/serverless';
+import { getAppLockState } from './_app-lock.js';
 import { timingSafeEqual } from 'node:crypto';
 import { groupCatalogRowsIntoShelves } from '../src/services/catalogShelves.js';
 import { normalizeMovieLinks } from '../src/services/movieLinks.js';
@@ -266,7 +267,18 @@ export default async function handler(req, res) {
     res.setHeader('Allow', 'GET, POST, PUT, DELETE');
     return json(res, 405, { error: 'Method not allowed' });
   }
-  if (method !== 'GET' && !isAdmin(req)) return json(res, 401, { error: 'Admin authorization required' });
+  const authorizedAdmin = isAdmin(req);
+  if (method !== 'GET' && !authorizedAdmin) return json(res, 401, { error: 'Admin authorization required' });
+  const authorizedAdminView = method === 'GET' && req.query?.admin === '1' && authorizedAdmin;
+  if (!authorizedAdminView) {
+    try {
+      const appLock = await getAppLockState();
+      if (appLock.locked) return json(res, 423, { error: 'ReelBox is locked. Sign in through the Admin Dashboard.' });
+    } catch (error) {
+      console.error('app-lock-check-failed', error.message);
+      return json(res, 503, { error: 'App access verification is temporarily unavailable.' }, { 'Retry-After': '5' });
+    }
+  }
   // The edge checks one small generation per view; admin writes rotate only affected scopes.
   if (method === 'GET' && req.query?.cacheVersion === '1') {
     const requestedScope = String(req.query?.scope || 'home');
