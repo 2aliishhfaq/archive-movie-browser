@@ -1,5 +1,5 @@
 import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
-import { getArchiveStreamUrl, getArchiveDownloadUrl } from './services/archiveStream.js';
+import { getArchiveStreamUrl, getArchiveMovieDownloadUrl } from './services/archiveStream.js';
 import { normalizeSelectedMovie, getSafeMovieLinks } from './services/movieSelection.js';
 import ErrorBoundary from './components/ErrorBoundary.jsx';
 import { readLocalStorage, writeLocalStorage, removeLocalStorage } from './services/safeStorage.js';
@@ -307,7 +307,7 @@ function MoviePlayerModal({
   // legacy item or an unexpected player state must not crash the catalogue screen.
   const selectedVideoLink = videoLinks[selectedEpisodeIndex]?.url || selected?.movie_link || '';
   const archivePlayerUrl = getArchiveEmbedUrl(selectedVideoLink);
-  const downloadUrl = getArchiveDownloadUrl(selectedVideoLink);
+  const downloadUrl = getArchiveMovieDownloadUrl(selected?.id, selectedEpisodeIndex);
   const sources = Array.isArray(playback?.sources) ? playback.sources : [];
   const activeVideoSource = sources[playback?.index] || null;
   const seasons = Array.isArray(archiveMedia?.seasons) ? archiveMedia.seasons : [];
