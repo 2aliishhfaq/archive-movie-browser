@@ -5,7 +5,6 @@ import ErrorBoundary from './components/ErrorBoundary.jsx';
 import { readLocalStorage, writeLocalStorage, removeLocalStorage } from './services/safeStorage.js';
 import { normalizeCatalogData, getOptimizedPosterUrl } from './services/catalogData.js';
 import { normalizeHomeCatalog } from './services/catalogShelves.js';
-import { getArchiveCatalogFallbackBlockReason } from './services/catalogFallback.js';
 import { CATALOG_EDGE_URL, MOVIE_CHANGE_KEY } from './services/catalogClient.js';
 import { buildArchivePlaybackSources, getArchiveItemFileName, getArchiveItemIdentifier, getArchiveVideoCandidates, groupArchiveSeasons, getFailoverResumeTime, getStartupFallbackPlan } from './services/archivePlayback.js';
 
@@ -54,11 +53,6 @@ function getArchiveEmbedUrl(source) {
     embed.searchParams.set('autoplay', '1');
     return embed.toString();
   } catch { return null; }
-}
-
-function makeArchiveDownloadUrl(identifier, filename) {
-  return 'https://archive.org/download/' + encodeURIComponent(identifier) + '/' +
-    filename.split('/').map(encodeURIComponent).join('/');
 }
 
 const VIDEO_MIME_TYPES = {
@@ -154,74 +148,6 @@ async function resolveArchivePlaybackSources(source, signal) {
   }
 }
 
-async function fetchArchiveCatalog(searchParams, signal) {
-  const categoryFallbackBlockReason = getArchiveCatalogFallbackBlockReason(searchParams);
-  if (categoryFallbackBlockReason) throw new Error(categoryFallbackBlockReason);
-
-  if (searchParams.get('categories') === '1') {
-    return { data: { categories: ['Archive.org'] } };
-  }
-
-  const limit = Math.min(24, Math.max(1, Number.parseInt(searchParams.get('limit') || '24', 10) || 24));
-  const offset = Math.max(0, Number.parseInt(searchParams.get('offset') || '0', 10) || 0);
-  const query = String(searchParams.get('q') || '').trim().slice(0, 100)
-    .replace(/["\\[\\]{}:*]/g, ' ')
-    .replace(/\\s+/g, ' ')
-    .trim();
-
-  const searchUrl = new URL('https://archive.org/advancedsearch.php');
-  searchUrl.searchParams.set('q', query ? 'mediatype:movies AND (' + query + ')' : 'mediatype:movies');
-  searchUrl.searchParams.append('fl[]', 'identifier');
-  searchUrl.searchParams.append('fl[]', 'title');
-  searchUrl.searchParams.set('rows', String(limit));
-  searchUrl.searchParams.set('page', String(Math.floor(offset / limit) + 1));
-  searchUrl.searchParams.set('output', 'json');
-  searchUrl.searchParams.append('sort[]', 'downloads desc');
-
-  const searchResponse = await fetch(searchUrl.toString(), { headers: { Accept: 'application/json' }, signal: requestSignal(signal, 9000) });
-  if (!searchResponse.ok) throw new Error('Archive.org search unavailable');
-  const searchData = await searchResponse.json();
-  const docs = searchData?.response?.docs || [];
-  const movies = [];
-
-  // Resolve exact playback files for only the first four results. Remaining cards use
-  // Archive.org's own details player, limiting metadata calls during provider outages.
-  for (let index = 0; index < docs.length; index += 4) {
-    const batch = await Promise.all(docs.slice(index, index + 4).map(async (doc, batchIndex) => {
-      const identifier = String(doc.identifier || '').trim();
-      if (!/^[a-zA-Z0-9._-]{1,200}$/.test(identifier)) return null;
-      let movieLink = 'https://archive.org/details/' + encodeURIComponent(identifier);
-      if (index + batchIndex < 4) {
-        try {
-          const metadataResponse = await fetch('https://archive.org/metadata/' + encodeURIComponent(identifier), {
-            headers: { Accept: 'application/json' },
-            signal: requestSignal(signal, 6000),
-          });
-          if (metadataResponse.ok) {
-            const metadataData = await metadataResponse.json();
-            const file = getArchiveVideoCandidates(metadataData.files)[0] || null;
-            if (file) movieLink = makeArchiveDownloadUrl(identifier, file.name);
-          }
-        } catch (error) {
-          if (signal?.aborted) throw error;
-          /* Details embed remains playable if file metadata is unavailable. */
-        }
-      }
-      return {
-        id: 'archive-' + identifier,
-        movie_name: String(doc.title || identifier).trim().slice(0, 240),
-        category: 'Archive.org',
-        poster: 'https://archive.org/services/img/' + encodeURIComponent(identifier),
-        movie_link: movieLink,
-        direct_archive: movieLink.includes('/details/'),
-      };
-    }));
-    movies.push(...batch.filter(Boolean));
-  }
-
-  return { data: { movies, total: Number(searchData?.response?.numFound || movies.length), limit, offset } };
-}
-
 function readHomeCatalogSnapshot() {
   let payload = null;
   try {
@@ -229,7 +155,7 @@ function readHomeCatalogSnapshot() {
   } catch { /* The browser bootstrap is an optional speed-up. */ }
   if (!payload) {
     try {
-      const cached = readLocalStorage('reelbox-home-shelves-v1');
+      const cached = readLocalStorage('reelbox-home-shelves-v2');
       payload = cached ? JSON.parse(cached) : null;
     } catch { payload = null; }
   }
@@ -286,7 +212,7 @@ async function fetchCatalogData(searchParams, signal) {
       }
     } catch (error) {
       if (signal?.aborted) throw error;
-      /* Cloudflare quota/network failures fall through to Vercel, then Archive.org. */
+      /* Catalogue listings may only come from the published database API. */
     }
   }
 
@@ -303,13 +229,10 @@ async function fetchCatalogData(searchParams, signal) {
     }
   } catch (error) {
     if (signal?.aborted) throw error;
-    /* Vercel Hobby limits/outages fall through to Archive.org. */
+    /* Do not substitute public Archive.org search results for the Admin-published catalogue. */
   }
 
-  const fallback = await fetchArchiveCatalog(params, signal);
-  return isHome
-    ? { data: normalizeHomeCatalog(fallback.data), grouped: true }
-    : { data: normalizeCatalogData(fallback.data), grouped: false };
+  throw new Error('The published movie catalogue is temporarily unavailable. Please try again shortly.');
 }
 
 function CategoryShelf({ shelf, shelfIndex, eagerPosterCount, compactPosters, onMovieClick, onViewAll }) {
