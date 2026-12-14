@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { normalizeCatalogData, getOptimizedPosterUrl } from './catalogData.js';
+import { normalizeCatalogData, getOptimizedPosterUrl, isPublishedCatalogMovieId } from './catalogData.js';
 
 test('normalizes a valid catalogue without changing supported fields', () => {
   const data = normalizeCatalogData({ total: 40, movies: [{
@@ -14,21 +14,30 @@ test('normalizes a valid catalogue without changing supported fields', () => {
   });
 });
 
-test('filters malformed rows before React maps over the catalogue', () => {
+test('filters malformed and non-Admin catalogue rows before React renders them', () => {
   const data = normalizeCatalogData({ movies: [
     null,
     'not a movie',
     [],
-    { movie_name: { text: 'bad React child' }, movie_link: 'https://archive.org/download/id/a.mp4' },
-    { movie_name: 'Missing link' },
-    { movie_name: 'Valid title', movie_link: 'https://archive.org/download/id/b.mp4', category: {}, poster: 9 },
+    { id: 'archive-unapproved', movie_name: 'Public Archive result', movie_link: 'https://archive.org/details/public' },
+    { movie_name: 'Missing database ID', movie_link: 'https://archive.org/download/id/missing.mp4' },
+    { id: 18, movie_name: { text: 'bad React child' }, movie_link: 'https://archive.org/download/id/a.mp4' },
+    { id: '19', movie_name: 'Missing link' },
+    { id: '20', movie_name: 'Admin-published title', movie_link: 'https://archive.org/download/id/b.mp4', category: {}, poster: 9 },
   ] });
   assert.equal(data.movies.length, 1);
-  assert.equal(data.movies[0].movie_name, 'Valid title');
+  assert.equal(data.movies[0].id, '20');
+  assert.equal(data.movies[0].movie_name, 'Admin-published title');
   assert.equal(data.movies[0].category, '');
   assert.equal(data.movies[0].poster, null);
-  assert.match(data.movies[0].id, /^catalog-/);
   assert.equal(data.total, 1);
+});
+
+test('recognizes only numeric database movie IDs as published catalogue records', () => {
+  for (const id of [1, '1', '00042', 999999999999999999]) assert.equal(isPublishedCatalogMovieId(id), true);
+  for (const id of [null, undefined, '', 'archive-abc', 'catalog-1', '1.2', '-1', '1e3', '1234567890123456789']) {
+    assert.equal(isPublishedCatalogMovieId(id), false, String(id));
+  }
 });
 
 test('non-array catalogue payloads safely become an empty catalogue', () => {
@@ -39,7 +48,7 @@ test('non-array catalogue payloads safely become an empty catalogue', () => {
 });
 
 test('Vercel fallback rows can be marked as direct Archive sources', () => {
-  const data = normalizeCatalogData({ movies: [{ movie_name: 'Film', movie_link: 'https://archive.org/details/id' }] }, { forceDirectArchive: true });
+  const data = normalizeCatalogData({ movies: [{ id: 99, movie_name: 'Film', movie_link: 'https://archive.org/details/id' }] }, { forceDirectArchive: true });
   assert.equal(data.movies[0].direct_archive, true);
 });
 
