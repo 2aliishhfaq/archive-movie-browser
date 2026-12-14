@@ -1,10 +1,25 @@
+export const ARCHIVE_STREAM_PROXY = 'https://archive-movie-proxy.2aliishhfaq.workers.dev';
+export const FMP4_RANGE_CHUNK_BYTES = 8 * 1024 * 1024;
+
+const ARCHIVE_HOST = host => host === 'archive.org' || host.endsWith('.archive.org');
+const FMP4_EXTENSION = /\.(?:mp4|m4v|mpeg4)$/i;
+
 /**
- * Keep Archive.org media URLs direct. Native browser playback already performs
- * HTTP byte-range requests and adapts its own buffer without a Worker or MSE
- * fetch pipeline. These helpers only tune safe browser hints around that path.
+ * Route Archive.org MP4 files through the existing range-aware edge proxy.
+ * The Worker serves a 1 MiB startup block, then aligned 8 MiB cached blocks.
+ * If the Worker is unavailable, the player retries the same Archive URL directly.
  */
 export function getArchiveStreamUrl(source) {
-  return typeof source === 'string' ? source : '';
+  try {
+    const target = new URL(source);
+    if (target.protocol !== 'https:' || !ARCHIVE_HOST(target.hostname.toLowerCase())) return source;
+    if (!FMP4_EXTENSION.test(target.pathname)) return source;
+    const proxy = new URL('/stream', ARCHIVE_STREAM_PROXY);
+    proxy.searchParams.set('url', target.toString());
+    return proxy.toString();
+  } catch {
+    return source;
+  }
 }
 
 export function getArchiveDownloadUrl(source) {
@@ -33,49 +48,5 @@ export function isArchiveDownloadUrl(source) {
 }
 
 export function isFmp4FileName(name) {
-  if (typeof name !== 'string') return false;
-  const filename = name.split(/[?#]/, 1)[0];
-  const extension = filename.slice(filename.lastIndexOf('.') + 1).toLowerCase();
-  return ['mp4', 'm4v', 'mpeg4'].includes(extension);
-}
-
-/**
- * Let the browser choose its native MP4 range/buffer strategy. Only request
- * eager preload on a confidently fast connection; constrained or unknown
- * connections fetch metadata first to avoid wasting mobile data and memory.
- */
-export function getAdaptivePlaybackProfile(connection) {
-  if (!connection || typeof connection !== 'object') {
-    return { preload: 'metadata', network: 'unknown', eager: false };
-  }
-
-  const type = String(connection.effectiveType || '').toLowerCase();
-  const saveData = connection.saveData === true;
-  const downlink = Number(connection.downlink);
-  const rtt = Number(connection.rtt);
-  const constrained = saveData || ['slow-2g', '2g', '3g'].includes(type) ||
-    (Number.isFinite(downlink) && downlink > 0 && downlink < 2) ||
-    (Number.isFinite(rtt) && rtt > 600);
-
-  if (constrained) return { preload: 'metadata', network: 'constrained', eager: false };
-
-  const fast = type === '4g' &&
-    (!Number.isFinite(downlink) || downlink >= 4) &&
-    (!Number.isFinite(rtt) || rtt <= 300);
-
-  return fast
-    ? { preload: 'auto', network: 'fast', eager: true }
-    : { preload: 'metadata', network: 'normal', eager: false };
-}
-
-/** Restrict speculative connection hints to Archive.org and its storage hosts. */
-export function getArchivePreconnectOrigin(source) {
-  try {
-    const url = new URL(source);
-    const host = url.hostname.toLowerCase();
-    if (url.protocol !== 'https:' || (host !== 'archive.org' && !host.endsWith('.archive.org'))) return '';
-    return url.origin;
-  } catch {
-    return '';
-  }
+  return typeof name === 'string' && FMP4_EXTENSION.test(name);
 }
