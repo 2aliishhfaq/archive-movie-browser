@@ -33,6 +33,10 @@ function setup({ ignoreRange = false, failFirstBlock = false, failCachePutStart 
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async (input, init = {}) => {
     const requestUrl = String(input);
+    const parsedUrl = new URL(requestUrl);
+    if (parsedUrl.hostname === 'reelboxe.vercel.app' && parsedUrl.pathname === '/api/app-lock') {
+      return Response.json({ locked: false });
+    }
     const headers = new Headers(init.headers || {});
     const rangeHeader = headers.get('Range');
     upstreamCalls.push({ url: requestUrl, method: init.method || 'GET', range: rangeHeader });
