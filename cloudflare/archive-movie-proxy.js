@@ -14,6 +14,7 @@ const APP_LOCK_CACHE_TTL = 1; // Propagate lock changes within one second withou
 const CATALOG_VERSION_TTL = 15;
 const CATALOG_VERSION_STALE_TTL = 86_400; // Bound outage-time use of an old version pointer to 24 hours.
 const CATALOG_TTL = 86_400; // Fresh catalogue response.
+const CATALOG_RESILIENT_TTL = 60; // Short edge shield when Redis cache generations are unavailable.
 const CATALOG_STALE_TTL = 604_800; // Retain a separate 7-day outage snapshot.
 const CATALOG_LAST_GOOD_TTL = 2_592_000; // Keep the stable recovery snapshot for up to 30 days.
 
@@ -119,6 +120,14 @@ export function catalogLastGoodCacheKey(requestUrl, scope = "home") {
   return new Request(lastGood.toString());
 }
 
+export function catalogResilientCacheKey(requestUrl, scope = "home") {
+  const request = new URL(requestUrl);
+  const fresh = new URL(request.origin);
+  fresh.pathname = "/__edge_cache/v8/catalog-resilient/" + encodeURIComponent(scope) + "/fresh";
+  fresh.search = request.search;
+  return new Request(fresh.toString());
+}
+
 function isPublishedMovieRecord(movie) {
   const id = String(movie?.id ?? "");
   const link = typeof movie?.movie_link === "string" ? movie.movie_link.trim() : "";
@@ -173,6 +182,28 @@ async function cacheCatalogResponse(cache, freshKey, staleKey, lastGoodKey, body
   if (ctx?.waitUntil) ctx.waitUntil(writes);
   else await writes;
   return withHeaders(freshResponse, { "X-Cache": "EDGE-MISS", "Cache-Control": "no-store" });
+}
+
+async function cacheResilientCatalogResponse(cache, freshKey, lastGoodKey, body, ctx) {
+  const headers = new Headers({
+    ...cors,
+    "Content-Type": "application/json; charset=utf-8",
+    "X-Content-Type-Options": "nosniff",
+    "Cache-Control": "public, max-age=" + CATALOG_RESILIENT_TTL,
+    "X-Data-Source": "database"
+  });
+  const fresh = new Response(body, { status: 200, headers });
+  const lastGood = new Response(body, { status: 200, headers: new Headers({
+    ...cors,
+    "Content-Type": "application/json; charset=utf-8",
+    "X-Content-Type-Options": "nosniff",
+    "Cache-Control": "public, max-age=" + CATALOG_LAST_GOOD_TTL,
+    "X-Data-Source": "database"
+  }) });
+  const writes = Promise.all([cache.put(freshKey, fresh), cache.put(lastGoodKey, lastGood)]).catch(() => {});
+  if (ctx?.waitUntil) ctx.waitUntil(writes);
+  else await writes;
+  return withHeaders(fresh, { "X-Cache": "EDGE-RESILIENT-MISS", "Cache-Control": "no-store" });
 }
 
 export async function readCatalogCacheVersion(scope = "home", requestUrl = "https://worker.invalid/catalog") {
@@ -241,7 +272,15 @@ async function handleCatalog(request, ctx) {
   const version = await resolveCachedCatalogVersion(url, cache, ctx);
   const cacheEnabled = Boolean(version);
   const [freshKey, staleKey] = cacheEnabled ? catalogCacheKeys(url, version, scope) : [null, null];
-  const lastGoodKey = cacheEnabled ? catalogLastGoodCacheKey(url, scope) : null;
+  const lastGoodKey = catalogLastGoodCacheKey(url, scope);
+  const resilientFreshKey = catalogResilientCacheKey(url, scope);
+
+  if (!cacheEnabled) {
+    try {
+      const resilientFresh = await cache.match(resilientFreshKey);
+      if (resilientFresh) return withHeaders(resilientFresh, { "X-Cache": "EDGE-RESILIENT-HIT", "Cache-Control": "no-store" });
+    } catch { /* Continue to the canonical database origin and last-good snapshot. */ }
+  }
 
   if (cacheEnabled) {
     try {
@@ -270,7 +309,7 @@ async function handleCatalog(request, ctx) {
         const source = "database";
         const response = cacheEnabled
           ? await cacheCatalogResponse(cache, freshKey, staleKey, lastGoodKey, JSON.stringify(parsed), source, ctx)
-          : withHeaders(new Response(JSON.stringify(parsed), { status: 200, headers: { ...cors, "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" } }), { "X-Cache": "BYPASS-NO-VERSION" });
+          : await cacheResilientCatalogResponse(cache, resilientFreshKey, lastGoodKey, JSON.stringify(parsed), ctx);
         const headers = new Headers(response.headers);
         const originCache = origin.headers.get("X-Cache");
         if (originCache) headers.set("X-Origin-Cache", originCache);
@@ -282,12 +321,10 @@ async function handleCatalog(request, ctx) {
 
   if (stale) return withHeaders(stale, { "X-Cache": "EDGE-STALE", "Warning": '110 - "Response is stale"', "Cache-Control": "no-store" });
 
-  if (cacheEnabled) {
-    try {
-      const lastGood = await cache.match(lastGoodKey);
-      if (lastGood) return withHeaders(lastGood, { "X-Cache": "EDGE-LAST-GOOD", "Warning": '110 - "Serving previous database catalogue snapshot"', "Cache-Control": "no-store" });
-    } catch { /* Fail closed rather than searching public Archive.org listings. */ }
-  }
+  try {
+    const lastGood = await cache.match(lastGoodKey);
+    if (lastGood) return withHeaders(lastGood, { "X-Cache": "EDGE-LAST-GOOD", "Warning": '110 - "Serving previous database catalogue snapshot"', "Cache-Control": "no-store" });
+  } catch { /* Fail closed rather than searching public Archive.org listings. */ }
 
   // Archive.org is a video-file origin, not a public catalogue source. When the
   // Admin-published database cannot answer, return an empty service error instead.
