@@ -336,6 +336,9 @@ test('resolves a selected MP4 only from a published movie database record', () =
   assert.equal(selected.target.pathname, '/download/feature-film/episode-2.ia.mp4');
   assert.equal(selected.target.searchParams.get('download'), '1');
   assert.equal(selected.title, 'Feature Film - Episode 2');
+  const chosenArchiveEpisode = resolvePublishedMovieDownload(publishedMovieFixture, 0, 'Season 1/episode 03.ia.mp4');
+  assert.equal(chosenArchiveEpisode.target.pathname, '/download/feature-film/Season%201/episode%2003.ia.mp4');
+  assert.equal(chosenArchiveEpisode.title, 'Feature Film - episode 03');
   assert.equal(selected.target.toString().includes('private-download'), false);
 });
 
@@ -405,7 +408,8 @@ test('private download route streams an attachment using only movie id and episo
     assert.equal(archiveCalls.length, 1);
     assert.equal(archiveCalls[0].url, 'https://archive.org/download/feature-film/episode-2.ia.mp4?download=1');
     assert.equal(browserUrl.includes('archive.org/download'), false);
-    assert.equal(JSON.stringify(await response.arrayBuffer()).includes('archive.org'), false);
+    const downloadedBytes = new Uint8Array(await response.arrayBuffer());
+    assert.deepEqual(Array.from(downloadedBytes), [1, 2, 3, 4]);
   } finally {
     globalThis.fetch = originalFetch;
     if (originalCaches === undefined) delete globalThis.caches;
