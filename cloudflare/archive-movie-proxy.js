@@ -369,7 +369,8 @@ export function resolvePublishedMovieDownload(movie, episodeIndex = 0, requested
   if (fileName) {
     const fileParts = fileName.split("/");
     if (fileName.length > 500 || fileName.startsWith("/") ||
-        fileParts.some(part => !part || part === "." || part === ".." || /[\\\\\x00-\x1f]/.test(part))) return null;
+        fileParts.some(part => !part || part === "." || part === ".." || part.includes("\\\\") ||
+          [...part].some(character => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127))) return null;
   } else if (parts[0] === "download" && parts.length >= 3) {
     fileName = parts.slice(2).join("/");
   }
