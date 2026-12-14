@@ -238,7 +238,6 @@ async function handleCatalog(request, ctx) {
     { status: 503, headers: { ...jsonHeaders, "Retry-After": "30", "X-Cache": "UNAVAILABLE" } }
   );
 }
-}
 
 function safeDownloadName(requestedTitle, finalUrl, contentType) {
   const pathName = decodeURIComponent(new URL(finalUrl).pathname.split("/").pop() || "");
