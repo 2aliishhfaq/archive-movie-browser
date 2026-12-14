@@ -36,7 +36,7 @@ function AdminPanel() {
     if (!authToken.trim()) return;
     setAppLockError('');
     try {
-      const response = await fetch('/api/app-lock', {
+      const response = await fetch('/api/movies?appLock=1', {
         headers: { Authorization: 'Bearer ' + authToken.trim() },
         cache: 'no-store',
       });
@@ -56,10 +56,10 @@ function AdminPanel() {
     setAppLockError('');
     setAppLockMessage('');
     try {
-      const response = await fetch('/api/app-lock', {
+      const response = await fetch('/api/movies', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token.trim() },
-        body: JSON.stringify({ action }),
+        body: JSON.stringify({ action: 'app-lock', locked: action === 'lock' }),
       });
       const data = await response.json();
       if (!response.ok || typeof data.locked !== 'boolean') throw new Error(data.error || 'Could not update app lock.');

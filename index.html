@@ -74,7 +74,7 @@
         }
         // Hide cached public cards until the server confirms that the app is open.
         if (root) root.style.visibility = 'hidden';
-        fetch('/api/app-lock', { headers: { Accept: 'application/json' }, cache: 'no-store' })
+        fetch('/api/movies?appLock=1', { headers: { Accept: 'application/json' }, cache: 'no-store' })
           .then(response => {
             if (!response.ok) throw new Error('Access check unavailable');
             return response.json();
