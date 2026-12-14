@@ -1128,3 +1128,93 @@
   .modal-backdrop { height: 100vh; }
   .player-modal { max-height: calc(100vh - 24px); }
 }
+
+
+/* Persistent application lock screen and Admin access control. */
+.app-lock-screen {
+  display: grid;
+  min-height: 100vh;
+  min-height: 100dvh;
+  place-items: center;
+  padding: max(24px, env(safe-area-inset-top)) max(18px, env(safe-area-inset-right)) max(24px, env(safe-area-inset-bottom)) max(18px, env(safe-area-inset-left));
+  background: #101010;
+  color: #f3f0e8;
+}
+.app-lock-card {
+  width: min(100%, 520px);
+  padding: clamp(24px, 5vw, 42px);
+  border: 1px solid #41413b;
+  border-radius: 8px;
+  background: #191918;
+  box-shadow: 0 24px 90px rgb(0 0 0 / 38%);
+  text-align: center;
+}
+.app-lock-mark {
+  display: grid;
+  width: 46px;
+  height: 46px;
+  margin: 0 auto 24px;
+  place-items: center;
+  border: 1px solid #d9e75d;
+  color: #d9e75d;
+  font-size: 22px;
+  font-weight: 800;
+}
+.app-lock-card h1 {
+  margin: 14px 0;
+  font-size: clamp(27px, 6vw, 40px);
+  line-height: 1.08;
+  letter-spacing: -.045em;
+}
+.app-lock-card > p:not(.eyebrow) {
+  margin: 0 auto 26px;
+  max-width: 390px;
+  color: #aaa79e;
+  font-size: 14px;
+  line-height: 1.65;
+}
+.app-lock-link,
+.app-lock-retry {
+  display: inline-flex;
+  min-height: 48px;
+  align-items: center;
+  justify-content: center;
+  margin: 5px;
+  padding: 0 22px;
+  border: 1px solid #d9e75d;
+  border-radius: 4px;
+  background: #d9e75d;
+  color: #101010;
+  font: 700 11px 'DM Mono', monospace;
+  letter-spacing: .1em;
+  text-decoration: none;
+  cursor: pointer;
+}
+.app-lock-retry {
+  background: transparent;
+  color: #d9e75d;
+}
+.app-lock-dashboard-status {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 16px;
+  color: #e8e5dc;
+  font: 10px 'DM Mono', monospace;
+  letter-spacing: .1em;
+}
+.app-lock-indicator {
+  width: 9px;
+  height: 9px;
+  flex: 0 0 9px;
+  border-radius: 50%;
+  background: #999;
+}
+.app-lock-indicator.is-locked { background: #e17b67; box-shadow: 0 0 0 4px rgb(225 123 103 / 12%); }
+.app-lock-indicator.is-open { background: #a7ce71; box-shadow: 0 0 0 4px rgb(167 206 113 / 12%); }
+.app-lock-action { min-width: min(100%, 240px); }
+.app-lock-dashboard .admin-message { margin-top: 14px; }
+@media (max-width: 560px) {
+  .app-lock-card { padding: 28px 20px; }
+  .app-lock-action { width: 100%; }
+}
