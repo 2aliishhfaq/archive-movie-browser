@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import {
   ARCHIVE_STREAM_PROXY,
   FMP4_RANGE_CHUNK_BYTES,
@@ -60,4 +61,22 @@ test('rejects unsafe or malformed download URLs', () => {
   assert.equal(getArchiveDownloadUrl('http://archive.org/download/id/movie.mp4'), 'http://archive.org/download/id/movie.mp4');
   assert.equal(getArchiveDownloadUrl('not a URL'), '');
   assert.equal(isArchiveDownloadUrl('https://archive.org.evil.test/download/id/movie.mp4'), false);
+});
+
+
+test('download action uses top-level Archive attachment navigation, not a hidden iframe', async () => {
+  const app = await readFile(new URL('../App.jsx', import.meta.url), 'utf8');
+  assert.match(app, /const downloadUrl = getArchiveDownloadUrl\(selectedVideoLink\)/);
+  assert.match(app, /<a className="download-button" href=\{downloadUrl\} aria-label=/);
+  assert.doesNotMatch(app, /reelbox-download-target/);
+  assert.doesNotMatch(app, /target=\{downloadTarget\}/);
+  assert.doesNotMatch(app, /className="download-button"[^>]*\sdownload(?:\s|>|=)/);
+});
+
+test('download URL upgrades existing Archive.org download flags without changing the original file path', () => {
+  const source = 'https://archive.org/download/example-film/feature.ia.mp4?download=0&source=reelbox';
+  const result = new URL(getArchiveDownloadUrl(source));
+  assert.equal(result.pathname, '/download/example-film/feature.ia.mp4');
+  assert.equal(result.searchParams.get('download'), '1');
+  assert.equal(result.searchParams.get('source'), 'reelbox');
 });
