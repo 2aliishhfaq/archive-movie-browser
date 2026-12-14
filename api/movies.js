@@ -1,5 +1,5 @@
 import { neon } from '@neondatabase/serverless';
-import { getAppLockState } from './_app-lock.js';
+import { getAppLockState, setAppLockState } from './_app-lock.js';
 import { timingSafeEqual } from 'node:crypto';
 import { groupCatalogRowsIntoShelves } from '../src/services/catalogShelves.js';
 import { normalizeMovieLinks } from '../src/services/movieLinks.js';
@@ -269,6 +269,14 @@ export default async function handler(req, res) {
   }
   const authorizedAdmin = isAdmin(req);
   if (method !== 'GET' && !authorizedAdmin) return json(res, 401, { error: 'Admin authorization required' });
+  if (method === 'GET' && req.query?.appLock === '1') {
+    try {
+      return json(res, 200, await getAppLockState(), { 'Cache-Control': 'no-store, max-age=0' });
+    } catch (error) {
+      console.error('app-lock-read-failed', error.message);
+      return json(res, 503, { error: 'App access verification is temporarily unavailable.' }, { 'Retry-After': '5' });
+    }
+  }
   const authorizedAdminView = method === 'GET' && req.query?.admin === '1' && authorizedAdmin;
   if (method === 'GET' && !authorizedAdminView) {
     try {
@@ -378,6 +386,15 @@ export default async function handler(req, res) {
     }
     if (method === 'POST') {
       const body = await readBody(req);
+      if (body.action === 'app-lock') {
+        if (typeof body.locked !== 'boolean') return json(res, 400, { error: 'A boolean locked value is required.' });
+        try {
+          return json(res, 200, await setAppLockState(body.locked));
+        } catch (error) {
+          console.error('app-lock-write-failed', error.message);
+          return json(res, 503, { error: 'Could not update app lock. Please retry.' });
+        }
+      }
       if (body.action === 'refresh-cache') {
         const requestedScopes = Array.isArray(body.cacheScopes) ? body.cacheScopes : [];
         const cacheScopes = [...new Set(requestedScopes.filter(scope => typeof scope === 'string' &&
