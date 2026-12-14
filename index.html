@@ -72,11 +72,15 @@
           document.documentElement.classList.add('reelbox-app-ready');
           return;
         }
-        const KEY = 'reelbox-home-shelves-v1';
+        const KEY = 'reelbox-home-shelves-v2';
         const endpoint = 'https://archive-movie-proxy.2aliishhfaq.workers.dev/catalog?grouped=1&shelfLimit=8&catalogShape=5';
+        const isPublishedMovie = movie => movie &&
+          /^\d{1,18}$/.test(String(movie.id ?? '')) &&
+          typeof movie.movie_name === 'string' && movie.movie_name.trim() &&
+          typeof movie.movie_link === 'string' && movie.movie_link.trim();
         const isValid = data => data && (
-          (Array.isArray(data.shelves) && data.shelves.some(shelf => shelf && typeof shelf.category === 'string' && Array.isArray(shelf.movies) && shelf.movies.some(movie => movie && typeof movie.movie_name === 'string' && typeof movie.movie_link === 'string'))) ||
-          (Array.isArray(data.movies) && data.movies.some(movie => movie && typeof movie.movie_name === 'string' && typeof movie.movie_link === 'string'))
+          (Array.isArray(data.shelves) && data.shelves.some(shelf => shelf && typeof shelf.category === 'string' && Array.isArray(shelf.movies) && shelf.movies.some(isPublishedMovie))) ||
+          (Array.isArray(data.movies) && data.movies.some(isPublishedMovie))
         );
         const compactPosters = window.innerWidth <= 620 || navigator.connection?.saveData === true || /(?:slow-2g|2g|3g)/.test(navigator.connection?.effectiveType || '');
         const posterWidth = compactPosters ? 236 : 474;
@@ -134,12 +138,16 @@
         };
         const render = data => {
           if (!root || window.__REELBOX_APP_MOUNTED__ || !isValid(data)) return;
-          let sourceShelves = Array.isArray(data.shelves) ? data.shelves : [];
+          let sourceShelves = Array.isArray(data.shelves)
+            ? data.shelves
+              .filter(shelf => shelf && typeof shelf.category === 'string' && Array.isArray(shelf.movies))
+              .map(shelf => ({ ...shelf, movies: shelf.movies.filter(isPublishedMovie) }))
+              .filter(shelf => shelf.movies.length)
+            : [];
           if (!sourceShelves.length && Array.isArray(data.movies)) {
             const grouped = new Map();
-            data.movies.forEach(movie => {
-              if (!movie || typeof movie.movie_name !== 'string' || typeof movie.movie_link !== 'string') return;
-              const category = typeof movie.category === 'string' && movie.category.trim() ? movie.category.trim() : 'Archive.org';
+            data.movies.filter(isPublishedMovie).forEach(movie => {
+              const category = typeof movie.category === 'string' && movie.category.trim() ? movie.category.trim() : 'Uncategorized';
               const key = category.toLocaleLowerCase('en');
               if (!grouped.has(key)) grouped.set(key, { category, total: 0, movies: [] });
               const shelf = grouped.get(key);
@@ -148,8 +156,8 @@
             });
             sourceShelves = [...grouped.values()];
           }
-          const shelves = sourceShelves.filter(shelf => shelf && typeof shelf.category === 'string' && Array.isArray(shelf.movies))
-            .map(shelf => ({ ...shelf, movies: shelf.movies.filter(movie => movie && typeof movie.movie_name === 'string' && typeof movie.movie_link === 'string').slice(0, 8) }))
+          const shelves = sourceShelves
+            .map(shelf => ({ ...shelf, movies: shelf.movies.filter(isPublishedMovie).slice(0, 8) }))
             .filter(shelf => shelf.movies.length);
           if (!shelves.length) return;
           root.replaceChildren();

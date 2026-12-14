@@ -1,4 +1,4 @@
-import { normalizeCatalogData } from './catalogData.js';
+import { isPublishedCatalogMovieId, normalizeCatalogData } from './catalogData.js';
 import { normalizeMovieCategories } from './movieCategories.js';
 
 
@@ -12,7 +12,8 @@ export function groupCatalogRowsIntoShelves(rows, shelfLimit = 8) {
     const category = typeof row.category === 'string' ? row.category.trim().replace(/\\s+/g, ' ') : '';
     const movieName = typeof row.movie_name === 'string' ? row.movie_name.trim() : '';
     const movieLink = typeof row.movie_link === 'string' ? row.movie_link.trim() : '';
-    if (!category || !movieName || !movieLink) continue;
+    const id = String(row.id ?? '');
+    if (!category || !movieName || !movieLink || !isPublishedCatalogMovieId(id)) continue;
 
     const key = category.toLocaleLowerCase('en');
     let shelf = shelvesByCategory.get(key);
@@ -22,10 +23,9 @@ export function groupCatalogRowsIntoShelves(rows, shelfLimit = 8) {
     }
     shelf.total = Math.max(shelf.total, Number(row.category_total || 0));
     if (shelf.movies.length >= limit) continue;
-    const id = row.id === null || row.id === undefined ? null : String(row.id);
-    if (id && shelf.movies.some(movie => movie.id === id)) continue;
+    if (shelf.movies.some(movie => movie.id === id)) continue;
     shelf.movies.push({
-      id: id || ('catalog-' + shelf.movies.length + '-' + movieLink),
+      id,
       movie_name: movieName,
       category: shelf.category,
       poster: typeof row.poster === 'string' ? row.poster : null,
@@ -70,10 +70,10 @@ export function normalizeHomeCatalog(payload) {
       }
     }
   } else if (Array.isArray(source.movies)) {
-    // Compatibility fallback for the old flat catalogue and Archive.org outage response.
+    // Compatibility with older flat database responses; non-database IDs are rejected.
     const normalized = normalizeCatalogData(source);
     for (const movie of normalized.movies) {
-      const category = movie.category || 'Archive.org';
+      const category = movie.category || 'Uncategorized';
       const key = category.toLocaleLowerCase('en');
       let shelf = shelfMap.get(key);
       if (!shelf) {

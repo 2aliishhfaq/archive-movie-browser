@@ -1,15 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { catalogCacheKeys, catalogFallbackCacheKey, catalogLastGoodCacheKey, catalogScope, catalogVersionCacheKeys, readCatalogCacheVersion, resolveCachedCatalogVersion } from './archive-movie-proxy.js';
+import { catalogCacheKeys, catalogLastGoodCacheKey, catalogScope, catalogVersionCacheKeys, isPublishedCatalogPayload, readCatalogCacheVersion, resolveCachedCatalogVersion } from './archive-movie-proxy.js';
 
 test('catalogue cache keys are versioned so mutations cannot reuse previous catalogue entries', () => {
   const [oldFresh, oldStale] = catalogCacheKeys('https://worker.test/catalog?limit=24&offset=0', '12');
   const [newFresh, newStale] = catalogCacheKeys('https://worker.test/catalog?limit=24&offset=0', '13');
   assert.notEqual(oldFresh.url, newFresh.url);
   assert.notEqual(oldStale.url, newStale.url);
-  assert.ok(new URL(newFresh.url).pathname.includes('/__edge_cache/v7/catalog/home/13/fresh'));
-  assert.ok(new URL(newStale.url).pathname.includes('/__edge_cache/v7/catalog/home/13/stale'));
-  assert.ok(new URL(newFresh.url).pathname.includes('/__edge_cache/v7/catalog/home/13/fresh'));
+  assert.ok(new URL(newFresh.url).pathname.includes('/__edge_cache/v8/catalog/home/13/fresh'));
+  assert.ok(new URL(newStale.url).pathname.includes('/__edge_cache/v8/catalog/home/13/stale'));
+  assert.ok(new URL(newFresh.url).pathname.includes('/__edge_cache/v8/catalog/home/13/fresh'));
 });
 
 test('catalogue cache version reader accepts only a cacheable numeric Redis version', async () => {
@@ -40,12 +40,19 @@ test('catalogue cache version reader accepts only a cacheable numeric Redis vers
   }
 });
 
-test('outage fallback uses a separate versioned cache key from canonical catalogue data', () => {
-  const [fresh] = catalogCacheKeys('https://worker.test/catalog?limit=24&offset=0', '42');
-  const fallback = catalogFallbackCacheKey('https://worker.test/catalog?limit=24&offset=0', '42');
-  assert.ok(new URL(fresh.url).pathname.includes('/__edge_cache/v7/catalog/home/42/fresh'));
-  assert.ok(new URL(fallback.url).pathname.includes('/__edge_cache/v7/catalog/home/42/fallback'));
-  assert.notEqual(fresh.url, fallback.url);
+test('only valid numeric-ID Admin database records pass the Worker catalogue gate', () => {
+  const published = { id: '42', movie_name: 'Approved movie', movie_link: 'https://archive.org/download/item/movie.mp4' };
+  assert.equal(isPublishedCatalogPayload({ movies: [published], total: 1 }), true);
+  assert.equal(isPublishedCatalogPayload({ shelves: [{ category: 'Action', movies: [published] }] }), true);
+  assert.equal(isPublishedCatalogPayload({ categories: ['Action', 'Drama'] }), true);
+  assert.equal(isPublishedCatalogPayload({ movie: published }), true);
+  assert.equal(isPublishedCatalogPayload({ movie: null }), true);
+
+  const unapproved = { ...published, id: 'archive-public' };
+  assert.equal(isPublishedCatalogPayload({ movies: [unapproved], total: 1 }), false);
+  assert.equal(isPublishedCatalogPayload({ shelves: [{ category: 'Action', movies: [unapproved] }] }), false);
+  assert.equal(isPublishedCatalogPayload({ movie: unapproved }), false);
+  assert.equal(isPublishedCatalogPayload({ movies: [{ ...published, movie_link: 'javascript:alert(1)' }] }), false);
 });
 
 
@@ -63,24 +70,39 @@ function createCache() {
   };
 }
 
-test('category outage never serves a previously cached unfiltered Archive fallback', async () => {
+test('home, search, category and category-index outages never use Archive.org or legacy catalogue caches', async () => {
   const originalFetch = globalThis.fetch;
   const originalCaches = globalThis.caches;
   const cache = createCache();
   const waits = [];
-  const requestUrl = 'https://worker.test/catalog?category=Action%20Movie&limit=24';
-  const scope = catalogScope(new URL(requestUrl));
-  const poisonedFallback = catalogFallbackCacheKey(requestUrl, '42', scope);
-  await cache.put(poisonedFallback, Response.json({
-    movies: [{
-      id: 'archive-wrong',
-      movie_name: 'graphics',
-      category: 'Archive.org',
-      movie_link: 'https://archive.org/details/graphics'
-    }],
-    total: 1,
-    source: 'archive.org'
-  }));
+  const requestUrls = [
+    'https://worker.test/catalog?limit=24&offset=0',
+    'https://worker.test/catalog?q=matrix&limit=24',
+    'https://worker.test/catalog?category=Action%20Movie&limit=24',
+    'https://worker.test/catalog?categories=1'
+  ];
+  for (const requestUrl of requestUrls) {
+    const request = new URL(requestUrl);
+    const scope = encodeURIComponent(catalogScope(request));
+    const legacyKeys = [
+      new Request(new URL('/__edge_cache/v7/catalog/' + scope + '/42/fresh' + request.search, request.origin)),
+      new Request(new URL('/__edge_cache/v7/catalog/' + scope + '/42/stale' + request.search, request.origin)),
+      new Request(new URL('/__edge_cache/v7/catalog/' + scope + '/42/fallback' + request.search, request.origin)),
+      new Request(new URL('/__edge_cache/v7/catalog/' + scope + '/last-good' + request.search, request.origin))
+    ];
+    for (const key of legacyKeys) {
+      await cache.put(key, Response.json({
+        movies: [{
+          id: 'archive-wrong',
+          movie_name: 'public Archive result',
+          category: 'Archive.org',
+          movie_link: 'https://archive.org/details/public'
+        }],
+        total: 1,
+        source: 'archive.org'
+      }));
+    }
+  }
   globalThis.caches = { default: cache };
   let archiveCalls = 0;
   globalThis.fetch = async input => {
@@ -88,23 +110,63 @@ test('category outage never serves a previously cached unfiltered Archive fallba
     if (url.hostname === 'reelboxe.vercel.app' && url.searchParams.get('cacheVersion') === '1') {
       return Response.json({ version: '42', cacheable: true });
     }
-    if (url.hostname === 'reelboxe.vercel.app') {
-      return new Response('temporary database outage', { status: 503 });
-    }
+    if (url.hostname === 'reelboxe.vercel.app') return new Response('temporary database outage', { status: 503 });
     archiveCalls += 1;
-    throw new Error('Archive.org must not be queried for curated category fallback');
+    throw new Error('The catalogue must never query the public Archive.org search service');
   };
 
   try {
     const ctx = { waitUntil(promise) { waits.push(promise); } };
+    for (const requestUrl of requestUrls) {
+      const response = await (await import('./archive-movie-proxy.js')).default.fetch(new Request(requestUrl), {}, ctx);
+      const payload = await response.json();
+      assert.equal(response.status, 503, requestUrl);
+      assert.equal(payload.source, 'unavailable', requestUrl);
+      assert.deepEqual(payload.movies, [], requestUrl);
+      assert.equal(response.headers.get('X-Data-Source'), null);
+    }
+    assert.equal(archiveCalls, 0);
+    await Promise.all(waits);
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalCaches === undefined) delete globalThis.caches;
+    else globalThis.caches = originalCaches;
+  }
+});
+
+test('rejects an Archive.org public search payload returned by the catalogue origin', async () => {
+  const originalFetch = globalThis.fetch;
+  const originalCaches = globalThis.caches;
+  const cache = createCache();
+  globalThis.caches = { default: cache };
+  const waits = [];
+  let archiveCalls = 0;
+  globalThis.fetch = async input => {
+    const url = new URL(input);
+    if (url.hostname === 'reelboxe.vercel.app' && url.searchParams.get('cacheVersion') === '1') {
+      return Response.json({ version: '77', cacheable: true });
+    }
+    if (url.hostname === 'reelboxe.vercel.app') {
+      return Response.json({
+        movies: [{
+          id: 'archive-leak',
+          movie_name: 'Unpublished public result',
+          movie_link: 'https://archive.org/details/unpublished'
+        }],
+        total: 1
+      });
+    }
+    archiveCalls += 1;
+    throw new Error('No catalogue request should reach Archive.org');
+  };
+  try {
     const response = await (await import('./archive-movie-proxy.js')).default.fetch(
-      new Request(requestUrl), {}, ctx
+      new Request('https://worker.test/catalog?limit=24'), {}, { waitUntil(promise) { waits.push(promise); } }
     );
     const payload = await response.json();
     assert.equal(response.status, 503);
-    assert.equal(payload.source, 'unavailable');
     assert.deepEqual(payload.movies, []);
-    assert.equal(archiveCalls, 0, 'category fallback must not query broad Archive.org search');
+    assert.equal(archiveCalls, 0);
     await Promise.all(waits);
   } finally {
     globalThis.fetch = originalFetch;
@@ -115,8 +177,8 @@ test('category outage never serves a previously cached unfiltered Archive fallba
 
 test('catalogue version pointer uses a 15-second fresh key and bounded 24-hour outage key', async () => {
   const [fresh, stale] = catalogVersionCacheKeys('https://worker.test/catalog?limit=24');
-  assert.ok(new URL(fresh.url).pathname.includes('/__edge_cache/v7/catalog-version/home/fresh'));
-  assert.ok(new URL(stale.url).pathname.includes('/__edge_cache/v7/catalog-version/home/stale'));
+  assert.ok(new URL(fresh.url).pathname.includes('/__edge_cache/v8/catalog-version/home/fresh'));
+  assert.ok(new URL(stale.url).pathname.includes('/__edge_cache/v8/catalog-version/home/stale'));
   assert.notEqual(fresh.url, stale.url);
 
   const originalFetch = globalThis.fetch;

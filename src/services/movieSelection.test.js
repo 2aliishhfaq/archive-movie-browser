@@ -17,6 +17,7 @@ test('normalizes a valid Archive.org movie before opening the player', () => {
 
 test('keeps validated multiple episode links when selecting a movie', () => {
   const movie = normalizeSelectedMovie({
+    id: 43,
     movie_name: 'Series',
     movie_link: 'https://archive.org/download/show/episode-1.mp4',
     movie_links: [
@@ -30,6 +31,7 @@ test('keeps validated multiple episode links when selecting a movie', () => {
 
 test('falls back to the legacy movie_link when an optional episode array is malformed', () => {
   const movie = normalizeSelectedMovie({
+    id: 44,
     movie_name: 'Legacy',
     movie_link: 'https://archive.org/download/show/movie.mp4',
     movie_links: [{ title: 'Bad', url: 'https://example.com/blocked.mp4' }],
