@@ -68,7 +68,8 @@ export function getArchiveMovieDownloadUrl(movieId, episodeIndex = 0, fileName =
     const path = String(fileName);
     const parts = path.split('/');
     if (path.length > 500 || path.startsWith('/') ||
-        parts.some(part => !part || part === '.' || part === '..' || /[\\\\\x00-\x1f]/.test(part)) ||
+        parts.some(part => !part || part === '.' || part === '..' || part.includes('\\\\') ||
+          [...part].some(character => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127)) ||
         !FMP4_EXTENSION.test(path)) return '';
     url.searchParams.set('file', path);
   }
