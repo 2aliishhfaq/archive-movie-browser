@@ -333,7 +333,7 @@ const DOWNLOADABLE_VIDEO_FILE = /\.(?:mp4|m4v|mpeg4)$/i;
  * Resolve a download only from a published database movie record.
  * The browser supplies the movie id + episode index, never an Archive.org URL.
  */
-export function resolvePublishedMovieDownload(movie, episodeIndex = 0) {
+export function resolvePublishedMovieDownload(movie, episodeIndex = 0, requestedFileName = "") {
   if (!movie || typeof movie !== "object" || Array.isArray(movie) ||
       !SAFE_MOVIE_DOWNLOAD_ID.test(String(movie.id ?? "")) ||
       !Number.isInteger(episodeIndex) || episodeIndex < 0 || episodeIndex > 39) return null;
@@ -362,20 +362,34 @@ export function resolvePublishedMovieDownload(movie, episodeIndex = 0) {
   if (!isAllowedArchiveUrl(target)) return null;
 
   const parts = target.pathname.split("/").filter(Boolean);
-  if (parts[0] !== "download" || !SAFE_ARCHIVE_IDENTIFIER.test(parts[1] || "") || parts.length < 3) return null;
-  const fileName = parts.slice(2).join("/");
-  if (!DOWNLOADABLE_VIDEO_FILE.test(fileName)) return null;
+  if (!["download", "details", "embed"].includes(parts[0]) ||
+      !SAFE_ARCHIVE_IDENTIFIER.test(parts[1] || "")) return null;
 
+  let fileName = typeof requestedFileName === "string" ? requestedFileName : "";
+  if (fileName) {
+    const fileParts = fileName.split("/");
+    if (fileName.length > 500 || fileName.startsWith("/") ||
+        fileParts.some(part => !part || part === "." || part === ".." || /[\\\\\x00-\x1f]/.test(part))) return null;
+  } else if (parts[0] === "download" && parts.length >= 3) {
+    fileName = parts.slice(2).join("/");
+  }
+  if (!fileName || !DOWNLOADABLE_VIDEO_FILE.test(fileName)) return null;
+
+  const downloadTarget = new URL("https://archive.org/download/" +
+    encodeURIComponent(parts[1]) + "/" + fileName.split("/").map(part => encodeURIComponent(part)).join("/"));
   const rawMovieName = typeof movie.movie_name === "string" ? movie.movie_name.trim().slice(0, 180) : "ReelBox Movie";
   const rawEpisodeName = entry && typeof entry === "object" && !Array.isArray(entry) &&
     typeof entry.title === "string" ? entry.title.trim().slice(0, 100) : "";
-  const title = entries.length > 1 && rawEpisodeName && !/^episode\s+\d+$/i.test(rawEpisodeName)
-    ? rawMovieName + " - " + rawEpisodeName
-    : entries.length > 1
-      ? rawMovieName + " - Episode " + (episodeIndex + 1)
-      : rawMovieName;
-  target.searchParams.set("download", "1");
-  return { target, title };
+  const fileStem = fileName.split("/").pop().replace(/\.(?:mp4|m4v|mpeg4)$/i, "").replace(/[._]+/g, " ").trim();
+  const title = requestedFileName && fileStem
+    ? rawMovieName + " - " + fileStem
+    : entries.length > 1 && rawEpisodeName && !/^episode\s+\d+$/i.test(rawEpisodeName)
+      ? rawMovieName + " - " + rawEpisodeName
+      : entries.length > 1
+        ? rawMovieName + " - Episode " + (episodeIndex + 1)
+        : rawMovieName;
+  downloadTarget.searchParams.set("download", "1");
+  return { target: downloadTarget, title };
 }
 
 async function handleMovieDownload(request) {
@@ -428,7 +442,11 @@ async function handleMovieDownload(request) {
     return Response.json({ error: "This published video could not be found." }, { status: 404, headers: jsonHeaders });
   }
 
-  const selected = resolvePublishedMovieDownload(movie, episodeIndex);
+  const requestedFileName = url.searchParams.get("file") || "";
+  if (requestedFileName.length > 500) {
+    return Response.json({ error: "The selected video file is invalid." }, { status: 400, headers: jsonHeaders });
+  }
+  const selected = resolvePublishedMovieDownload(movie, episodeIndex, requestedFileName);
   if (!selected) {
     return Response.json({ error: "A downloadable MP4 was not found for this movie or episode." }, {
       status: 404, headers: jsonHeaders
