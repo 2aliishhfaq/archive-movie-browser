@@ -270,7 +270,7 @@ export default async function handler(req, res) {
   const authorizedAdmin = isAdmin(req);
   if (method !== 'GET' && !authorizedAdmin) return json(res, 401, { error: 'Admin authorization required' });
   const authorizedAdminView = method === 'GET' && req.query?.admin === '1' && authorizedAdmin;
-  if (!authorizedAdminView) {
+  if (method === 'GET' && !authorizedAdminView) {
     try {
       const appLock = await getAppLockState();
       if (appLock.locked) return json(res, 423, { error: 'ReelBox is locked. Sign in through the Admin Dashboard.' });
