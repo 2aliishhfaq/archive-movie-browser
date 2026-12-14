@@ -325,6 +325,177 @@ function safeDownloadName(requestedTitle, finalUrl, contentType) {
 }
 
 
+const SAFE_MOVIE_DOWNLOAD_ID = /^\d{1,18}$/;
+const SAFE_ARCHIVE_IDENTIFIER = /^[a-zA-Z0-9._-]{1,200}$/;
+const DOWNLOADABLE_VIDEO_FILE = /\.(?:mp4|m4v|mpeg4)$/i;
+
+/**
+ * Resolve a download only from a published database movie record.
+ * The browser supplies the movie id + episode index, never an Archive.org URL.
+ */
+export function resolvePublishedMovieDownload(movie, episodeIndex = 0, requestedFileName = "") {
+  if (!movie || typeof movie !== "object" || Array.isArray(movie) ||
+      !SAFE_MOVIE_DOWNLOAD_ID.test(String(movie.id ?? "")) ||
+      !Number.isInteger(episodeIndex) || episodeIndex < 0 || episodeIndex > 39) return null;
+
+  let entries = movie.movie_links;
+  if (typeof entries === "string") {
+    try { entries = JSON.parse(entries); } catch { entries = []; }
+  }
+  if (typeof entries === "string" && entries.trim()) entries = [entries.trim()];
+  if (!Array.isArray(entries) || entries.length > 40) entries = [];
+  if (!entries.length && typeof movie.movie_link === "string" && movie.movie_link.trim()) {
+    entries = [{ url: movie.movie_link.trim() }];
+  }
+  if (episodeIndex >= entries.length) return null;
+
+  const entry = entries[episodeIndex];
+  const rawUrl = typeof entry === "string"
+    ? entry
+    : entry && typeof entry === "object" && !Array.isArray(entry)
+      ? entry.url ?? entry.link ?? entry.movie_link
+      : "";
+  if (typeof rawUrl !== "string" || !rawUrl.trim() || rawUrl.length > 2000) return null;
+
+  let target;
+  try { target = new URL(rawUrl.trim()); } catch { return null; }
+  if (!isAllowedArchiveUrl(target)) return null;
+
+  const parts = target.pathname.split("/").filter(Boolean);
+  if (!["download", "details", "embed"].includes(parts[0]) ||
+      !SAFE_ARCHIVE_IDENTIFIER.test(parts[1] || "")) return null;
+
+  let fileName = typeof requestedFileName === "string" ? requestedFileName : "";
+  if (fileName) {
+    const fileParts = fileName.split("/");
+    if (fileName.length > 500 || fileName.startsWith("/") ||
+        fileParts.some(part => !part || part === "." || part === ".." || part.includes(String.fromCharCode(92)) ||
+          [...part].some(character => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127))) return null;
+  } else if (parts[0] === "download" && parts.length >= 3) {
+    fileName = parts.slice(2).join("/");
+  }
+  if (!fileName || !DOWNLOADABLE_VIDEO_FILE.test(fileName)) return null;
+
+  const downloadTarget = new URL("https://archive.org/download/" +
+    encodeURIComponent(parts[1]) + "/" + fileName.split("/").map(part => encodeURIComponent(part)).join("/"));
+  const rawMovieName = typeof movie.movie_name === "string" ? movie.movie_name.trim().slice(0, 180) : "ReelBox Movie";
+  const rawEpisodeName = entry && typeof entry === "object" && !Array.isArray(entry) &&
+    typeof entry.title === "string" ? entry.title.trim().slice(0, 100) : "";
+  const fileStem = fileName.split("/").pop().replace(/(?:\.ia)?\.(?:mp4|m4v|mpeg4)$/i, "").replace(/[._]+/g, " ").trim();
+  const title = requestedFileName && fileStem
+    ? rawMovieName + " - " + fileStem
+    : entries.length > 1 && rawEpisodeName && !/^episode\s+\d+$/i.test(rawEpisodeName)
+      ? rawMovieName + " - " + rawEpisodeName
+      : entries.length > 1
+        ? rawMovieName + " - Episode " + (episodeIndex + 1)
+        : rawMovieName;
+  downloadTarget.searchParams.set("download", "1");
+  return { target: downloadTarget, title };
+}
+
+async function handleMovieDownload(request) {
+  if (!["GET", "HEAD"].includes(request.method)) {
+    return Response.json({ error: "Method not allowed" }, {
+      status: 405, headers: { ...jsonHeaders, Allow: "GET, HEAD, OPTIONS" }
+    });
+  }
+
+  const url = new URL(request.url);
+  const id = url.searchParams.get("id") || "";
+  const rawEpisode = url.searchParams.get("episode") ?? "0";
+  if (!SAFE_MOVIE_DOWNLOAD_ID.test(id) || !/^(?:0|[1-9]\d?)$/.test(rawEpisode)) {
+    return Response.json({ error: "A valid published movie and episode are required." }, {
+      status: 400, headers: jsonHeaders
+    });
+  }
+  const episodeIndex = Number(rawEpisode);
+  if (episodeIndex > 39) {
+    return Response.json({ error: "The selected episode is invalid." }, { status: 400, headers: jsonHeaders });
+  }
+
+  const detailUrl = new URL(CATALOG_ORIGIN);
+  detailUrl.searchParams.set("id", id);
+  let detailResponse;
+  try {
+    detailResponse = await fetch(detailUrl.toString(), {
+      headers: { Accept: "application/json", "Cache-Control": "no-cache", Pragma: "no-cache" },
+      cache: "no-store",
+      signal: AbortSignal.timeout(9000)
+    });
+  } catch {
+    return Response.json({ error: "ReelBox could not verify this published video. Please retry." }, {
+      status: 503, headers: { ...jsonHeaders, "Retry-After": "5" }
+    });
+  }
+  if (!detailResponse.ok) {
+    const status = detailResponse.status === 423 ? 423 : 503;
+    return Response.json({ error: status === 423 ? "ReelBox is locked." : "Published video details are temporarily unavailable." }, {
+      status, headers: { ...jsonHeaders, "Retry-After": "5" }
+    });
+  }
+
+  let movie;
+  try {
+    const payload = await detailResponse.json();
+    movie = payload?.movie;
+  } catch { movie = null; }
+  if (!movie || String(movie.id) !== id) {
+    return Response.json({ error: "This published video could not be found." }, { status: 404, headers: jsonHeaders });
+  }
+
+  const requestedFileName = url.searchParams.get("file") || "";
+  if (requestedFileName.length > 500) {
+    return Response.json({ error: "The selected video file is invalid." }, { status: 400, headers: jsonHeaders });
+  }
+  const selected = resolvePublishedMovieDownload(movie, episodeIndex, requestedFileName);
+  if (!selected) {
+    return Response.json({ error: "A downloadable MP4 was not found for this movie or episode." }, {
+      status: 404, headers: jsonHeaders
+    });
+  }
+
+  const forwardedHeaders = new Headers();
+  for (const name of ["Range", "If-Range", "If-None-Match", "If-Modified-Since"]) {
+    const value = request.headers.get(name);
+    if (value) forwardedHeaders.set(name, value);
+  }
+
+  let fetched;
+  try {
+    fetched = await fetchArchiveResource(selected.target, { method: request.method, headers: forwardedHeaders });
+  } catch {
+    return Response.json({ error: "The video download source is temporarily unavailable." }, {
+      status: 502, headers: { ...jsonHeaders, "Retry-After": "10" }
+    });
+  }
+
+  const upstream = fetched.response;
+  if (!upstream.ok) {
+    try { await upstream.body?.cancel(); } catch {}
+    const status = upstream.status === 404 ? 404 : upstream.status === 416 ? 416 : 502;
+    return Response.json({ error: status === 404
+      ? "The published video file is no longer available."
+      : "The video download could not be started. Please retry." }, {
+      status, headers: jsonHeaders
+    });
+  }
+
+  const responseHeaders = streamingHeaders(upstream, request);
+  responseHeaders.set("Content-Type", responseHeaders.get("Content-Type") || "video/mp4");
+  responseHeaders.set("Content-Disposition", safeDownloadName(
+    selected.title, fetched.finalUrl, responseHeaders.get("Content-Type")
+  ));
+  responseHeaders.set("Cache-Control", "private, no-store");
+  responseHeaders.set("Referrer-Policy", "no-referrer");
+  responseHeaders.set("X-Download-Proxy", "ReelBox");
+  return new Response(request.method === "HEAD" ? null : upstream.body, {
+    status: upstream.status,
+    statusText: upstream.statusText,
+    headers: responseHeaders
+  });
+}
+
+
 const MAX_REDIRECTS = 5;
 const FMP4_FIRST_CHUNK_BYTES = 1 * 1024 * 1024;
 const FMP4_RANGE_CHUNK_BYTES = 8 * 1024 * 1024;
@@ -722,11 +893,12 @@ export default {
         rangeStreaming: true, fmp4RangeCache: true, rangeChunkBytes: FMP4_RANGE_CHUNK_BYTES, hlsProxy: false, secureArchiveAllowlist: true
       }, { headers: jsonHeaders });
     }
-    if (url.pathname === "/catalog" || url.pathname === "/stream" || url.pathname === "/") {
+    if (url.pathname === "/catalog" || url.pathname === "/stream" || url.pathname === "/download" || url.pathname === "/") {
       const denied = await guardAppLock(request);
       if (denied) return denied;
     }
     if (url.pathname === "/catalog") return handleCatalog(request, ctx);
+    if (url.pathname === "/download") return handleMovieDownload(request);
     if (url.pathname === "/hls") return Response.json({ error: "HLS is disabled; ReelBox streams MP4 directly from Internet Archive." }, { status: 410, headers: jsonHeaders });
     if (url.pathname === "/stream" || url.pathname === "/") return handleStreamProxy(request, ctx);
 

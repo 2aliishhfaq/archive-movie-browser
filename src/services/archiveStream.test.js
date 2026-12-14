@@ -6,6 +6,7 @@ import {
   FMP4_RANGE_CHUNK_BYTES,
   getArchiveStreamUrl,
   getArchiveDownloadUrl,
+  getArchiveMovieDownloadUrl,
   isArchiveDownloadUrl,
   isFmp4FileName,
 } from './archiveStream.js';
@@ -66,17 +67,51 @@ test('rejects unsafe or malformed download URLs', () => {
 
 test('download action uses top-level Archive attachment navigation, not a hidden iframe', async () => {
   const app = await readFile(new URL('../App.jsx', import.meta.url), 'utf8');
-  assert.match(app, /const downloadUrl = getArchiveDownloadUrl\(selectedVideoLink\)/);
+  assert.match(app, /const downloadUrl = getArchiveMovieDownloadUrl\(selected\?\.id, selectedEpisodeIndex, activeArchiveEpisode\?\.file \|\| ''\)/);
   assert.match(app, /<a className="download-button" href=\{downloadUrl\} aria-label=/);
   assert.doesNotMatch(app, /reelbox-download-target/);
   assert.doesNotMatch(app, /target=\{downloadTarget\}/);
   assert.doesNotMatch(app, /className="download-button"[^>]*\sdownload(?:\s|>|=)/);
 });
 
-test('download URL upgrades existing Archive.org download flags without changing the original file path', () => {
+test('legacy Archive download helper adds the origin attachment flag for compatibility', () => {
   const source = 'https://archive.org/download/example-film/feature.ia.mp4?download=0&source=reelbox';
   const result = new URL(getArchiveDownloadUrl(source));
   assert.equal(result.pathname, '/download/example-film/feature.ia.mp4');
   assert.equal(result.searchParams.get('download'), '1');
   assert.equal(result.searchParams.get('source'), 'reelbox');
+});
+
+
+test('download action exposes only a ReelBox Worker URL and a numeric published movie id', async () => {
+  const source = 'https://archive.org/download/private-film/feature.ia.mp4';
+  const result = new URL(getArchiveMovieDownloadUrl('59', 2));
+  assert.equal(result.origin, ARCHIVE_STREAM_PROXY);
+  assert.equal(result.pathname, '/download');
+  assert.equal(result.searchParams.get('id'), '59');
+  assert.equal(result.searchParams.get('episode'), '2');
+  assert.equal(result.searchParams.has('url'), false);
+  assert.equal(result.toString().includes(source), false);
+});
+
+test('download URL rejects non-database ids and invalid episode indexes', () => {
+  for (const [id, episode] of [['archive-private', 0], ['59', -1], ['59', 40], ['59', 1.5], ['', 0]]) {
+    assert.equal(getArchiveMovieDownloadUrl(id, episode), '');
+  }
+});
+
+
+test('private download URL can select a nested Archive episode filename without exposing the Archive host', () => {
+  const result = new URL(getArchiveMovieDownloadUrl('59', 0, 'Season 1/episode 02.ia.mp4'));
+  assert.equal(result.searchParams.get('id'), '59');
+  assert.equal(result.searchParams.get('episode'), '0');
+  assert.equal(result.searchParams.get('file'), 'Season 1/episode 02.ia.mp4');
+  assert.equal(result.hostname, 'archive-movie-proxy.2aliishhfaq.workers.dev');
+  assert.equal(result.searchParams.has('url'), false);
+});
+
+test('private download URL rejects path traversal and non-video filenames', () => {
+  assert.equal(getArchiveMovieDownloadUrl('59', 0, '../private.mp4'), '');
+  assert.equal(getArchiveMovieDownloadUrl('59', 0, 'Season 1/../../private.mp4'), '');
+  assert.equal(getArchiveMovieDownloadUrl('59', 0, 'movie.mkv'), '');
 });
