@@ -57,12 +57,20 @@ export function isFmp4FileName(name) {
  * and selected episode index. The Archive.org source remains server-side in the
  * Cloudflare Worker; the browser never receives the origin video URL.
  */
-export function getArchiveMovieDownloadUrl(movieId, episodeIndex = 0) {
+export function getArchiveMovieDownloadUrl(movieId, episodeIndex = 0, fileName = '') {
   const id = String(movieId ?? '');
   const episode = Number(episodeIndex);
   if (!/^\d{1,18}$/.test(id) || !Number.isInteger(episode) || episode < 0 || episode > 39) return '';
   const url = new URL('/download', ARCHIVE_STREAM_PROXY);
   url.searchParams.set('id', id);
   url.searchParams.set('episode', String(episode));
+  if (fileName) {
+    const path = String(fileName);
+    const parts = path.split('/');
+    if (path.length > 500 || path.startsWith('/') ||
+        parts.some(part => !part || part === '.' || part === '..' || /[\\\\\x00-\x1f]/.test(part)) ||
+        !FMP4_EXTENSION.test(path)) return '';
+    url.searchParams.set('file', path);
+  }
   return url.toString();
 }
