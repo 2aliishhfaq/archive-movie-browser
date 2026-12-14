@@ -9,6 +9,7 @@ const jsonHeaders = { ...cors, "Cache-Control": "no-store", "X-Content-Type-Opti
 const CATALOG_ORIGIN = "https://reelboxe.vercel.app/api/movies";
 const APP_LOCK_ORIGIN = "https://reelboxe.vercel.app/api/movies?appLock=1";
 const APP_LOCK_CACHE_TTL = 1; // Propagate lock changes within one second without adding an origin round trip per MP4 byte range.
+const APP_LOCK_STALE_TTL = 86_400; // Last-known lock state during Redis/Vercel outages; fresh state always wins.
 // A manual sync advances the catalogue version. Cache the tiny version pointer at the edge
 // for 15 seconds so routine catalogue requests do not hit Redis on every page view.
 const CATALOG_VERSION_TTL = 15;
@@ -32,8 +33,16 @@ export function appLockCacheKey(requestUrl) {
   return new Request(key.toString());
 }
 
+export function appLockStaleCacheKey(requestUrl) {
+  const request = new URL(requestUrl);
+  const key = new URL(request.origin);
+  key.pathname = "/__edge_cache/v8/app-lock/last-known";
+  return new Request(key.toString());
+}
+
 export async function readAppLockStatus(requestUrl, cache) {
   const key = appLockCacheKey(requestUrl);
+  const staleKey = appLockStaleCacheKey(requestUrl);
   if (cache) {
     try {
       const cached = await cache.match(key);
@@ -44,23 +53,40 @@ export async function readAppLockStatus(requestUrl, cache) {
     } catch { /* Verify with the authoritative Vercel lock endpoint. */ }
   }
 
-  const response = await fetch(APP_LOCK_ORIGIN, {
-    headers: { Accept: "application/json", "Cache-Control": "no-cache", Pragma: "no-cache" },
-    cache: "no-store",
-    signal: AbortSignal.timeout(3000)
-  });
-  if (!response.ok) throw new Error("App lock status HTTP " + response.status);
-  const state = await response.json();
-  if (typeof state?.locked !== "boolean") throw new Error("App lock status response is invalid");
+  try {
+    const response = await fetch(APP_LOCK_ORIGIN, {
+      headers: { Accept: "application/json", "Cache-Control": "no-cache", Pragma: "no-cache" },
+      cache: "no-store",
+      signal: AbortSignal.timeout(3000)
+    });
+    if (!response.ok) throw new Error("App lock status HTTP " + response.status);
+    const state = await response.json();
+    if (typeof state?.locked !== "boolean") throw new Error("App lock status response is invalid");
 
-  if (cache) {
-    try {
-      await cache.put(key, Response.json(state, {
+    if (cache) {
+      const fresh = Response.json(state, {
         headers: { ...jsonHeaders, "Cache-Control": "public, max-age=" + APP_LOCK_CACHE_TTL }
-      }));
-    } catch { /* A cache write must not break the access decision. */ }
+      });
+      const stale = Response.json(state, {
+        headers: { ...jsonHeaders, "Cache-Control": "public, max-age=" + APP_LOCK_STALE_TTL }
+      });
+      try {
+        await Promise.all([cache.put(key, fresh), cache.put(staleKey, stale)]);
+      } catch { /* Cache writes must not break an authoritative access decision. */ }
+    }
+    return state;
+  } catch (error) {
+    if (cache) {
+      try {
+        const stale = await cache.match(staleKey);
+        if (stale) {
+          const state = await stale.json();
+          if (typeof state?.locked === "boolean") return { ...state, stale: true };
+        }
+      } catch { /* No last-known state: keep the fail-closed access policy. */ }
+    }
+    throw error;
   }
-  return state;
 }
 
 async function guardAppLock(request) {
