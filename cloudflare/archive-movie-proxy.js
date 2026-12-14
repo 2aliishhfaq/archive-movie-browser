@@ -7,6 +7,8 @@ const cors = {
 const allowed = host => host === "archive.org" || host.endsWith(".archive.org");
 const jsonHeaders = { ...cors, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
 const CATALOG_ORIGIN = "https://reelboxe.vercel.app/api/movies";
+const APP_LOCK_ORIGIN = "https://reelboxe.vercel.app/api/app-lock";
+const APP_LOCK_CACHE_TTL = 1; // Propagate lock changes within one second without adding an origin round trip per MP4 byte range.
 // A manual sync advances the catalogue version. Cache the tiny version pointer at the edge
 // for 15 seconds so routine catalogue requests do not hit Redis on every page view.
 const CATALOG_VERSION_TTL = 15;
@@ -19,6 +21,62 @@ function withHeaders(response, extra = {}) {
   const headers = new Headers(response.headers);
   for (const [name, value] of Object.entries(extra)) headers.set(name, value);
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+}
+
+
+export function appLockCacheKey(requestUrl) {
+  const request = new URL(requestUrl);
+  const key = new URL(request.origin);
+  key.pathname = "/__edge_cache/v8/app-lock/status";
+  return new Request(key.toString());
+}
+
+export async function readAppLockStatus(requestUrl, cache) {
+  const key = appLockCacheKey(requestUrl);
+  if (cache) {
+    try {
+      const cached = await cache.match(key);
+      if (cached) {
+        const state = await cached.json();
+        if (typeof state?.locked === "boolean") return state;
+      }
+    } catch { /* Verify with the authoritative Vercel lock endpoint. */ }
+  }
+
+  const response = await fetch(APP_LOCK_ORIGIN, {
+    headers: { Accept: "application/json", "Cache-Control": "no-cache", Pragma: "no-cache" },
+    cache: "no-store",
+    signal: AbortSignal.timeout(3000)
+  });
+  if (!response.ok) throw new Error("App lock status HTTP " + response.status);
+  const state = await response.json();
+  if (typeof state?.locked !== "boolean") throw new Error("App lock status response is invalid");
+
+  if (cache) {
+    try {
+      await cache.put(key, Response.json(state, {
+        headers: { ...jsonHeaders, "Cache-Control": "public, max-age=" + APP_LOCK_CACHE_TTL }
+      }));
+    } catch { /* A cache write must not break the access decision. */ }
+  }
+  return state;
+}
+
+async function guardAppLock(request) {
+  try {
+    const state = await readAppLockStatus(request.url, globalThis.caches?.default);
+    if (!state.locked) return null;
+    return Response.json(
+      { error: "ReelBox is locked. Administrator sign-in is required.", adminUrl: "/admin" },
+      { status: 423, headers: jsonHeaders }
+    );
+  } catch {
+    // Fail closed: a missing lock-state check must never make an old cached catalogue public.
+    return Response.json(
+      { error: "Unable to verify ReelBox access. Please retry or sign in as Admin.", adminUrl: "/admin" },
+      { status: 503, headers: { ...jsonHeaders, "Retry-After": "5" } }
+    );
+  }
 }
 
 export function catalogScope(url) {
@@ -663,6 +721,10 @@ export default {
         catalogueCache: true, archiveFallback: true,
         rangeStreaming: true, fmp4RangeCache: true, rangeChunkBytes: FMP4_RANGE_CHUNK_BYTES, hlsProxy: false, secureArchiveAllowlist: true
       }, { headers: jsonHeaders });
+    }
+    if (url.pathname === "/catalog" || url.pathname === "/stream" || url.pathname === "/") {
+      const denied = await guardAppLock(request);
+      if (denied) return denied;
     }
     if (url.pathname === "/catalog") return handleCatalog(request, ctx);
     if (url.pathname === "/hls") return Response.json({ error: "HLS is disabled; ReelBox streams MP4 directly from Internet Archive." }, { status: 410, headers: jsonHeaders });
