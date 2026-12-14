@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import worker, { appLockCacheKey, catalogCacheKeys, catalogLastGoodCacheKey, catalogScope, catalogVersionCacheKeys, isPublishedCatalogPayload, readAppLockStatus, readCatalogCacheVersion, resolveCachedCatalogVersion } from './archive-movie-proxy.js';
+import worker, { appLockCacheKey, catalogCacheKeys, catalogLastGoodCacheKey, catalogResilientCacheKey, catalogScope, catalogVersionCacheKeys, isPublishedCatalogPayload, readAppLockStatus, readCatalogCacheVersion, resolveCachedCatalogVersion } from './archive-movie-proxy.js';
 
 test('catalogue cache keys are versioned so mutations cannot reuse previous catalogue entries', () => {
   const [oldFresh, oldStale] = catalogCacheKeys('https://worker.test/catalog?limit=24&offset=0', '12');
@@ -244,6 +244,66 @@ test('last-good catalogue snapshot has a stable per-view key across generations'
   assert.equal(oldKey.url, newKey.url);
   assert.notEqual(oldKey.url, otherCategory.url);
   assert.match(oldKey.url, /last-good\?category=Action/);
+});
+
+test('Redis quota outage still uses a short edge cache and long-lived last-good Admin catalogue', async () => {
+  const originalFetch = globalThis.fetch;
+  const originalCaches = globalThis.caches;
+  const cache = createCache();
+  globalThis.caches = { default: cache };
+  const requestUrl = 'https://worker.test/catalog?grouped=1&shelfLimit=8&catalogShape=5';
+  const freshKey = catalogResilientCacheKey(requestUrl, 'home');
+  const lastGoodKey = catalogLastGoodCacheKey(requestUrl, 'home');
+  const waits = [];
+  let originCalls = 0;
+  let originFails = false;
+
+  globalThis.fetch = async input => {
+    const url = new URL(input);
+    if (url.hostname === 'reelboxe.vercel.app' && url.searchParams.get('appLock') === '1') return Response.json({ locked: false });
+    if (url.hostname === 'reelboxe.vercel.app' && url.searchParams.get('cacheVersion') === '1') {
+      return Response.json({ version: null, cacheable: false });
+    }
+    if (url.hostname === 'reelboxe.vercel.app') {
+      originCalls += 1;
+      if (originFails) return new Response('Vercel/Neon temporarily unavailable', { status: 503 });
+      return Response.json({
+        shelves: [{ category: 'Action Movie', total: 1, movies: [{
+          id: '59', movie_name: 'Admin published movie',
+          movie_link: 'https://archive.org/download/item/movie.mp4'
+        }]}],
+        categories: ['Action Movie']
+      });
+    }
+    throw new Error('Unexpected external request');
+  };
+
+  try {
+    const ctx = { waitUntil(promise) { waits.push(promise); } };
+    const first = await worker.fetch(new Request(requestUrl), {}, ctx);
+    assert.equal(first.status, 200);
+    assert.equal(first.headers.get('X-Cache'), 'EDGE-RESILIENT-MISS');
+    await Promise.all(waits.splice(0));
+    assert.ok(await cache.match(freshKey));
+    assert.equal((await cache.match(lastGoodKey)).headers.get('Cache-Control'), 'public, max-age=2592000');
+
+    const second = await worker.fetch(new Request(requestUrl), {}, ctx);
+    assert.equal(second.status, 200);
+    assert.equal(second.headers.get('X-Cache'), 'EDGE-RESILIENT-HIT');
+    assert.equal(originCalls, 1, 'short edge cache must shield the origin while Redis cache generations are unavailable');
+
+    cache.entries.delete(freshKey.url);
+    originFails = true;
+    const outage = await worker.fetch(new Request(requestUrl), {}, ctx);
+    assert.equal(outage.status, 200);
+    assert.equal(outage.headers.get('X-Cache'), 'EDGE-LAST-GOOD');
+    assert.equal((await outage.json()).shelves[0].movies[0].id, '59');
+    assert.equal(originCalls, 2);
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalCaches === undefined) delete globalThis.caches;
+    else globalThis.caches = originalCaches;
+  }
 });
 
 test('a failed origin refresh keeps the previous good catalogue visible until the new version warms', async () => {
