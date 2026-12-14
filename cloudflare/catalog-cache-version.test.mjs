@@ -107,7 +107,7 @@ test('home, search, category and category-index outages never use Archive.org or
   let archiveCalls = 0;
   globalThis.fetch = async input => {
     const url = new URL(input);
-    if (url.hostname === 'reelboxe.vercel.app' && url.pathname === '/api/app-lock') return Response.json({ locked: false });
+    if (url.hostname === 'reelboxe.vercel.app' && url.pathname === '/api/movies' && url.searchParams.get('appLock') === '1') return Response.json({ locked: false });
     if (url.hostname === 'reelboxe.vercel.app' && url.searchParams.get('cacheVersion') === '1') {
       return Response.json({ version: '42', cacheable: true });
     }
@@ -144,7 +144,7 @@ test('rejects an Archive.org public search payload returned by the catalogue ori
   let archiveCalls = 0;
   globalThis.fetch = async input => {
     const url = new URL(input);
-    if (url.hostname === 'reelboxe.vercel.app' && url.pathname === '/api/app-lock') return Response.json({ locked: false });
+    if (url.hostname === 'reelboxe.vercel.app' && url.pathname === '/api/movies' && url.searchParams.get('appLock') === '1') return Response.json({ locked: false });
     if (url.hostname === 'reelboxe.vercel.app' && url.searchParams.get('cacheVersion') === '1') {
       return Response.json({ version: '77', cacheable: true });
     }
@@ -258,7 +258,7 @@ test('a failed origin refresh keeps the previous good catalogue visible until th
   globalThis.fetch = async input => {
     const url = new URL(input);
     if (url.hostname !== 'reelboxe.vercel.app') return originalFetch(input);
-    if (url.pathname === '/api/app-lock') return Response.json({ locked: false });
+    if (url.pathname === '/api/movies' && url.searchParams.get('appLock') === '1') return Response.json({ locked: false });
     if (url.searchParams.get('cacheVersion') === '1') return Response.json({ version, cacheable: true });
     originCalls += 1;
     if (originFails) return new Response('temporary database outage', { status: 503 });
@@ -314,7 +314,7 @@ test('Cloudflare lock status has a dedicated short-lived cache key', async () =>
   let reads = 0;
   try {
     globalThis.fetch = async url => {
-      assert.equal(String(url), 'https://reelboxe.vercel.app/api/app-lock');
+      assert.equal(String(url), 'https://reelboxe.vercel.app/api/movies?appLock=1');
       reads += 1;
       return Response.json({ locked: false });
     };
@@ -337,7 +337,7 @@ test('a locked app blocks catalogue responses even when an old catalogue is alre
   globalThis.caches = { default: cache };
   try {
     globalThis.fetch = async url => {
-      assert.equal(String(url), 'https://reelboxe.vercel.app/api/app-lock');
+      assert.equal(String(url), 'https://reelboxe.vercel.app/api/movies?appLock=1');
       return Response.json({ locked: true });
     };
     const response = await worker.fetch(request, {}, { waitUntil() {} });
@@ -358,7 +358,7 @@ test('a locked app blocks MP4 proxy requests before any Archive.org range reques
   try {
     globalThis.fetch = async url => {
       const parsed = new URL(url);
-      if (parsed.pathname === '/api/app-lock') return Response.json({ locked: true });
+      if (parsed.pathname === '/api/movies' && parsed.searchParams.get('appLock') === '1') return Response.json({ locked: true });
       archiveCalls += 1;
       throw new Error('Archive.org must not be reached while the app is locked');
     };
