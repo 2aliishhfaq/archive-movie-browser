@@ -316,31 +316,6 @@ function MoviePlayerModal({
   ) || null;
   const downloadFileName = activeArchiveEpisode?.file || activeVideoSource?.fileName || getArchiveItemFileName(selectedVideoLink) || '';
   const downloadUrl = getArchiveMovieDirectDownloadUrl(selectedVideoLink, downloadFileName);
-  const downloadName = (downloadFileName.split('/').pop() || (selected?.movie_name || 'video') + '.mp4')
-    .replace(/[\\/:*?"<>|\x00-\x1f]/g, '_');
-  const handleDirectDownload = async event => {
-    // Stream directly from Archive.org to disk; never buffer a large MP4 in memory
-    // and never route download traffic through the Cloudflare Worker.
-    if (typeof window.showSaveFilePicker !== 'function') return;
-    event.preventDefault();
-    let writable;
-    try {
-      const fileHandle = await window.showSaveFilePicker({
-        suggestedName: downloadName,
-        types: [{ description: 'MP4 video', accept: { 'video/mp4': ['.mp4', '.m4v', '.mpeg4'] } }],
-      });
-      const response = await fetch(downloadUrl, { method: 'GET', mode: 'cors', credentials: 'omit' });
-      if (!response.ok || !response.body) throw new Error('Archive.org download request failed');
-      writable = await fileHandle.createWritable();
-      await response.body.pipeTo(writable);
-    } catch (error) {
-      try { await writable?.abort(); } catch { /* Ignore partial-file cleanup errors. */ }
-      if (error?.name !== 'AbortError') {
-        // Fallback remains a same-tab direct Archive.org request, not a Worker proxy.
-        window.location.assign(downloadUrl);
-      }
-    }
-  };
   const selectedPoster = getOptimizedPosterUrl(selected?.poster, { compact: compactPosters }) || selected?.poster || undefined;
   const activeSourceKey = activeVideoSource
     ? activeVideoSource.url + (playback.proxyFallback ? ':direct' : ':proxy')
@@ -426,7 +401,7 @@ function MoviePlayerModal({
         </select>
       </label>
     </div>}
-    <div className="player-info"><div><h2>{selected.movie_name}</h2></div><span className="download-caption">Keep a copy to watch offline</span><a className="download-button" href={downloadUrl} download={downloadName} onClick={handleDirectDownload} rel="noreferrer" aria-label={'Download ' + selected.movie_name}>DOWNLOAD VIDEO ↓</a></div>
+    <div className="player-info"><div><h2>{selected.movie_name}</h2></div><span className="download-caption">Keep a copy to watch offline</span><a className="download-button" href={downloadUrl} rel="noreferrer" aria-label={'Download ' + selected.movie_name}>DOWNLOAD VIDEO ↓</a></div>
   </section>;
 }
 
