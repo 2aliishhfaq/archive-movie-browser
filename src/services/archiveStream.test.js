@@ -12,14 +12,10 @@ import {
   isFmp4FileName,
 } from './archiveStream.js';
 
-test('download action streams Archive.org directly to a chosen file without Worker routing or a new tab', async () => {
+test('download attachment uses a direct user-initiated navigation instead of a hidden iframe', async () => {
   const app = await readFile(new URL('../App.jsx', import.meta.url), 'utf8');
-  assert.match(app, /window\.showSaveFilePicker/);
-  assert.match(app, /fetch\(downloadUrl, \{ method: 'GET', mode: 'cors', credentials: 'omit' \}\)/);
-  assert.match(app, /response\.body\.pipeTo\(writable\)/);
-  assert.match(app, /className="download-button" href=\{downloadUrl\} download=\{downloadName\} onClick=\{handleDirectDownload\}/);
-  assert.doesNotMatch(app, /target="reelbox-download-frame"/);
-  assert.doesNotMatch(app, /getArchiveMovieDownloadUrl\(/);
+  assert.match(app, /className="download-button" href=\{downloadUrl\} rel="noreferrer"/);
+  assert.doesNotMatch(app, /reelbox-download-frame/);
 });
 
 test('uses the proven eight MiB range block size after the startup block', () => {
@@ -76,15 +72,12 @@ test('rejects unsafe or malformed download URLs', () => {
 });
 
 
-test('download action streams Archive.org directly to disk without Worker routing or a new tab', async () => {
+test('download action navigates directly to the Archive attachment from the click gesture', async () => {
   const app = await readFile(new URL('../App.jsx', import.meta.url), 'utf8');
   assert.match(app, /const downloadUrl = getArchiveMovieDirectDownloadUrl\(selectedVideoLink, downloadFileName\)/);
-  assert.match(app, /window\.showSaveFilePicker/);
-  assert.match(app, /fetch\(downloadUrl, \{ method: 'GET', mode: 'cors', credentials: 'omit' \}\)/);
-  assert.match(app, /response\.body\.pipeTo\(writable\)/);
-  assert.match(app, /className="download-button" href=\{downloadUrl\} download=\{downloadName\} onClick=\{handleDirectDownload\}/);
-  assert.doesNotMatch(app, /target="reelbox-download-frame"/);
-  assert.doesNotMatch(app, /getArchiveMovieDownloadUrl\(/);
+  assert.match(app, /className="download-button" href=\{downloadUrl\} rel="noreferrer"/);
+  assert.doesNotMatch(app, /reelbox-download-frame/);
+  assert.doesNotMatch(app, /className="download-button"[^>]*\sdownload(?:\s|>|=)/);
 });
 
 test('movie downloads point directly to the canonical Archive.org MP4 attachment URL', () => {
