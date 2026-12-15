@@ -12,10 +12,14 @@ import {
   isFmp4FileName,
 } from './archiveStream.js';
 
-test('download attachment uses a direct user-initiated navigation instead of a hidden iframe', async () => {
+test('download action streams Archive.org directly to a chosen file without Worker routing or a new tab', async () => {
   const app = await readFile(new URL('../App.jsx', import.meta.url), 'utf8');
-  assert.match(app, /className="download-button" href=\{downloadUrl\} rel="noreferrer"/);
-  assert.doesNotMatch(app, /reelbox-download-frame/);
+  assert.match(app, /window\\.showSaveFilePicker/);
+  assert.match(app, /fetch\\(downloadUrl, \\{ method: 'GET', mode: 'cors', credentials: 'omit' \\}\\)/);
+  assert.match(app, /response\\.body\\.pipeTo\\(writable\\)/);
+  assert.match(app, /className="download-button" href=\\{downloadUrl\\} download=\\{downloadName\\} onClick=\\{handleDirectDownload\\}/);
+  assert.doesNotMatch(app, /target="reelbox-download-frame"/);
+  assert.doesNotMatch(app, /getArchiveMovieDownloadUrl\\(/);
 });
 
 test('uses the proven eight MiB range block size after the startup block', () => {
