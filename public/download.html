@@ -48,8 +48,8 @@
       const safeFile = file.length <= 500 && !file.startsWith('/') &&
         !file.split('/').some(part => !part || part === '.' || part === '..' || part.includes('\\')) &&
         ![...file].some(ch => ch.charCodeAt(0) < 32 || ch.charCodeAt(0) === 127) &&
-        (!file || /\\.(mp4|m4v|mpeg4)$/i.test(file));
-      if (!/^\\d{1,18}$/.test(id) || !/^(0|[1-9]\\d?)$/.test(episode) || Number(episode) > 39 || !safeFile) {
+        (!file || /\.(mp4|m4v|mpeg4)$/i.test(file));
+      if (!/^\d{1,18}$/.test(id) || !/^(0|[1-9]\d?)$/.test(episode) || Number(episode) > 39 || !safeFile) {
         panel.classList.add('error');
         heading.textContent = 'Download link is invalid';
         message.textContent = 'Please return to ReelBox and try the download again.';
