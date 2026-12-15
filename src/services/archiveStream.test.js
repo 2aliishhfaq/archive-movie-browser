@@ -12,10 +12,13 @@ import {
   isFmp4FileName,
 } from './archiveStream.js';
 
-test('download attachment uses a direct user-initiated navigation instead of a hidden iframe', async () => {
+test('branded download page opens in a new tab without exposing the Archive origin', async () => {
   const app = await readFile(new URL('../App.jsx', import.meta.url), 'utf8');
-  assert.match(app, /className="download-button" href=\{downloadUrl\} rel="noreferrer"/);
-  assert.doesNotMatch(app, /reelbox-download-frame/);
+  const page = await readFile(new URL('../../public/download.html', import.meta.url), 'utf8');
+  assert.match(app, /className="download-button" href=\{downloadPageUrl \|\| undefined\} target="_blank" rel="noopener noreferrer"/);
+  assert.match(app, /getArchiveMovieDownloadUrl\(selected\.id, selectedEpisodeIndex, downloadFileName\)/);
+  assert.match(page, /archive-movie-proxy\.2aliishhfaq\.workers\.dev\/download/);
+  assert.doesNotMatch(page, /https:\/\/archive\.org/);
 });
 
 test('uses the proven eight MiB range block size after the startup block', () => {
@@ -72,12 +75,12 @@ test('rejects unsafe or malformed download URLs', () => {
 });
 
 
-test('download action navigates directly to the Archive attachment from the click gesture', async () => {
+test('download action opens the ReelBox branded download page', async () => {
   const app = await readFile(new URL('../App.jsx', import.meta.url), 'utf8');
-  assert.match(app, /const downloadUrl = getArchiveMovieDirectDownloadUrl\(selectedVideoLink, downloadFileName\)/);
-  assert.match(app, /className="download-button" href=\{downloadUrl\} rel="noreferrer"/);
-  assert.doesNotMatch(app, /reelbox-download-frame/);
-  assert.doesNotMatch(app, /className="download-button"[^>]*\sdownload(?:\s|>|=)/);
+  assert.match(app, /const downloadEndpoint = getArchiveMovieDownloadUrl\(selected\.id, selectedEpisodeIndex, downloadFileName\)/);
+  assert.match(app, /download\.html\?' \+ new URLSearchParams/);
+  assert.match(app, /target="_blank" rel="noopener noreferrer"/);
+  assert.doesNotMatch(app, /getArchiveMovieDirectDownloadUrl\(selectedVideoLink, downloadFileName\)/);
 });
 
 test('movie downloads point directly to the canonical Archive.org MP4 attachment URL', () => {
@@ -111,11 +114,11 @@ test('direct Archive download rejects unsafe hosts, path traversal, and non-MP4 
   ]) assert.equal(getArchiveMovieDirectDownloadUrl(source, file), '');
 });
 
-test('player download link uses Archive.org directly and never targets the Worker download route', async () => {
+test('player download link uses the Worker-backed ReelBox download page', async () => {
   const app = await readFile(new URL('../App.jsx', import.meta.url), 'utf8');
-  assert.match(app, /getArchiveMovieDirectDownloadUrl\(selectedVideoLink, downloadFileName\)/);
-  assert.match(app, /className="download-button" href=\{downloadUrl\}/);
-  assert.doesNotMatch(app, /getArchiveMovieDownloadUrl\(/);
+  assert.match(app, /getArchiveMovieDownloadUrl\(selected\.id, selectedEpisodeIndex, downloadFileName\)/);
+  assert.match(app, /href=\{downloadPageUrl \|\| undefined\}/);
+  assert.doesNotMatch(app, /getArchiveMovieDirectDownloadUrl\(selectedVideoLink, downloadFileName\)/);
 });
 
 test('legacy Archive download helper adds the origin attachment flag for compatibility', () => {
@@ -160,8 +163,7 @@ test('private download URL rejects path traversal and non-video filenames', () =
   assert.equal(getArchiveMovieDownloadUrl('59', 0, 'movie.mkv'), '');
 });
 
-test('download instructions appear directly below the existing Archive.org download button', async () => {
+test('download instructions describe the new branded ReelBox page', async () => {
   const app = await readFile(new URL('../App.jsx', import.meta.url), 'utf8');
-  assert.match(app, /<div className="download-action"><a className="download-button" href=\{downloadUrl\} rel="noreferrer"[^>]*>DOWNLOAD VIDEO ↓<\/a><small className="download-instructions">Click DOWNLOAD VIDEO\. On the next screen, click ⋮ and select Download\.<\/small><\/div>/);
-  assert.doesNotMatch(app, /Keep a copy to watch offline/);
+  assert.match(app, /A secure ReelBox download page will open in a new tab\./);
 });
