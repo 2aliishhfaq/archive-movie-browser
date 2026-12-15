@@ -159,3 +159,9 @@ test('private download URL rejects path traversal and non-video filenames', () =
   assert.equal(getArchiveMovieDownloadUrl('59', 0, 'Season 1/../../private.mp4'), '');
   assert.equal(getArchiveMovieDownloadUrl('59', 0, 'movie.mkv'), '');
 });
+
+test('download instructions appear directly below the existing Archive.org download button', async () => {
+  const app = await readFile(new URL('../App.jsx', import.meta.url), 'utf8');
+  assert.match(app, /<div className="download-action"><a className="download-button" href=\{downloadUrl\} rel="noreferrer"[^>]*>DOWNLOAD VIDEO ↓<\/a><small className="download-instructions">Click DOWNLOAD VIDEO\. On the next screen, click ⋮ and select Download\.<\/small><\/div>/);
+  assert.doesNotMatch(app, /Keep a copy to watch offline/);
+});

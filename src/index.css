@@ -1313,3 +1313,41 @@
     gap: 30px 20px;
   }
 }
+
+
+/* Keep download guidance directly beneath its action on desktop and mobile. */
+.download-action {
+  display: flex;
+  flex: 0 1 340px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 9px;
+  min-width: 0;
+  max-width: 340px;
+}
+.download-instructions {
+  display: block;
+  color: #aaa79e;
+  font: 10px/1.55 'DM Mono', monospace;
+  text-align: center;
+}
+@media (max-width: 700px) {
+  .download-action {
+    width: 100%;
+    max-width: none;
+    flex: 0 0 auto;
+  }
+  .download-instructions {
+    text-align: center;
+  }
+}
+@media (orientation: landscape) and (max-height: 560px) {
+  .download-action {
+    flex: 0 1 310px;
+    max-width: 310px;
+    gap: 5px;
+  }
+  .download-instructions {
+    font-size: 9px;
+  }
+}
