@@ -12,10 +12,10 @@ import {
   isFmp4FileName,
 } from './archiveStream.js';
 
-test('download attachment targets a hidden frame instead of navigating the mobile browser tab', async () => {
+test('download attachment uses a direct user-initiated navigation instead of a hidden iframe', async () => {
   const app = await readFile(new URL('../App.jsx', import.meta.url), 'utf8');
-  assert.match(app, /<iframe title="ReelBox download handler" name="reelbox-download-frame" hidden/);
-  assert.match(app, /className="download-button" href=\{downloadUrl\} target="reelbox-download-frame" rel="noreferrer"/);
+  assert.match(app, /className="download-button" href=\{downloadUrl\} rel="noreferrer"/);
+  assert.doesNotMatch(app, /reelbox-download-frame/);
 });
 
 test('uses the proven eight MiB range block size after the startup block', () => {
@@ -72,11 +72,11 @@ test('rejects unsafe or malformed download URLs', () => {
 });
 
 
-test('download action stays in a hidden frame instead of navigating the visible browser tab', async () => {
+test('download action navigates directly to the Archive attachment from the click gesture', async () => {
   const app = await readFile(new URL('../App.jsx', import.meta.url), 'utf8');
   assert.match(app, /const downloadUrl = getArchiveMovieDirectDownloadUrl\(selectedVideoLink, downloadFileName\)/);
-  assert.match(app, /<iframe title="ReelBox download handler" name="reelbox-download-frame" hidden/);
-  assert.match(app, /className="download-button" href=\{downloadUrl\} target="reelbox-download-frame" rel="noreferrer"/);
+  assert.match(app, /className="download-button" href=\{downloadUrl\} rel="noreferrer"/);
+  assert.doesNotMatch(app, /reelbox-download-frame/);
   assert.doesNotMatch(app, /className="download-button"[^>]*\sdownload(?:\s|>|=)/);
 });
 
@@ -114,7 +114,7 @@ test('direct Archive download rejects unsafe hosts, path traversal, and non-MP4 
 test('player download link uses Archive.org directly and never targets the Worker download route', async () => {
   const app = await readFile(new URL('../App.jsx', import.meta.url), 'utf8');
   assert.match(app, /getArchiveMovieDirectDownloadUrl\(selectedVideoLink, downloadFileName\)/);
-  assert.match(app, /target="reelbox-download-frame"/);
+  assert.match(app, /className="download-button" href=\{downloadUrl\}/);
   assert.doesNotMatch(app, /getArchiveMovieDownloadUrl\(/);
 });
 
