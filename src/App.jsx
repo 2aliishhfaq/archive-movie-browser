@@ -1,5 +1,5 @@
 import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
-import { getArchiveStreamUrl, getArchiveMovieDirectDownloadUrl } from './services/archiveStream.js';
+import { getArchiveStreamUrl, getArchiveMovieDownloadUrl } from './services/archiveStream.js';
 import { normalizeSelectedMovie, getSafeMovieLinks } from './services/movieSelection.js';
 import ErrorBoundary from './components/ErrorBoundary.jsx';
 import { readLocalStorage, writeLocalStorage, removeLocalStorage } from './services/safeStorage.js';
@@ -315,7 +315,14 @@ function MoviePlayerModal({
     String(item.season) + ':' + item.episode === archiveMedia.selectedEpisodeKey
   ) || null;
   const downloadFileName = activeArchiveEpisode?.file || activeVideoSource?.fileName || getArchiveItemFileName(selectedVideoLink) || '';
-  const downloadUrl = getArchiveMovieDirectDownloadUrl(selectedVideoLink, downloadFileName);
+  const downloadEndpoint = getArchiveMovieDownloadUrl(selected.id, selectedEpisodeIndex, downloadFileName);
+  const downloadPageUrl = downloadEndpoint
+    ? '/download.html?' + new URLSearchParams({
+        id: String(selected.id),
+        episode: String(selectedEpisodeIndex),
+        ...(downloadFileName ? { file: downloadFileName } : {}),
+      }).toString()
+    : '';
   const selectedPoster = getOptimizedPosterUrl(selected?.poster, { compact: compactPosters }) || selected?.poster || undefined;
   const activeSourceKey = activeVideoSource
     ? activeVideoSource.url + (playback.proxyFallback ? ':direct' : ':proxy')
@@ -401,7 +408,7 @@ function MoviePlayerModal({
         </select>
       </label>
     </div>}
-    <div className="player-info"><div><h2>{selected.movie_name}</h2></div><div className="download-action"><a className="download-button" href={downloadUrl} rel="noreferrer" aria-label={'Download ' + selected.movie_name}>DOWNLOAD VIDEO ↓</a><small className="download-instructions">Click DOWNLOAD VIDEO. On the next screen, click ⋮ and select Download.</small></div></div>
+    <div className="player-info"><div><h2>{selected.movie_name}</h2></div><div className="download-action"><a className="download-button" href={downloadPageUrl || undefined} target="_blank" rel="noopener noreferrer" aria-disabled={!downloadPageUrl} aria-label={'Download ' + selected.movie_name}>DOWNLOAD VIDEO ↓</a><small className="download-instructions">A secure ReelBox download page will open in a new tab.</small></div></div>
   </section>;
 }
 
