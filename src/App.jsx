@@ -401,7 +401,7 @@ function MoviePlayerModal({
         </select>
       </label>
     </div>}
-    <div className="player-info"><div><h2>{selected.movie_name}</h2></div><span className="download-caption">Keep a copy to watch offline</span><a className="download-button" href={downloadUrl} rel="noreferrer" aria-label={'Download ' + selected.movie_name}>DOWNLOAD VIDEO ↓</a></div>
+    <div className="player-info"><div><h2>{selected.movie_name}</h2></div><div className="download-action"><a className="download-button" href={downloadUrl} rel="noreferrer" aria-label={'Download ' + selected.movie_name}>DOWNLOAD VIDEO ↓</a><small className="download-instructions">Click DOWNLOAD VIDEO. On the next screen, click ⋮ and select Download.</small></div></div>
   </section>;
 }
 
