@@ -199,3 +199,25 @@ test('Archive MP4 playback uses native progressive buffering and first-frame fai
   assert.match(app, /<source src=\{activeVideoSource\.url\} type="video\/mp4" \/>/);
   assert.doesNotMatch(app, /getArchiveStreamUrl\(activeVideoSource\.url\)/);
 });
+
+
+test('starts playback on the first decoded frame and retries sustained buffer stalls', async () => {
+  const app = await readFile(new URL('../App.jsx', import.meta.url), 'utf8');
+  assert.match(app, /onLoadedData=\{event => \{/);
+  assert.match(app, /const playAttempt = video\.play\(\)/);
+  assert.match(app, /onWaiting=\{handleBufferWait\}/);
+  assert.match(app, /onStalled=\{handleBufferWait\}/);
+  assert.match(app, /\}, 8500\);/);
+  assert.match(app, /getFailoverResumeTime\(video\.currentTime, video\.duration\)/);
+  assert.match(app, /current\.index \+ 1 < current\.sources\.length/);
+  assert.match(app, /if \(!video\.isConnected \|\| video\.paused \|\| video\.readyState >= 3\) return/);
+});
+
+test('shows short bold dual-audio download guidance with professional spacing', async () => {
+  const app = await readFile(new URL('../App.jsx', import.meta.url), 'utf8');
+  const css = await readFile(new URL('../index.css', import.meta.url), 'utf8');
+  assert.match(app, /<strong className="download-instructions">To download dual-audio movies, click DOWNLOAD VIDEO\.<\/strong>/);
+  assert.doesNotMatch(app, /Your video download will start automatically\./);
+  assert.match(css, /\.player-info \.download-action\{\s*gap:18px/);
+  assert.match(css, /\.player-info \.download-instructions\{[\s\S]*?font:800 13px/);
+});
