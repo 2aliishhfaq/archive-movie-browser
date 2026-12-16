@@ -62,3 +62,30 @@ test('non-GET health requests are rejected without touching services', async () 
   assert.equal(res.headers.Allow, 'GET');
   assert.equal(touched, false);
 });
+
+
+test('health check prefers active Upstash credentials over stale legacy KV values', async () => {
+  let redisUrl;
+  let authorization;
+  const handler = createHealthHandler({
+    env: {
+      DATABASE_URL: 'postgres://test',
+      UPSTASH_REDIS_REST_URL: 'https://filmio.upstash.test',
+      UPSTASH_REDIS_REST_TOKEN: 'active-upstash-token',
+      KV_REST_API_URL: 'https://legacy-kv.test',
+      KV_REST_API_TOKEN: 'stale-kv-token',
+    },
+    neonClient: () => async () => [{ ok: 1 }],
+    fetchImpl: async (url, options) => {
+      redisUrl = url;
+      authorization = options.headers.Authorization;
+      return Response.json({ result: 'PONG' });
+    },
+  });
+  const res = response();
+  await handler({ method: 'GET' }, res);
+  assert.equal(res.statusCode, 200);
+  assert.equal(redisUrl, 'https://filmio.upstash.test');
+  assert.equal(authorization, 'Bearer active-upstash-token');
+  assert.deepEqual(JSON.parse(res.body).checks, { database: true, redis: true });
+});
