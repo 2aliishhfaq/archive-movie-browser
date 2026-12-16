@@ -16,12 +16,14 @@ import {
 test('extracts identifiers only from HTTPS Internet Archive item URLs', () => {
   assert.equal(getArchiveItemIdentifier('https://archive.org/details/series_item'), 'series_item');
   assert.equal(getArchiveItemIdentifier('https://ia801.us.archive.org/download/series_item/S01E01.mp4'), 'series_item');
+  assert.equal(getArchiveItemIdentifier('https://ia800504.us.archive.org/12/items/series_item/S01E01.mp4'), 'series_item');
   assert.equal(getArchiveItemIdentifier('https://example.com/download/series_item/a.mp4'), null);
   assert.equal(getArchiveItemIdentifier('http://archive.org/details/series_item'), null);
 });
 
 test('extracts nested file names from Archive download links without losing spaces', () => {
   assert.equal(getArchiveItemFileName('https://archive.org/download/series_item/Season%201/Episode%2001%20-%20A%20%26%20B.ia.mp4?download=0'), 'Season 1/Episode 01 - A & B.ia.mp4');
+  assert.equal(getArchiveItemFileName('https://ia800504.us.archive.org/12/items/series_item/Season%201/Episode%2001.ia.mp4'), 'Season 1/Episode 01.ia.mp4');
   assert.equal(getArchiveItemFileName('https://example.com/download/series_item/S01E01.mp4'), null);
 });
 
