@@ -104,7 +104,7 @@ export function buildArchivePlaybackSources(metadata, identifier, fileName) {
  * are deliberately not substituted for the requested video.
  */
 export function getArchiveFastStartAlternative(files = [], requestedFileName = '') {
-  const requested = String(requestedFileName || '').replace(/\\\\/g, '/').toLowerCase();
+  const requested = String(requestedFileName || '').replace(/\\/g, '/').toLowerCase();
   if (!requested || /\\.ia\\.mp4$/i.test(requested) || !/\\.mp4$/i.test(requested)) return null;
 
   const expected = requested.replace(/\\.mp4$/i, '.ia.mp4');
@@ -112,7 +112,7 @@ export function getArchiveFastStartAlternative(files = [], requestedFileName = '
     file &&
     typeof file.name === 'string' &&
     file.name.length < 500 &&
-    file.name.replace(/\\\\/g, '/').toLowerCase() === expected &&
+    file.name.replace(/\\/g, '/').toLowerCase() === expected &&
     VIDEO_FILE.test(file.name)
   ) || null;
 }
@@ -196,11 +196,9 @@ export function groupArchiveSeasons(files = []) {
 
 
 /**
- * Startup watchdog policy: bypass a stalled edge proxy, then try another Archive
- * storage source, and finally let the caller use the Archive.org embedded player.
+ * Startup watchdog policy for direct-origin playback: try the next Archive
+ * storage host, then let the caller use the Archive.org embedded player.
  */
-export function getStartupFallbackPlan({ proxyAttempt = false, hasNextSource = false } = {}) {
-  if (proxyAttempt) return 'direct';
-  if (hasNextSource) return 'next-source';
-  return 'archive-embed';
+export function getStartupFallbackPlan({ hasNextSource = false } = {}) {
+  return hasNextSource ? 'next-source' : 'archive-embed';
 }
