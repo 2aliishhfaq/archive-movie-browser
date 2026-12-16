@@ -19,8 +19,8 @@ export function createHealthHandler({ neonClient = neon, fetchImpl = fetch, env 
     } catch (error) { console.error('health-database', error.message); }
 
     try {
-      const url = env.KV_REST_API_URL || env.UPSTASH_REDIS_REST_URL;
-      const token = env.KV_REST_API_TOKEN || env.UPSTASH_REDIS_REST_TOKEN;
+      const url = env.UPSTASH_REDIS_REST_URL || env.KV_REST_API_URL;
+      const token = env.UPSTASH_REDIS_REST_TOKEN || env.KV_REST_API_TOKEN;
       if (url && token) {
         const response = await fetchImpl(url.replace(/\/+$/, ''), {
           method: 'POST',
