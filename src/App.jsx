@@ -6,7 +6,7 @@ import { readLocalStorage, writeLocalStorage, removeLocalStorage } from './servi
 import { normalizeCatalogData, getOptimizedPosterUrl } from './services/catalogData.js';
 import { normalizeHomeCatalog } from './services/catalogShelves.js';
 import { CATALOG_EDGE_URL, MOVIE_CHANGE_KEY } from './services/catalogClient.js';
-import { buildArchivePlaybackSources, getArchiveFastStartAlternative, getArchiveItemFileName, getArchiveItemIdentifier, getArchiveVideoCandidates, groupArchiveSeasons, getFailoverResumeTime, getStartupFallbackPlan } from './services/archivePlayback.js';
+import { buildArchivePlaybackSources, buildArchiveWorkerFallback, getArchiveFastStartAlternative, getArchiveItemFileName, getArchiveItemIdentifier, getArchiveVideoCandidates, groupArchiveSeasons, getFailoverResumeTime, getStartupFallbackPlan } from './services/archivePlayback.js';
 
 const imageFallback = 'https://placehold.co/480x720/171717/f5f5f5?text=No+Poster';
 const INSTALL_CHECK_INTERVAL = 24 * 60 * 60 * 1000;
@@ -76,7 +76,13 @@ async function resolveArchivePlaybackSources(source, signal) {
   const directSource = isDirectVideoUrl(source) ? source : null;
   const identifier = getArchiveItemIdentifier(source);
   if (!identifier) {
-    return { sources: directSource ? [{ server: 'DIRECT', url: directSource }] : [], identifier: null, metadata: null, seasons: [], selectedEpisode: null };
+    const workerFallback = directSource ? buildArchiveWorkerFallback(directSource) : null;
+    return {
+      sources: directSource
+        ? [{ server: 'DIRECT', url: directSource }, ...(workerFallback ? [workerFallback] : [])]
+        : [],
+      identifier: null, metadata: null, seasons: [], selectedEpisode: null,
+    };
   }
 
   // A direct MP4 URL is an explicit playback choice. Start it immediately; discover
@@ -89,8 +95,12 @@ async function resolveArchivePlaybackSources(source, signal) {
       cache: 'force-cache',
       signal,
     }).then(response => response.ok ? response.json() : null).catch(() => null);
+    const workerFallback = buildArchiveWorkerFallback(directSource, fileName);
     return {
-      sources: [{ server: 'ARCHIVE', url: directSource, fileName }],
+      sources: [
+        { server: 'ARCHIVE', url: directSource, fileName },
+        ...(workerFallback ? [workerFallback] : []),
+      ],
       identifier, metadata: null, metadataPromise, seasons: [], selectedEpisode: null,
     };
   }
@@ -322,14 +332,22 @@ function MoviePlayerModal({
   const selectedPoster = getOptimizedPosterUrl(selected?.poster, { compact: compactPosters }) || selected?.poster || undefined;
   const activeSourceKey = activeVideoSource ? activeVideoSource.url : '';
   const [loadedSourceKey, setLoadedSourceKey] = useState('');
+  const [manualPlayRequired, setManualPlayRequired] = useState(false);
+  const [playerError, setPlayerError] = useState('');
+  const videoRef = useRef(null);
   const stallTimerRef = useRef(null);
   const metadataLoaded = Boolean(activeSourceKey) && loadedSourceKey === activeSourceKey;
+
+  useEffect(() => {
+    setManualPlayRequired(false);
+    setPlayerError('');
+  }, [activeSourceKey]);
 
   // Do not let a stalled edge request leave the player loading forever.
   useEffect(() => {
     if (!activeVideoSource || metadataLoaded) return undefined;
-    // Playback starts at the Archive.org MP4 URL; the Worker is deliberately bypassed.
-    // Give the direct MP4 a short first-frame window before trying the next Archive storage source.
+    // Archive.org remains first. The range-aware Worker is queued as an automatic
+    // fallback and is used only when direct playback fails or stalls.
     const timer = window.setTimeout(() => {
       const plan = getStartupFallbackPlan({
         hasNextSource: playback.index + 1 < sources.length,
@@ -337,9 +355,9 @@ function MoviePlayerModal({
       if (plan === 'next-source') {
         setPlayback(current => ({ ...current, index: current.index + 1, resumeAt: 0 }));
       } else {
-        setPlayback(current => ({ ...current, status: 'fallback', sources: [], index: 0, resumeAt: 0 }));
+        setPlayback(current => ({ ...current, status: 'error' }));
       }
-    }, 12_000);
+    }, 8_000);
     return () => window.clearTimeout(timer);
   }, [activeSourceKey, activeVideoSource, metadataLoaded, playback.index, playback.proxyFallback, sources.length]);
 
@@ -360,7 +378,7 @@ function MoviePlayerModal({
         if (current.sources?.[current.index]?.url !== waitingSource) return current;
         return current.index + 1 < current.sources.length
           ? { ...current, index: current.index + 1, resumeAt }
-          : { ...current, status: 'fallback', sources: [], index: 0, resumeAt: 0 };
+          : { ...current, status: 'error' };
       });
     }, 8500);
   };
@@ -370,6 +388,27 @@ function MoviePlayerModal({
       window.clearTimeout(stallTimerRef.current);
       stallTimerRef.current = null;
     }
+  };
+
+  const handleManualPlay = () => {
+    const video = videoRef.current;
+    if (!video) return;
+    const attempt = video.play();
+    if (attempt && typeof attempt.then === 'function') {
+      attempt.then(() => {
+        setManualPlayRequired(false);
+        setPlayerError('');
+      }).catch(() => {
+        setPlayerError('Playback is still blocked by the browser. Use the video controls to retry.');
+      });
+    }
+  };
+
+  const retryPlayback = () => {
+    setLoadedSourceKey('');
+    setManualPlayRequired(false);
+    setPlayerError('');
+    setPlayback(current => ({ ...current, status: 'ready', index: 0, resumeAt: 0 }));
   };
 
   return <section className="player-modal" role="dialog" aria-modal="true" aria-label={selected.movie_name} onClick={event => event.stopPropagation()}>
@@ -389,43 +428,68 @@ function MoviePlayerModal({
     <div className="video-frame">
       {playback.status === 'idle' || playback.status === 'resolving'
         ? <div className="player-loading" role="status"><span className="player-spinner" /><strong>Starting playback…</strong><small>Connecting to your video source. This may take a moment.</small></div>
-        : activeVideoSource
-          ? <video key={activeVideoSource.url} controls autoPlay playsInline preload="auto" poster={selectedPoster}
-                onLoadedMetadata={event => {
-                  if (playback.resumeAt > 0) {
-                    event.currentTarget.currentTime = getFailoverResumeTime(playback.resumeAt, event.currentTarget.duration);
-                    setPlayback(current => ({ ...current, resumeAt: 0 }));
-                  }
-                }}
-                onLoadedData={event => {
-                  setLoadedSourceKey(activeSourceKey);
-                  // Start as soon as the first decoded frame is available instead
-                  // of waiting for a large forward buffer to accumulate.
-                  const video = event.currentTarget;
-                  if (video.paused) {
-                    const playAttempt = video.play();
-                    if (playAttempt && typeof playAttempt.catch === 'function') playAttempt.catch(() => {});
-                  }
-                }}
-                onCanPlay={() => setLoadedSourceKey(activeSourceKey)}
-                onPlaying={() => {
-                  clearBufferWait();
-                  setLoadedSourceKey(activeSourceKey);
-                }}
-                onWaiting={handleBufferWait}
-                onStalled={handleBufferWait}
-                onError={event => {
-                  clearBufferWait();
-                  const resumeAt = getFailoverResumeTime(event.currentTarget.currentTime, event.currentTarget.duration);
-                  setPlayback(current => current.index + 1 < sources.length
-                    ? { ...current, index: current.index + 1, resumeAt }
-                    : { ...current, status: 'fallback', sources: [], index: 0, resumeAt: 0 });
-                }}>
-                <source src={activeVideoSource.url} type="video/mp4" />
-              </video>
-          : archivePlayerUrl
-            ? <iframe key={archivePlayerUrl} title={selected.movie_name + ' — Internet Archive fallback player'} src={archivePlayerUrl} width="640" height="480" allow="autoplay; fullscreen; picture-in-picture; encrypted-media" allowFullScreen loading="eager" referrerPolicy="strict-origin-when-cross-origin" />
-            : <div className="player-unavailable"><strong>This video could not start in the player.</strong><span>Please try again later. The original file address is not displayed.</span></div>}
+        : playback.status === 'error'
+          ? <div className="player-unavailable" role="alert">
+              <strong>Video playback could not start.</strong>
+              <span>{playerError || 'The direct and fallback video sources are unavailable right now.'}</span>
+              <button type="button" className="player-retry-button" onClick={retryPlayback}>RETRY PLAYBACK</button>
+            </div>
+          : activeVideoSource
+            ? <>
+                <video ref={videoRef} key={activeVideoSource.url} controls autoPlay playsInline preload="auto" poster={selectedPoster}
+                  onLoadedMetadata={event => {
+                    if (playback.resumeAt > 0) {
+                      event.currentTarget.currentTime = getFailoverResumeTime(playback.resumeAt, event.currentTarget.duration);
+                      setPlayback(current => ({ ...current, resumeAt: 0 }));
+                    }
+                  }}
+                  onLoadedData={event => {
+                    setLoadedSourceKey(activeSourceKey);
+                    const video = event.currentTarget;
+                    if (video.paused) {
+                      const playAttempt = video.play();
+                      if (playAttempt && typeof playAttempt.catch === 'function') {
+                        playAttempt.catch(error => {
+                          if (!video.isConnected) return;
+                          if (error?.name === 'NotAllowedError') {
+                            setPlayerError('Your browser blocked automatic playback. Tap Play to start the video.');
+                            setManualPlayRequired(true);
+                            return;
+                          }
+                          setPlayback(current => current.index + 1 < current.sources.length
+                            ? { ...current, index: current.index + 1, resumeAt: getFailoverResumeTime(video.currentTime, video.duration) }
+                            : { ...current, status: 'error' });
+                        });
+                      }
+                    }
+                  }}
+                  onCanPlay={() => setLoadedSourceKey(activeSourceKey)}
+                  onPlaying={() => {
+                    clearBufferWait();
+                    setLoadedSourceKey(activeSourceKey);
+                    setManualPlayRequired(false);
+                    setPlayerError('');
+                  }}
+                  onWaiting={handleBufferWait}
+                  onStalled={handleBufferWait}
+                  onError={event => {
+                    clearBufferWait();
+                    const resumeAt = getFailoverResumeTime(event.currentTarget.currentTime, event.currentTarget.duration);
+                    setPlayback(current => current.index + 1 < sources.length
+                      ? { ...current, index: current.index + 1, resumeAt }
+                      : { ...current, status: 'error' });
+                  }}>
+                  <source src={activeVideoSource.url} type="video/mp4" />
+                </video>
+                {manualPlayRequired && <button type="button" className="player-manual-play" onClick={handleManualPlay}>
+                  <span aria-hidden="true">▶</span>
+                  <strong>PLAY VIDEO</strong>
+                  <small>{playerError}</small>
+                </button>}
+              </>
+            : playback.status === 'fallback' && archivePlayerUrl
+              ? <iframe key={archivePlayerUrl} title={selected.movie_name + ' — Internet Archive fallback player'} src={archivePlayerUrl} width="640" height="480" allow="autoplay; fullscreen; picture-in-picture; encrypted-media" allowFullScreen loading="eager" referrerPolicy="strict-origin-when-cross-origin" />
+              : <div className="player-unavailable"><strong>This video could not start in the player.</strong><span>Please try again later. The original file address is not displayed.</span><button type="button" className="player-retry-button" onClick={retryPlayback}>RETRY PLAYBACK</button></div>
     </div>
     {seasons.length > 0 && activeSeason && <div className="episode-controls" aria-label="Season and episode selection">
       <label>SEASON
