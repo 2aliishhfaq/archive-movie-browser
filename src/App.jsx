@@ -489,7 +489,7 @@ function MoviePlayerModal({
               </>
             : playback.status === 'fallback' && archivePlayerUrl
               ? <iframe key={archivePlayerUrl} title={selected.movie_name + ' — Internet Archive fallback player'} src={archivePlayerUrl} width="640" height="480" allow="autoplay; fullscreen; picture-in-picture; encrypted-media" allowFullScreen loading="eager" referrerPolicy="strict-origin-when-cross-origin" />
-              : <div className="player-unavailable"><strong>This video could not start in the player.</strong><span>Please try again later. The original file address is not displayed.</span><button type="button" className="player-retry-button" onClick={retryPlayback}>RETRY PLAYBACK</button></div>
+              : <div className="player-unavailable"><strong>This video could not start in the player.</strong><span>Please try again later. The original file address is not displayed.</span><button type="button" className="player-retry-button" onClick={retryPlayback}>RETRY PLAYBACK</button></div>}
     </div>
     {seasons.length > 0 && activeSeason && <div className="episode-controls" aria-label="Season and episode selection">
       <label>SEASON
