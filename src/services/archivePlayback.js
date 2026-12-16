@@ -97,6 +97,26 @@ export function buildArchivePlaybackSources(metadata, identifier, fileName) {
   ];
 }
 
+
+/**
+ * Find the Archive.org fast-start derivative for a requested MP4, if one exists.
+ * Only the matching .ia.mp4 sibling is eligible; lower-resolution _512kb files
+ * are deliberately not substituted for the requested video.
+ */
+export function getArchiveFastStartAlternative(files = [], requestedFileName = '') {
+  const requested = String(requestedFileName || '').replace(/\\\\/g, '/').toLowerCase();
+  if (!requested || /\\.ia\\.mp4$/i.test(requested) || !/\\.mp4$/i.test(requested)) return null;
+
+  const expected = requested.replace(/\\.mp4$/i, '.ia.mp4');
+  return (Array.isArray(files) ? files : []).find(file =>
+    file &&
+    typeof file.name === 'string' &&
+    file.name.length < 500 &&
+    file.name.replace(/\\\\/g, '/').toLowerCase() === expected &&
+    VIDEO_FILE.test(file.name)
+  ) || null;
+}
+
 function episodeFromName(fileName) {
   const normalized = String(fileName || '').replace(/\\/g, '/');
   const basename = normalized.split('/').pop() || '';
