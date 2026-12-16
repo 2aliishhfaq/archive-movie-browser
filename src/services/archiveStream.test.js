@@ -196,7 +196,7 @@ test('Archive MP4 playback uses native progressive buffering and first-frame fai
   assert.match(app, /onCanPlay=\{\(\) => setLoadedSourceKey\(activeSourceKey\)\}/);
   assert.match(app, /onPlaying=\{\(\) => \{/);
   assert.match(app, /clearBufferWait\(\);\s*setLoadedSourceKey\(activeSourceKey\);/);
-  assert.match(app, /\}, 12_000\);/);
+  assert.match(app, /\}, 8_000\);/);
   assert.match(app, /getArchiveFastStartAlternative\(metadata\.files, fileName\)/);
   assert.match(app, /<source src=\{activeVideoSource\.url\} type="video\/mp4" \/>/);
   assert.doesNotMatch(app, /getArchiveStreamUrl\(activeVideoSource\.url\)/);
@@ -222,4 +222,26 @@ test('shows short bold dual-audio download guidance with professional spacing', 
   assert.doesNotMatch(app, /Your video download will start automatically\./);
   assert.match(css, /\.player-info \.download-action\{\s*gap:18px/);
   assert.match(css, /\.player-info \.download-instructions\{[\s\S]*?font:800 13px/);
+});
+
+
+test('direct Archive playback has a range-aware Worker fallback for source failures', async () => {
+  const app = await readFile(new URL('../App.jsx', import.meta.url), 'utf8');
+  const playback = await readFile(new URL('./archivePlayback.js', import.meta.url), 'utf8');
+  assert.match(app, /buildArchiveWorkerFallback\\(directSource, fileName\\)/);
+  assert.match(playback, /getArchiveStreamUrl\\(source\\)/);
+  assert.match(playback, /server: 'WORKER'/);
+  assert.match(app, /hasNextSource: playback\\.index \\+ 1 < sources\\.length/);
+  assert.match(app, /current\\.index \\+ 1 < current\\.sources\\.length/);
+});
+
+test('autoplay rejection shows a user-initiated play control instead of a silent black player', async () => {
+  const app = await readFile(new URL('../App.jsx', import.meta.url), 'utf8');
+  const css = await readFile(new URL('../index.css', import.meta.url), 'utf8');
+  assert.match(app, /error\\?\\.name === 'NotAllowedError'/);
+  assert.match(app, /setManualPlayRequired\\(true\\)/);
+  assert.match(app, /className="player-manual-play"/);
+  assert.match(app, /className="player-retry-button"/);
+  assert.match(css, /\\.player-manual-play\\{/);
+  assert.match(css, /\\.player-retry-button\\{/);
 });
