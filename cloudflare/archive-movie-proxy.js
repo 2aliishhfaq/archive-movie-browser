@@ -338,12 +338,15 @@ async function handleCatalog(request, ctx) {
 
   const originUrl = new URL(CATALOG_ORIGIN);
   originUrl.search = url.search;
+  let originFailure = "origin-not-reached";
   try {
     const origin = await fetch(originUrl.toString(), {
       headers: { Accept: "application/json", "Cache-Control": "no-cache", Pragma: "no-cache" },
       signal: AbortSignal.timeout(7000)
     });
-    if (origin.ok) {
+    if (!origin.ok) {
+      originFailure = "origin-http-" + origin.status;
+    } else {
       const body = await origin.text();
       let parsed;
       try { parsed = JSON.parse(body); } catch { parsed = null; }
@@ -358,8 +361,12 @@ async function handleCatalog(request, ctx) {
         if (version) headers.set("X-Movies-Cache-Version", version);
         return new Response(response.body, { status: response.status, headers });
       }
+      originFailure = "invalid-published-payload";
     }
-  } catch { /* Vercel/Neon/Redis quota, rate-limit, or network failure. */ }
+  } catch (error) {
+    originFailure = error?.name === "TimeoutError" ? "origin-timeout" : "origin-fetch-failed";
+    console.error("catalog-origin-failed", originFailure);
+  }
 
   if (stale) return withHeaders(stale, { "X-Cache": "EDGE-STALE", "Warning": '110 - "Response is stale"', "Cache-Control": "no-store" });
 
@@ -372,7 +379,7 @@ async function handleCatalog(request, ctx) {
   // Admin-published database cannot answer, return an empty service error instead.
   return Response.json(
     { error: "Published catalogue temporarily unavailable", movies: [], total: 0, source: "unavailable" },
-    { status: 503, headers: { ...jsonHeaders, "Retry-After": "30", "X-Cache": "UNAVAILABLE" } }
+    { status: 503, headers: { ...jsonHeaders, "Retry-After": "30", "X-Cache": "UNAVAILABLE", "X-Catalog-Failure": originFailure } }
   );
 }
 
