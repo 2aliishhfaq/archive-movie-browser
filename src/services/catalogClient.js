@@ -65,4 +65,4 @@ async function fetchCategoryOptions(signal) {
   return [];
 }
 
-export { CATALOG_EDGE_URL, MOVIE_CHANGE_KEY, announceMovieChange, fetchCategoryOptions };
+export { CATALOG_EDGE_URL, MOVIE_CHANGE_KEY, announceMovieChange, fetchCatalogRevision, fetchCategoryOptions };
