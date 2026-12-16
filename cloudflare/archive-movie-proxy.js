@@ -338,7 +338,7 @@ async function handleCatalog(request, ctx) {
 
   const originUrl = new URL(CATALOG_ORIGIN);
   originUrl.search = url.search;
-  let originFailure = "origin-not-reached";
+  let originFailure;
   try {
     const origin = await fetch(originUrl.toString(), {
       headers: { Accept: "application/json", "Cache-Control": "no-cache", Pragma: "no-cache" },
