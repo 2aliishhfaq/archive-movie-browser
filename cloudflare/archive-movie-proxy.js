@@ -211,7 +211,8 @@ async function cacheCatalogResponse(cache, freshKey, staleKey, lastGoodKey, body
   });
   const freshResponse = responseWithTtl(CATALOG_TTL);
   await scheduleCacheWrites(cache, [
-    [freshKey, freshResponse],
+    // Cache.put consumes the supplied Response body, so keep the visitor copy untouched.
+    [freshKey, freshResponse.clone()],
     [staleKey, responseWithTtl(CATALOG_STALE_TTL)],
     [lastGoodKey, responseWithTtl(CATALOG_LAST_GOOD_TTL)]
   ], ctx);
@@ -234,7 +235,8 @@ async function cacheResilientCatalogResponse(cache, freshKey, lastGoodKey, body,
     "Cache-Control": "public, max-age=" + CATALOG_LAST_GOOD_TTL,
     "X-Data-Source": "database"
   }) });
-  await scheduleCacheWrites(cache, [[freshKey, fresh], [lastGoodKey, lastGood]], ctx);
+  // Cache.put consumes its input stream; return the untouched fresh response to the visitor.
+  await scheduleCacheWrites(cache, [[freshKey, fresh.clone()], [lastGoodKey, lastGood]], ctx);
   return withHeaders(fresh, { "X-Cache": "EDGE-RESILIENT-MISS", "Cache-Control": "no-store" });
 }
 
@@ -338,15 +340,12 @@ async function handleCatalog(request, ctx) {
 
   const originUrl = new URL(CATALOG_ORIGIN);
   originUrl.search = url.search;
-  let originFailure;
   try {
     const origin = await fetch(originUrl.toString(), {
       headers: { Accept: "application/json", "Cache-Control": "no-cache", Pragma: "no-cache" },
       signal: AbortSignal.timeout(7000)
     });
-    if (!origin.ok) {
-      originFailure = "origin-http-" + origin.status;
-    } else {
+    if (origin.ok) {
       const body = await origin.text();
       let parsed;
       try { parsed = JSON.parse(body); } catch { parsed = null; }
@@ -361,13 +360,9 @@ async function handleCatalog(request, ctx) {
         if (version) headers.set("X-Movies-Cache-Version", version);
         return new Response(response.body, { status: response.status, headers });
       }
-      originFailure = "invalid-published-payload";
     }
   } catch (error) {
-    const errorName = String(error?.name || "Error").replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 24);
-    const errorMessage = String(error?.message || "").replace(/[^a-zA-Z0-9 _.-]/g, " ").replace(/\s+/g, "-").slice(0, 80);
-    originFailure = [errorName, errorMessage].filter(Boolean).join(":") || "origin-fetch-failed";
-    console.error("catalog-origin-failed", originFailure);
+    console.error("catalog-origin-failed", String(error?.name || "Error"));
   }
 
   if (stale) return withHeaders(stale, { "X-Cache": "EDGE-STALE", "Warning": '110 - "Response is stale"', "Cache-Control": "no-store" });
@@ -381,7 +376,7 @@ async function handleCatalog(request, ctx) {
   // Admin-published database cannot answer, return an empty service error instead.
   return Response.json(
     { error: "Published catalogue temporarily unavailable", movies: [], total: 0, source: "unavailable" },
-    { status: 503, headers: { ...jsonHeaders, "Retry-After": "30", "X-Cache": "UNAVAILABLE", "X-Catalog-Failure": originFailure } }
+    { status: 503, headers: { ...jsonHeaders, "Retry-After": "30", "X-Cache": "UNAVAILABLE" } }
   );
 }
 
