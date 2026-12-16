@@ -348,7 +348,7 @@ test('Redis quota outage still uses a short edge cache and long-lived last-good 
     assert.equal(first.headers.get('X-Cache'), 'EDGE-RESILIENT-MISS');
     await Promise.all(waits.splice(0));
     assert.ok(await cache.match(freshKey));
-    assert.equal((await cache.match(lastGoodKey)).headers.get('Cache-Control'), 'public, max-age=31536000');
+    assert.equal((await cache.match(lastGoodKey)).headers.get('Cache-Control'), 'public, max-age=2592000');
 
     const second = await worker.fetch(new Request(requestUrl), {}, ctx);
     assert.equal(second.status, 200);
@@ -398,9 +398,9 @@ test('a failed origin refresh keeps the previous good catalogue visible until th
 
     const [freshCatalog, staleCatalog] = catalogCacheKeys(requestUrl, '100', 'category:action');
     const lastGoodCatalog = catalogLastGoodCacheKey(requestUrl, 'category:action');
-    assert.equal((await cache.match(freshCatalog)).headers.get('Cache-Control'), 'public, max-age=31536000');
-    assert.equal((await cache.match(staleCatalog)).headers.get('Cache-Control'), 'public, max-age=31536000');
-    assert.equal((await cache.match(lastGoodCatalog)).headers.get('Cache-Control'), 'public, max-age=31536000');
+    assert.equal((await cache.match(freshCatalog)).headers.get('Cache-Control'), 'public, max-age=2592000');
+    assert.equal((await cache.match(staleCatalog)).headers.get('Cache-Control'), 'public, max-age=2592000');
+    assert.equal((await cache.match(lastGoodCatalog)).headers.get('Cache-Control'), 'public, max-age=2592000');
 
     const [freshPointer] = catalogVersionCacheKeys(requestUrl, 'category:action');
     cache.entries.delete(freshPointer.url); // simulate the 15-second pointer expiry
