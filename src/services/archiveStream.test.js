@@ -225,14 +225,15 @@ test('shows short bold dual-audio download guidance with professional spacing', 
 });
 
 
-test('direct Archive playback has a range-aware Worker fallback for source failures', async () => {
+test('MP4 playback uses only direct Archive mirrors and Archive embed, never a Worker', async () => {
   const app = await readFile(new URL('../App.jsx', import.meta.url), 'utf8');
   const playback = await readFile(new URL('./archivePlayback.js', import.meta.url), 'utf8');
-  assert.match(app, /buildArchiveWorkerFallback\(directSource, fileName\)/);
-  assert.match(playback, /getArchiveStreamUrl\(source\)/);
-  assert.match(playback, /server: 'WORKER'/);
-  assert.match(app, /hasNextSource: playback\.index \+ 1 < sources\.length/);
-  assert.match(app, /current\.index \+ 1 < current\.sources\.length/);
+  assert.doesNotMatch(app, /buildArchiveWorkerFallback/);
+  assert.equal(playback.includes('workers.dev'), false);
+  assert.doesNotMatch(playback, /server: ['"]WORKER/);
+  assert.match(app, /getStartupFallbackPlan/);
+  assert.match(app, /status: 'fallback'/);
+  assert.match(app, /archivePlayerUrl/);
 });
 
 test('autoplay rejection shows a user-initiated play control instead of a silent black player', async () => {
