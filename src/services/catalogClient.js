@@ -13,6 +13,24 @@ function announceMovieChange() {
   catch { /* The server-side cache version remains authoritative. */ }
 }
 
+
+async function fetchCatalogRevision(signal) {
+  try {
+    const response = await fetch(CATALOG_EDGE_URL + '/catalog/version', {
+      headers: { Accept: 'application/json' },
+      cache: 'no-store',
+      signal,
+    });
+    if (!response.ok) return null;
+    const data = await response.json();
+    const version = String(data?.version ?? '');
+    return data?.cacheable === true && /^[0-9]{1,24}$/.test(version) ? version : null;
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    return null;
+  }
+}
+
 async function fetchCategoryOptions(signal) {
   // The Worker checks the authoritative mutation version, then serves the matching
   // long-lived edge entry. This avoids a Vercel/Redis round trip on routine page loads.
