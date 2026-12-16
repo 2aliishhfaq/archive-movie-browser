@@ -47,7 +47,7 @@ test('movie mutations invalidate shared views and only the affected movie/catego
     categories: ['Action', 'Comedy'],
     categoryListChanged: false
   });
-  assert.deepEqual(scopes, ['home', 'search', 'admin', 'movie:42', 'category:action', 'category:comedy']);
+  assert.deepEqual(scopes, ['catalog', 'home', 'search', 'admin', 'movie:42', 'category:action', 'category:comedy']);
   assert.equal(scopes.includes('categories'), false);
 });
 
