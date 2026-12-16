@@ -354,7 +354,7 @@ function MoviePlayerModal({
     if (stallTimerRef.current) window.clearTimeout(stallTimerRef.current);
     const waitingSource = activeSourceKey;
     stallTimerRef.current = window.setTimeout(() => {
-      if (!video.isConnected || video.readyState >= 3 || video.currentSrc !== waitingSource) return;
+      if (!video.isConnected || video.paused || video.readyState >= 3) return;
       const resumeAt = getFailoverResumeTime(video.currentTime, video.duration);
       setPlayback(current => {
         if (current.sources?.[current.index]?.url !== waitingSource) return current;
@@ -441,7 +441,7 @@ function MoviePlayerModal({
         </select>
       </label>
     </div>}
-    <div className="player-info"><div><h2>{selected.movie_name}</h2></div><div className="download-action"><a className="download-button" href={downloadEndpoint || undefined} aria-disabled={!downloadEndpoint} aria-label={'Download ' + selected.movie_name}>DOWNLOAD VIDEO ↓</a><small className="download-instructions">To download dual-audio movies, click DOWNLOAD VIDEO.</small></div></div>
+    <div className="player-info"><div><h2>{selected.movie_name}</h2></div><div className="download-action"><a className="download-button" href={downloadEndpoint || undefined} aria-disabled={!downloadEndpoint} aria-label={'Download ' + selected.movie_name}>DOWNLOAD VIDEO ↓</a><strong className="download-instructions">To download dual-audio movies, click DOWNLOAD VIDEO.</strong></div></div>
   </section>;
 }
 
