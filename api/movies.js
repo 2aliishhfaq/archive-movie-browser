@@ -31,8 +31,10 @@ const safeEqual = (a, b) => {
 };
 const isAdmin = req => safeEqual((req.headers.authorization || '').replace(/^Bearer\s+/i, ''), process.env.MOVIES_ADMIN_TOKEN);
 const redisConfig = () => ({
-  url: process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL,
-  token: process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN,
+  // Filmio's explicitly configured Upstash connection is authoritative; legacy
+  // Vercel KV aliases remain a fallback for deployments that have not migrated.
+  url: process.env.UPSTASH_REDIS_REST_URL || process.env.KV_REST_API_URL,
+  token: process.env.UPSTASH_REDIS_REST_TOKEN || process.env.KV_REST_API_TOKEN,
 });
 const redisReady = () => Boolean(redisConfig().url && redisConfig().token);
 async function redisPipeline(commands) {
