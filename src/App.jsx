@@ -322,6 +322,7 @@ function MoviePlayerModal({
   const selectedPoster = getOptimizedPosterUrl(selected?.poster, { compact: compactPosters }) || selected?.poster || undefined;
   const activeSourceKey = activeVideoSource ? activeVideoSource.url : '';
   const [loadedSourceKey, setLoadedSourceKey] = useState('');
+  const stallTimerRef = useRef(null);
   const metadataLoaded = Boolean(activeSourceKey) && loadedSourceKey === activeSourceKey;
 
   // Do not let a stalled edge request leave the player loading forever.
@@ -341,6 +342,35 @@ function MoviePlayerModal({
     }, 12_000);
     return () => window.clearTimeout(timer);
   }, [activeSourceKey, activeVideoSource, metadataLoaded, playback.index, playback.proxyFallback, sources.length]);
+
+  // A native MP4 can start with a small buffer and then stall. Retry the next
+  // direct Archive host after a sustained stall, preserving the current playhead.
+  useEffect(() => () => {
+    if (stallTimerRef.current) window.clearTimeout(stallTimerRef.current);
+  }, [activeSourceKey]);
+
+  const handleBufferWait = event => {
+    const video = event.currentTarget;
+    if (stallTimerRef.current) window.clearTimeout(stallTimerRef.current);
+    const waitingSource = activeSourceKey;
+    stallTimerRef.current = window.setTimeout(() => {
+      if (!video.isConnected || video.readyState >= 3 || video.currentSrc !== waitingSource) return;
+      const resumeAt = getFailoverResumeTime(video.currentTime, video.duration);
+      setPlayback(current => {
+        if (current.sources?.[current.index]?.url !== waitingSource) return current;
+        return current.index + 1 < current.sources.length
+          ? { ...current, index: current.index + 1, resumeAt }
+          : { ...current, status: 'fallback', sources: [], index: 0, resumeAt: 0 };
+      });
+    }, 8500);
+  };
+
+  const clearBufferWait = () => {
+    if (stallTimerRef.current) {
+      window.clearTimeout(stallTimerRef.current);
+      stallTimerRef.current = null;
+    }
+  };
 
   return <section className="player-modal" role="dialog" aria-modal="true" aria-label={selected.movie_name} onClick={event => event.stopPropagation()}>
     <div className="player-modal-top player-modal-top-clean">
@@ -367,9 +397,25 @@ function MoviePlayerModal({
                     setPlayback(current => ({ ...current, resumeAt: 0 }));
                   }
                 }}
+                onLoadedData={event => {
+                  setLoadedSourceKey(activeSourceKey);
+                  // Start as soon as the first decoded frame is available instead
+                  // of waiting for a large forward buffer to accumulate.
+                  const video = event.currentTarget;
+                  if (video.paused) {
+                    const playAttempt = video.play();
+                    if (playAttempt && typeof playAttempt.catch === 'function') playAttempt.catch(() => {});
+                  }
+                }}
                 onCanPlay={() => setLoadedSourceKey(activeSourceKey)}
-                onPlaying={() => setLoadedSourceKey(activeSourceKey)}
+                onPlaying={() => {
+                  clearBufferWait();
+                  setLoadedSourceKey(activeSourceKey);
+                }}
+                onWaiting={handleBufferWait}
+                onStalled={handleBufferWait}
                 onError={event => {
+                  clearBufferWait();
                   const resumeAt = getFailoverResumeTime(event.currentTarget.currentTime, event.currentTarget.duration);
                   setPlayback(current => current.index + 1 < sources.length
                     ? { ...current, index: current.index + 1, resumeAt }
@@ -395,7 +441,7 @@ function MoviePlayerModal({
         </select>
       </label>
     </div>}
-    <div className="player-info"><div><h2>{selected.movie_name}</h2></div><div className="download-action"><a className="download-button" href={downloadEndpoint || undefined} aria-disabled={!downloadEndpoint} aria-label={'Download ' + selected.movie_name}>DOWNLOAD VIDEO ↓</a><small className="download-instructions">Click DOWNLOAD VIDEO. Your video download will start automatically.</small></div></div>
+    <div className="player-info"><div><h2>{selected.movie_name}</h2></div><div className="download-action"><a className="download-button" href={downloadEndpoint || undefined} aria-disabled={!downloadEndpoint} aria-label={'Download ' + selected.movie_name}>DOWNLOAD VIDEO ↓</a><small className="download-instructions">To download dual-audio movies, click DOWNLOAD VIDEO.</small></div></div>
   </section>;
 }
 
