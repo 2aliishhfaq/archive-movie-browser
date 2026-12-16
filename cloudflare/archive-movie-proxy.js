@@ -14,10 +14,10 @@ const APP_LOCK_STALE_TTL = 86_400; // Last-known lock state during Redis/Vercel 
 // successful Admin mutation becomes visible on the next active-client revision poll.
 const CATALOG_VERSION_TTL = 1;
 const CATALOG_VERSION_STALE_TTL = 86_400; // Bound outage-time use of an old version pointer to 24 hours.
-const CATALOG_TTL = 31_536_000; // One-year edge retention; the persistent Redis generation remains the source of truth.
+const CATALOG_TTL = 2_592_000; // 30-day edge copy; the Redis generation remains persistent until an Admin mutation.
 const CATALOG_RESILIENT_TTL = 60; // Short edge shield when Redis cache generations are unavailable.
-const CATALOG_STALE_TTL = 31_536_000; // One-year stale snapshot for outages.
-const CATALOG_LAST_GOOD_TTL = 31_536_000; // One-year recovery snapshot; Admin revisions use new cache keys.
+const CATALOG_STALE_TTL = 2_592_000; // 30-day stale edge snapshot for outages.
+const CATALOG_LAST_GOOD_TTL = 2_592_000; // 30-day edge recovery copy; canonical Redis catalogue has no expiry.
 
 function withHeaders(response, extra = {}) {
   const headers = new Headers(response.headers);
