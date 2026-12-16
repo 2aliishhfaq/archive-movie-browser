@@ -14,10 +14,10 @@ const APP_LOCK_STALE_TTL = 86_400; // Last-known lock state during Redis/Vercel 
 // successful Admin mutation becomes visible on the next active-client revision poll.
 const CATALOG_VERSION_TTL = 1;
 const CATALOG_VERSION_STALE_TTL = 86_400; // Bound outage-time use of an old version pointer to 24 hours.
-const CATALOG_TTL = 2_592_000; // 30-day edge copy; the Redis generation remains persistent until an Admin mutation.
+const CATALOG_TTL = 86_400; // One-day fresh edge copy; the Redis generation remains persistent until an Admin mutation.
 const CATALOG_RESILIENT_TTL = 60; // Short edge shield when Redis cache generations are unavailable.
-const CATALOG_STALE_TTL = 2_592_000; // 30-day stale edge snapshot for outages.
-const CATALOG_LAST_GOOD_TTL = 2_592_000; // 30-day edge recovery copy; canonical Redis catalogue has no expiry.
+const CATALOG_STALE_TTL = 604_800; // Seven-day stale edge snapshot for outages.
+const CATALOG_LAST_GOOD_TTL = 2_592_000; // Thirty-day recovery copy; canonical Redis catalogue has no expiry.
 
 function withHeaders(response, extra = {}) {
   const headers = new Headers(response.headers);
@@ -188,6 +188,16 @@ export function isPublishedCatalogPayload(payload) {
   return false;
 }
 
+function scheduleCacheWrites(cache, entries, ctx) {
+  // Cache API writes are an optimization only. A synchronous Cache API failure
+  // must never turn a valid catalogue response into a 503 for the visitor.
+  const writes = Promise.resolve()
+    .then(() => Promise.all(entries.map(([key, response]) => cache.put(key, response))))
+    .catch(() => {});
+  if (ctx?.waitUntil) ctx.waitUntil(writes);
+  else return writes;
+}
+
 async function cacheCatalogResponse(cache, freshKey, staleKey, lastGoodKey, body, source, ctx) {
   const baseHeaders = new Headers({
     ...cors,
@@ -200,13 +210,11 @@ async function cacheCatalogResponse(cache, freshKey, staleKey, lastGoodKey, body
     headers: new Headers([...baseHeaders, ["Cache-Control", "public, max-age=" + ttl]])
   });
   const freshResponse = responseWithTtl(CATALOG_TTL);
-  const writes = Promise.all([
-    cache.put(freshKey, freshResponse),
-    cache.put(staleKey, responseWithTtl(CATALOG_STALE_TTL)),
-    cache.put(lastGoodKey, responseWithTtl(CATALOG_LAST_GOOD_TTL))
-  ]).catch(() => {});
-  if (ctx?.waitUntil) ctx.waitUntil(writes);
-  else await writes;
+  await scheduleCacheWrites(cache, [
+    [freshKey, freshResponse],
+    [staleKey, responseWithTtl(CATALOG_STALE_TTL)],
+    [lastGoodKey, responseWithTtl(CATALOG_LAST_GOOD_TTL)]
+  ], ctx);
   return withHeaders(freshResponse, { "X-Cache": "EDGE-MISS", "Cache-Control": "no-store" });
 }
 
@@ -226,9 +234,7 @@ async function cacheResilientCatalogResponse(cache, freshKey, lastGoodKey, body,
     "Cache-Control": "public, max-age=" + CATALOG_LAST_GOOD_TTL,
     "X-Data-Source": "database"
   }) });
-  const writes = Promise.all([cache.put(freshKey, fresh), cache.put(lastGoodKey, lastGood)]).catch(() => {});
-  if (ctx?.waitUntil) ctx.waitUntil(writes);
-  else await writes;
+  await scheduleCacheWrites(cache, [[freshKey, fresh], [lastGoodKey, lastGood]], ctx);
   return withHeaders(fresh, { "X-Cache": "EDGE-RESILIENT-MISS", "Cache-Control": "no-store" });
 }
 
@@ -269,12 +275,7 @@ export async function resolveCachedCatalogVersion(requestUrl, cache, ctx, scopeO
   if (version) {
     const fresh = new Response(version, { headers: { "Cache-Control": "public, max-age=" + CATALOG_VERSION_TTL } });
     const stale = new Response(version, { headers: { "Cache-Control": "public, max-age=" + CATALOG_VERSION_STALE_TTL } });
-    const writes = Promise.all([
-      cache.put(freshKey, fresh),
-      cache.put(staleKey, stale)
-    ]).catch(() => {});
-    if (ctx?.waitUntil) ctx.waitUntil(writes);
-    else await writes;
+    await scheduleCacheWrites(cache, [[freshKey, fresh], [staleKey, stale]], ctx);
     return version;
   }
 
