@@ -110,12 +110,8 @@ test('prefers the best derivative when Archive has duplicate files for one episo
 });
 
 
-test('startup watchdog bypasses a stalled Worker proxy before trying another source', () => {
-  assert.equal(getStartupFallbackPlan({ proxyAttempt: true, hasNextSource: true }), 'direct');
-  assert.equal(getStartupFallbackPlan({ proxyAttempt: true, hasNextSource: false }), 'direct');
-});
 
-test('startup watchdog advances to another Archive source after direct startup stalls', () => {
+test('startup watchdog advances to another direct Archive host after startup stalls', () => {
   assert.equal(getStartupFallbackPlan({ proxyAttempt: false, hasNextSource: true }), 'next-source');
 });
 
