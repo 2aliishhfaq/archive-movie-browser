@@ -385,7 +385,7 @@ function MoviePlayerModal({
               </video>
           : archivePlayerUrl
             ? <iframe key={archivePlayerUrl} title={selected.movie_name + ' — Internet Archive fallback player'} src={archivePlayerUrl} width="640" height="480" allow="autoplay; fullscreen; picture-in-picture; encrypted-media" allowFullScreen loading="eager" referrerPolicy="strict-origin-when-cross-origin" />
-            : <div className="player-unavailable"><strong>This video could not start in the player.</strong><a href={selectedVideoLink} target="_blank" rel="noreferrer">Open on Internet Archive</a></div>}
+            : <div className="player-unavailable"><strong>This video could not start in the player.</strong><span>Please try again later. The original file address is not displayed.</span></div>}
     </div>
     {seasons.length > 0 && activeSeason && <div className="episode-controls" aria-label="Season and episode selection">
       <label>SEASON
@@ -837,9 +837,8 @@ function MovieBrowser() {
         fallback={<section className="player-modal player-render-fallback" role="alert" onClick={event => event.stopPropagation()}>
           <div className="player-unavailable">
             <strong>This video panel hit a temporary display error.</strong>
-            <p>Your ReelBox catalogue is still available. Close this panel or open the film directly.</p>
+            <p>Your ReelBox catalogue is still available. The original video address is not displayed.</p>
             <div className="player-error-actions">
-              <a href={selected.movie_link} target="_blank" rel="noreferrer">OPEN ON INTERNET ARCHIVE</a>
               <button type="button" onClick={() => setSelected(null)}>CLOSE PLAYER</button>
             </div>
           </div>
