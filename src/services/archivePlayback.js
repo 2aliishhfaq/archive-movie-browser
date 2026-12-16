@@ -107,7 +107,7 @@ export function getArchiveFastStartAlternative(files = [], requestedFileName = '
   const requested = String(requestedFileName || '').replace(/\\/g, '/').toLowerCase();
   if (!requested || /\.ia\.mp4$/i.test(requested) || !/\.mp4$/i.test(requested)) return null;
 
-  const expected = requested.replace(/\\.mp4$/i, '.ia.mp4');
+  const expected = requested.replace(/\.mp4$/i, '.ia.mp4');
   return (Array.isArray(files) ? files : []).find(file =>
     file &&
     typeof file.name === 'string' &&
