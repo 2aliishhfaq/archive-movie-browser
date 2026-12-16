@@ -10,13 +10,13 @@ const CATALOG_ORIGIN = "https://reelboxe.vercel.app/api/movies";
 const APP_LOCK_ORIGIN = "https://reelboxe.vercel.app/api/movies?appLock=1";
 const APP_LOCK_CACHE_TTL = 1; // Propagate lock changes within one second without adding an origin round trip per MP4 byte range.
 const APP_LOCK_STALE_TTL = 86_400; // Last-known lock state during Redis/Vercel outages; fresh state always wins.
-// A manual sync advances the catalogue version. Cache the tiny version pointer at the edge
-// for 15 seconds so routine catalogue requests do not hit Redis on every page view.
-const CATALOG_VERSION_TTL = 15;
+// Version pointers are tiny and shared at the edge. Keep them for one second so a
+// successful Admin mutation becomes visible on the next active-client revision poll.
+const CATALOG_VERSION_TTL = 1;
 const CATALOG_VERSION_STALE_TTL = 86_400; // Bound outage-time use of an old version pointer to 24 hours.
-const CATALOG_TTL = 86_400; // Fresh catalogue response.
+const CATALOG_TTL = 2_592_000; // Retain unchanged published catalogues for 30 days.
 const CATALOG_RESILIENT_TTL = 60; // Short edge shield when Redis cache generations are unavailable.
-const CATALOG_STALE_TTL = 604_800; // Retain a separate 7-day outage snapshot.
+const CATALOG_STALE_TTL = 2_592_000; // Retain a separate 30-day outage snapshot.
 const CATALOG_LAST_GOOD_TTL = 2_592_000; // Keep the stable recovery snapshot for up to 30 days.
 
 function withHeaders(response, extra = {}) {
@@ -254,8 +254,8 @@ export async function readCatalogCacheVersion(scope = "home", requestUrl = "http
   }
 }
 
-export async function resolveCachedCatalogVersion(requestUrl, cache, ctx) {
-  const scope = catalogScope(new URL(requestUrl));
+export async function resolveCachedCatalogVersion(requestUrl, cache, ctx, scopeOverride = null) {
+  const scope = scopeOverride || catalogScope(new URL(requestUrl));
   const [freshKey, staleKey] = catalogVersionCacheKeys(requestUrl, scope);
   try {
     const cached = await cache.match(freshKey);
@@ -286,6 +286,18 @@ export async function resolveCachedCatalogVersion(requestUrl, cache, ctx) {
     }
   } catch { /* No cache version means the catalogue API will be queried without edge caching. */ }
   return null;
+}
+
+async function handleCatalogVersion(request, ctx) {
+  if (request.method !== "GET") {
+    return Response.json({ error: "Method not allowed" }, {
+      status: 405, headers: { ...jsonHeaders, Allow: "GET, OPTIONS" }
+    });
+  }
+  const version = await resolveCachedCatalogVersion(request.url, caches.default, ctx, "catalog");
+  return Response.json({ version, cacheable: Boolean(version) }, {
+    headers: { ...jsonHeaders, "X-Movies-Cache-Version": version || "uncacheable" }
+  });
 }
 
 async function handleCatalog(request, ctx) {
@@ -956,10 +968,11 @@ export default {
         rangeStreaming: true, fmp4RangeCache: true, rangeChunkBytes: FMP4_RANGE_CHUNK_BYTES, hlsProxy: false, secureArchiveAllowlist: true
       }, { headers: jsonHeaders });
     }
-    if (url.pathname === "/catalog" || url.pathname === "/stream" || url.pathname === "/download" || url.pathname === "/") {
+    if (url.pathname === "/catalog" || url.pathname === "/catalog/version" || url.pathname === "/stream" || url.pathname === "/download" || url.pathname === "/") {
       const denied = await guardAppLock(request);
       if (denied) return denied;
     }
+    if (url.pathname === "/catalog/version") return handleCatalogVersion(request, ctx);
     if (url.pathname === "/catalog") return handleCatalog(request, ctx);
     if (url.pathname === "/download") return handleMovieDownload(request);
     if (url.pathname === "/hls") return Response.json({ error: "HLS is disabled; ReelBox streams MP4 directly from Internet Archive." }, { status: 410, headers: jsonHeaders });
