@@ -176,4 +176,7 @@ test('player streams MP4 directly from Archive.org and keeps downloads on the pr
   assert.match(app, /getArchiveMovieDownloadUrl\(selected\.id, selectedEpisodeIndex, downloadFileName\)/);
   assert.match(app, /href=\{downloadPageUrl \|\| undefined\}/);
   assert.match(app, /download\.html\?' \+ new URLSearchParams/);
+  assert.doesNotMatch(app, /href=\{selectedVideoLink\}/);
+  assert.doesNotMatch(app, /href=\{selected\.movie_link\}/);
+  assert.doesNotMatch(app, /href=\{activeVideoSource\.url\}/);
 });
