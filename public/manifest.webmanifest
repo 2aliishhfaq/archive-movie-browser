@@ -1,5 +1,5 @@
 {
-  "name": "ReelBox \u2014 Movie Streaming",
+  "name": "ReelBox — Movie Streaming",
   "short_name": "ReelBox",
   "description": "Stream, discover and enjoy movies with ReelBox.",
   "id": "/",
@@ -16,7 +16,7 @@
     {
       "platform": "webapp",
       "url": "/manifest.webmanifest",
-      "id": "https://reelbox-red.vercel.app/"
+      "id": "https://reelboxe.vercel.app/"
     }
   ],
   "icons": [
