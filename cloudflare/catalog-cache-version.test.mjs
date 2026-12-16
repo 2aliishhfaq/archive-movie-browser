@@ -308,7 +308,7 @@ test('home, search and category edge caches all use the same global Admin revisi
       await response.json();
     }
     await Promise.all(waits);
-    assert.deepEqual(requestedScopes, ['catalog', 'catalog', 'catalog']);
+    assert.deepEqual(requestedScopes, ['catalog'], 'all views reuse one global revision pointer');
     assert.ok(cache.entries.has(catalogCacheKeys(urls[0], '900', 'home')[0].url));
     assert.ok(cache.entries.has(catalogCacheKeys(urls[1], '900', 'search')[0].url));
     assert.ok(cache.entries.has(catalogCacheKeys(urls[2], '900', 'category:action')[0].url));
@@ -452,7 +452,7 @@ test('a failed origin refresh keeps the previous good catalogue visible until th
     assert.equal((await cache.match(staleCatalog)).headers.get('Cache-Control'), 'public, max-age=604800');
     assert.equal((await cache.match(lastGoodCatalog)).headers.get('Cache-Control'), 'public, max-age=2592000');
 
-    const [freshPointer] = catalogVersionCacheKeys(requestUrl, 'category:action');
+    const [freshPointer] = catalogVersionCacheKeys(requestUrl, 'catalog');
     cache.entries.delete(freshPointer.url); // simulate the 15-second pointer expiry
     version = '101';
     originFails = true;
