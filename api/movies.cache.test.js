@@ -17,13 +17,13 @@ test('public catalogue requests use independent cache generations by view', () =
 
 test('adding a movie refreshes home, search, admin, its category and its own detail only', () => {
   const scopes = mutationCacheScopes({ movieId: 42, categories: ['Action'], categoryListChanged: true });
-  assert.deepEqual(scopes.sort(), ['admin', 'categories', 'category:action', 'home', 'movie:42', 'search'].sort());
+  assert.deepEqual(scopes.sort(), ['admin', 'catalog', 'categories', 'category:action', 'home', 'movie:42', 'search'].sort());
   assert.equal(scopes.includes('category:comedy'), false);
 });
 
 test('editing a movie without changing category leaves category index generation untouched', () => {
   const scopes = mutationCacheScopes({ movieId: 42, categories: ['Action'], categoryListChanged: false });
-  assert.deepEqual(scopes.sort(), ['admin', 'category:action', 'home', 'movie:42', 'search'].sort());
+  assert.deepEqual(scopes.sort(), ['admin', 'catalog', 'category:action', 'home', 'movie:42', 'search'].sort());
   assert.equal(scopes.includes('categories'), false);
 });
 
@@ -75,13 +75,13 @@ test('admin can retry cache invalidation without requiring a Neon connection', a
     await handler({
       method: 'POST',
       headers: { authorization: 'Bearer admin-token' },
-      body: { action: 'refresh-cache', cacheScopes: ['home', 'category:action'] },
+      body: { action: 'refresh-cache', cacheScopes: ['catalog', 'home', 'category:action'] },
       query: {},
     }, response);
     const body = JSON.parse(response.body);
     assert.equal(response.statusCode, 200);
     assert.equal(body.cacheInvalidated, true);
-    assert.deepEqual(body.cacheScopes, ['home', 'category:action']);
+    assert.deepEqual(body.cacheScopes, ['catalog', 'home', 'category:action']);
     assert.equal(pipelineCommands.length, 4);
     assert.deepEqual(pipelineCommands.map(command => command[0]), ['SET', 'INCR', 'SET', 'INCR']);
   } finally {
