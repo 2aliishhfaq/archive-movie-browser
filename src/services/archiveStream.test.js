@@ -187,3 +187,15 @@ test('player streams MP4 directly from Archive.org and keeps downloads on the pr
   assert.doesNotMatch(app, /href=\{selected\.movie_link\}/);
   assert.doesNotMatch(app, /href=\{activeVideoSource\.url\}/);
 });
+
+
+test('Archive MP4 playback uses native progressive buffering and first-frame failover', async () => {
+  const app = await readFile(new URL('../App.jsx', import.meta.url), 'utf8');
+  assert.match(app, /<video key=\{activeVideoSource\.url\} controls autoPlay playsInline preload="auto"/);
+  assert.match(app, /onCanPlay=\{\(\) => setLoadedSourceKey\(activeSourceKey\)\}/);
+  assert.match(app, /onPlaying=\{\(\) => setLoadedSourceKey\(activeSourceKey\)\}/);
+  assert.match(app, /\}, 12_000\);/);
+  assert.match(app, /getArchiveFastStartAlternative\(metadata\.files, fileName\)/);
+  assert.match(app, /<source src=\{activeVideoSource\.url\} type="video\/mp4" \/>/);
+  assert.doesNotMatch(app, /getArchiveStreamUrl\(activeVideoSource\.url\)/);
+});
