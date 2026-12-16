@@ -6,7 +6,7 @@ import { readLocalStorage, writeLocalStorage, removeLocalStorage } from './servi
 import { normalizeCatalogData, getOptimizedPosterUrl } from './services/catalogData.js';
 import { normalizeHomeCatalog } from './services/catalogShelves.js';
 import { CATALOG_EDGE_URL, MOVIE_CHANGE_KEY } from './services/catalogClient.js';
-import { buildArchivePlaybackSources, getArchiveItemFileName, getArchiveItemIdentifier, getArchiveVideoCandidates, groupArchiveSeasons, getFailoverResumeTime, getStartupFallbackPlan } from './services/archivePlayback.js';
+import { buildArchivePlaybackSources, getArchiveFastStartAlternative, getArchiveItemFileName, getArchiveItemIdentifier, getArchiveVideoCandidates, groupArchiveSeasons, getFailoverResumeTime, getStartupFallbackPlan } from './services/archivePlayback.js';
 
 const imageFallback = 'https://placehold.co/480x720/171717/f5f5f5?text=No+Poster';
 const INSTALL_CHECK_INTERVAL = 24 * 60 * 60 * 1000;
@@ -328,7 +328,7 @@ function MoviePlayerModal({
   useEffect(() => {
     if (!activeVideoSource || metadataLoaded) return undefined;
     // Playback starts at the Archive.org MP4 URL; the Worker is deliberately bypassed.
-    // Give direct-origin startup enough time before trying the next Archive storage source.
+    // Give the direct MP4 a short first-frame window before trying the next Archive storage source.
     const timer = window.setTimeout(() => {
       const plan = getStartupFallbackPlan({
         hasNextSource: playback.index + 1 < sources.length,
@@ -338,7 +338,7 @@ function MoviePlayerModal({
       } else {
         setPlayback(current => ({ ...current, status: 'fallback', sources: [], index: 0, resumeAt: 0 }));
       }
-    }, 25_000);
+    }, 12_000);
     return () => window.clearTimeout(timer);
   }, [activeSourceKey, activeVideoSource, metadataLoaded, playback.index, playback.proxyFallback, sources.length]);
 
@@ -360,14 +360,15 @@ function MoviePlayerModal({
       {playback.status === 'idle' || playback.status === 'resolving'
         ? <div className="player-loading" role="status"><span className="player-spinner" /><strong>Starting playback…</strong><small>Connecting to your video source. This may take a moment.</small></div>
         : activeVideoSource
-          ? <video key={activeVideoSource.url} controls autoPlay playsInline preload="metadata" poster={selectedPoster}
+          ? <video key={activeVideoSource.url} controls autoPlay playsInline preload="auto" poster={selectedPoster}
                 onLoadedMetadata={event => {
-                  setLoadedSourceKey(activeSourceKey);
                   if (playback.resumeAt > 0) {
                     event.currentTarget.currentTime = getFailoverResumeTime(playback.resumeAt, event.currentTarget.duration);
                     setPlayback(current => ({ ...current, resumeAt: 0 }));
                   }
                 }}
+                onCanPlay={() => setLoadedSourceKey(activeSourceKey)}
+                onPlaying={() => setLoadedSourceKey(activeSourceKey)}
                 onError={event => {
                   const resumeAt = getFailoverResumeTime(event.currentTarget.currentTime, event.currentTarget.duration);
                   setPlayback(current => current.index + 1 < sources.length
@@ -739,9 +740,15 @@ function MovieBrowser() {
             }));
             const fileName = media.sources[0]?.fileName;
             if (!fileName || !metadata.files.some(file => file.name === fileName)) return;
-            const alternatives = buildArchivePlaybackSources(metadata, media.identifier, fileName);
-            // Keep the original explicit URL first, then append alternate Archive routes.
-            // A first-source failure can therefore fail over without waiting for a second click.
+            const fastStartFile = getArchiveFastStartAlternative(metadata.files, fileName);
+            const alternatives = [
+              ...(fastStartFile
+                ? buildArchivePlaybackSources(metadata, media.identifier, fastStartFile.name)
+                : []),
+              ...buildArchivePlaybackSources(metadata, media.identifier, fileName),
+            ];
+            // Keep the immediate URL first. Queue the matching fast-start MP4 and
+            // direct Archive storage-host routes next so failover never touches a Worker.
             setPlayback(current => {
               const retained = current.sources.slice(0, current.index + 1);
               const extra = alternatives.filter(option => !retained.some(item => item.url === option.url));
