@@ -19,9 +19,13 @@ export function getArchiveItemIdentifier(source) {
     const url = new URL(source);
     const host = url.hostname.toLowerCase();
     if (url.protocol !== 'https:' || (host !== 'archive.org' && !host.endsWith('.archive.org'))) return null;
-    const [section, identifier] = url.pathname.split('/').filter(Boolean);
-    if (!['download', 'details', 'embed'].includes(section) || !SAFE_IDENTIFIER.test(identifier || '')) return null;
-    return identifier;
+    const parts = url.pathname.split('/').filter(Boolean);
+    const identifier = ['download', 'details', 'embed'].includes(parts[0])
+      ? parts[1]
+      : /^\\d+$/.test(parts[0] || '') && parts[1] === 'items'
+        ? parts[2]
+        : null;
+    return SAFE_IDENTIFIER.test(identifier || '') ? identifier : null;
   } catch {
     return null;
   }
@@ -32,8 +36,13 @@ export function getArchiveItemFileName(source) {
     const url = new URL(source);
     const host = url.hostname.toLowerCase();
     if (url.protocol !== 'https:' || (host !== 'archive.org' && !host.endsWith('.archive.org'))) return null;
-    const [section, identifier, ...fileParts] = url.pathname.split('/').filter(Boolean);
-    if (section !== 'download' || !SAFE_IDENTIFIER.test(identifier || '') || !fileParts.length) return null;
+    const parts = url.pathname.split('/').filter(Boolean);
+    const fileParts = parts[0] === 'download' && SAFE_IDENTIFIER.test(parts[1] || '')
+      ? parts.slice(2)
+      : /^\\d+$/.test(parts[0] || '') && parts[1] === 'items' && SAFE_IDENTIFIER.test(parts[2] || '')
+        ? parts.slice(3)
+        : [];
+    if (!fileParts.length) return null;
     return fileParts.map(part => decodeURIComponent(part)).join('/');
   } catch {
     return null;
