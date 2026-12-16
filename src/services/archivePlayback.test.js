@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildArchivePlaybackSources,
+  getArchiveFastStartAlternative,
   getArchiveDatanodeSources,
   getArchiveItemFileName,
   getArchiveItemIdentifier,
@@ -49,6 +50,22 @@ test('ranks browser-compatible Archive files with the fast-start derivative firs
     { name: 'film.webm', format: 'VP9', size: '8000' },
   ];
   assert.deepEqual(getArchiveVideoCandidates(files).map(file => file.name), ['film.ia.mp4', 'film.mp4']);
+});
+
+
+test('selects only the matching fast-start .ia.mp4 sibling for direct MP4 playback', () => {
+  const files = [
+    { name: 'Season 1/Episode 01.mp4', format: 'MPEG4', size: '9000' },
+    { name: 'Season 1/Episode 01.ia.mp4', format: 'MPEG4', size: '7000' },
+    { name: 'Season 1/Episode 02.ia.mp4', format: 'MPEG4', size: '7000' },
+    { name: 'Season 1/Episode 01_512kb.mp4', format: 'MPEG4', size: '1000' },
+  ];
+  assert.equal(
+    getArchiveFastStartAlternative(files, 'Season 1/Episode 01.mp4')?.name,
+    'Season 1/Episode 01.ia.mp4'
+  );
+  assert.equal(getArchiveFastStartAlternative(files, 'Season 1/Episode 01.ia.mp4'), null);
+  assert.equal(getArchiveFastStartAlternative(files, 'Season 1/Episode 03.mp4'), null);
 });
 
 test('builds safe D1 and D2 direct storage URLs for the same Archive file', () => {
