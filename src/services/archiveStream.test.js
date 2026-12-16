@@ -228,20 +228,20 @@ test('shows short bold dual-audio download guidance with professional spacing', 
 test('direct Archive playback has a range-aware Worker fallback for source failures', async () => {
   const app = await readFile(new URL('../App.jsx', import.meta.url), 'utf8');
   const playback = await readFile(new URL('./archivePlayback.js', import.meta.url), 'utf8');
-  assert.match(app, /buildArchiveWorkerFallback\\(directSource, fileName\\)/);
-  assert.match(playback, /getArchiveStreamUrl\\(source\\)/);
+  assert.match(app, /buildArchiveWorkerFallback\(directSource, fileName\)/);
+  assert.match(playback, /getArchiveStreamUrl\(source\)/);
   assert.match(playback, /server: 'WORKER'/);
-  assert.match(app, /hasNextSource: playback\\.index \\+ 1 < sources\\.length/);
-  assert.match(app, /current\\.index \\+ 1 < current\\.sources\\.length/);
+  assert.match(app, /hasNextSource: playback\.index \+ 1 < sources\.length/);
+  assert.match(app, /current\.index \+ 1 < current\.sources\.length/);
 });
 
 test('autoplay rejection shows a user-initiated play control instead of a silent black player', async () => {
   const app = await readFile(new URL('../App.jsx', import.meta.url), 'utf8');
   const css = await readFile(new URL('../index.css', import.meta.url), 'utf8');
-  assert.match(app, /error\\?\\.name === 'NotAllowedError'/);
-  assert.match(app, /setManualPlayRequired\\(true\\)/);
+  assert.match(app, /error\?\.name === 'NotAllowedError'/);
+  assert.match(app, /setManualPlayRequired\(true\)/);
   assert.match(app, /className="player-manual-play"/);
   assert.match(app, /className="player-retry-button"/);
-  assert.match(css, /\\.player-manual-play\\{/);
-  assert.match(css, /\\.player-retry-button\\{/);
+  assert.match(css, /\.player-manual-play\{/);
+  assert.match(css, /\.player-retry-button\{/);
 });
