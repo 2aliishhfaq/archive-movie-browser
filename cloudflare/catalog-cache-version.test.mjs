@@ -398,8 +398,8 @@ test('a failed origin refresh keeps the previous good catalogue visible until th
 
     const [freshCatalog, staleCatalog] = catalogCacheKeys(requestUrl, '100', 'category:action');
     const lastGoodCatalog = catalogLastGoodCacheKey(requestUrl, 'category:action');
-    assert.equal((await cache.match(freshCatalog)).headers.get('Cache-Control'), 'public, max-age=2592000');
-    assert.equal((await cache.match(staleCatalog)).headers.get('Cache-Control'), 'public, max-age=2592000');
+    assert.equal((await cache.match(freshCatalog)).headers.get('Cache-Control'), 'public, max-age=86400');
+    assert.equal((await cache.match(staleCatalog)).headers.get('Cache-Control'), 'public, max-age=604800');
     assert.equal((await cache.match(lastGoodCatalog)).headers.get('Cache-Control'), 'public, max-age=2592000');
 
     const [freshPointer] = catalogVersionCacheKeys(requestUrl, 'category:action');
@@ -447,6 +447,54 @@ test('Cloudflare lock status has a dedicated short-lived cache key', async () =>
     assert.equal(reads, 1, 'edge lock status should avoid an origin round trip for one second');
   } finally {
     globalThis.fetch = originalFetch;
+  }
+});
+
+
+test('a synchronous edge-cache write failure never blocks a fresh published catalogue response', async () => {
+  const originalFetch = globalThis.fetch;
+  const originalCaches = globalThis.caches;
+  let originCalls = 0;
+  const cache = {
+    async match() { return undefined; },
+    put() { throw new Error('Cache API write unavailable'); }
+  };
+  globalThis.caches = { default: cache };
+  globalThis.fetch = async input => {
+    const url = new URL(input);
+    if (url.hostname === 'reelboxe.vercel.app' && url.searchParams.get('appLock') === '1') {
+      return Response.json({ locked: false });
+    }
+    if (url.hostname === 'reelboxe.vercel.app' && url.searchParams.get('cacheVersion') === '1') {
+      return Response.json({ version: '88', cacheable: true });
+    }
+    if (url.hostname === 'reelboxe.vercel.app') {
+      originCalls += 1;
+      return Response.json({
+        movies: [{
+          id: '59',
+          movie_name: 'Admin published movie',
+          movie_link: 'https://archive.org/download/item/movie.mp4'
+        }],
+        total: 1
+      });
+    }
+    throw new Error('Unexpected origin request: ' + url);
+  };
+  try {
+    const response = await worker.fetch(
+      new Request('https://worker.test/catalog?limit=24&offset=0'),
+      {},
+      { waitUntil() {} }
+    );
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('X-Cache'), 'EDGE-MISS');
+    assert.equal((await response.json()).movies[0].id, '59');
+    assert.equal(originCalls, 1);
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalCaches === undefined) delete globalThis.caches;
+    else globalThis.caches = originalCaches;
   }
 });
 
