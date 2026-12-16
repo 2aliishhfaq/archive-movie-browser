@@ -135,3 +135,21 @@ test('disabled Redis bypass still coalesces concurrent reads', async () => {
   assert.equal(loads, 1);
   assert.ok(results.every(result => result.configured === false));
 });
+
+
+test('Admin-versioned catalogue entries persist in Redis without an expiry', async () => {
+  const harness = makeCacheHarness();
+  let loads = 0;
+  const result = await harness.cached(
+    'persistent-home-key',
+    async () => { loads += 1; return { movies: ['published'] }; },
+    null,
+    'home'
+  );
+  const write = harness.calls.find(commands => commands[0][0] === 'SET');
+  assert.equal(loads, 1);
+  assert.deepEqual(result.value, { movies: ['published'] });
+  assert.equal(write[0].length, 3, 'persistent catalogue writes must not use Redis EX/PX');
+  assert.equal(write[0][0], 'SET');
+  assert.equal(write[0][1], 'movies:home:v1-home:persistent-home-key');
+});
