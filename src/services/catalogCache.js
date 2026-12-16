@@ -71,7 +71,11 @@ export function createCachedLoader({ redisReady, getVersion, redisPipeline, onEr
     const result = await loadOnce(cacheKey, async () => {
       const value = await load();
       try {
-        await redisPipeline([['SET', cacheKey, JSON.stringify(value), 'EX', String(ttl)]]);
+        const command = ['SET', cacheKey, JSON.stringify(value)];
+        // A versioned catalogue generation stays warm until Admin changes it.
+        // TTL remains available for callers that explicitly provide one.
+        if (Number.isFinite(ttl) && ttl > 0) command.push('EX', String(Math.floor(ttl)));
+        await redisPipeline([command]);
         return { value, degraded: false };
       } catch (error) {
         onError('redis-cache-write-failed', error);
