@@ -191,7 +191,7 @@ function AdminPanel() {
       if (!response.ok) throw new Error(data.error || 'Cache refresh retry failed.');
       if (!data.cacheInvalidated) throw new Error('Redis is still unavailable. The previous cached catalogue is being kept.');
       setPendingCacheScopes([]);
-      setManualMessage('Cache refresh completed. Public catalogue will update on the next edge refresh.');
+      setManualMessage('Cache refresh completed. Active visitors will pick up the latest catalogue within a few seconds.');
       setResult(current => current ? { ...current, cacheRefreshPending: false } : current);
       announceMovieChange();
       await loadAdminMovies();
