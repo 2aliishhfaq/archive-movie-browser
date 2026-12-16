@@ -319,3 +319,59 @@ test('the existing movies endpoint exposes persistent Admin app lock controls', 
     }
   }
 });
+
+
+test('catalogue cache prefers active Upstash credentials over stale legacy KV values', async () => {
+  const previous = {
+    kvUrl: process.env.KV_REST_API_URL,
+    kvToken: process.env.KV_REST_API_TOKEN,
+    upstashUrl: process.env.UPSTASH_REDIS_REST_URL,
+    upstashToken: process.env.UPSTASH_REDIS_REST_TOKEN,
+    db: process.env.DATABASE_URL,
+    admin: process.env.MOVIES_ADMIN_TOKEN,
+    fetch: globalThis.fetch,
+  };
+  process.env.KV_REST_API_URL = 'https://legacy-kv.test';
+  process.env.KV_REST_API_TOKEN = 'stale-kv-token';
+  process.env.UPSTASH_REDIS_REST_URL = 'https://filmio.upstash.test';
+  process.env.UPSTASH_REDIS_REST_TOKEN = 'active-upstash-token';
+  delete process.env.DATABASE_URL;
+  process.env.MOVIES_ADMIN_TOKEN = 'admin-token';
+  const requests = [];
+  globalThis.fetch = async (url, options) => {
+    requests.push({ url: String(url), authorization: options.headers.Authorization });
+    const commands = JSON.parse(options.body);
+    return Response.json(commands.map(command => ({ result: command[0] === 'SET' ? 'OK' : 7 })));
+  };
+  const response = {
+    statusCode: 0,
+    headers: {},
+    setHeader(name, value) { this.headers[name] = value; },
+    end(body) { this.body = body; },
+  };
+  try {
+    await handler({
+      method: 'POST',
+      headers: { authorization: 'Bearer admin-token' },
+      body: { action: 'refresh-cache', cacheScopes: ['home'] },
+      query: {},
+    }, response);
+    assert.equal(response.statusCode, 200);
+    assert.equal(JSON.parse(response.body).cacheInvalidated, true);
+    assert.ok(requests.length > 0);
+    assert.ok(requests.every(request => request.url === 'https://filmio.upstash.test/pipeline'));
+    assert.ok(requests.every(request => request.authorization === 'Bearer active-upstash-token'));
+  } finally {
+    globalThis.fetch = previous.fetch;
+    for (const [key, value] of Object.entries({
+      KV_REST_API_URL: previous.kvUrl,
+      KV_REST_API_TOKEN: previous.kvToken,
+      UPSTASH_REDIS_REST_URL: previous.upstashUrl,
+      UPSTASH_REDIS_REST_TOKEN: previous.upstashToken,
+      DATABASE_URL: previous.db,
+      MOVIES_ADMIN_TOKEN: previous.admin,
+    })) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+  }
+});
