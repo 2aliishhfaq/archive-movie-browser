@@ -189,7 +189,7 @@ test('rejects an Archive.org public search payload returned by the catalogue ori
   }
 });
 
-test('catalogue version pointer uses a 15-second fresh key and bounded 24-hour outage key', async () => {
+test('catalogue version pointer uses a 1-second fresh key and bounded 24-hour outage key', async () => {
   const [fresh, stale] = catalogVersionCacheKeys('https://worker.test/catalog?limit=24');
   assert.ok(new URL(fresh.url).pathname.includes('/__edge_cache/v8/catalog-version/home/fresh'));
   assert.ok(new URL(stale.url).pathname.includes('/__edge_cache/v8/catalog-version/home/stale'));
@@ -208,13 +208,64 @@ test('catalogue version pointer uses a 15-second fresh key and bounded 24-hour o
     assert.equal(await resolveCachedCatalogVersion('https://worker.test/catalog', cache, ctx), '42');
     await Promise.all(waits);
     assert.equal(originCalls, 1);
-    assert.equal((await cache.match(fresh)).headers.get('Cache-Control'), 'public, max-age=15');
+    assert.equal((await cache.match(fresh)).headers.get('Cache-Control'), 'public, max-age=1');
     assert.equal((await cache.match(stale)).headers.get('Cache-Control'), 'public, max-age=86400');
 
     assert.equal(await resolveCachedCatalogVersion('https://worker.test/catalog', cache, ctx), '42');
     assert.equal(originCalls, 1, 'fresh pointer hit should avoid another Vercel/Redis version check');
   } finally {
     globalThis.fetch = originalFetch;
+  }
+});
+
+
+test('active-client catalogue version endpoint returns the global Admin revision and shares its short pointer', async () => {
+  const originalFetch = globalThis.fetch;
+  const originalCaches = globalThis.caches;
+  const cache = createCache();
+  globalThis.caches = { default: cache };
+  const waits = [];
+  let revision = '120';
+  let versionCalls = 0;
+  globalThis.fetch = async input => {
+    const url = new URL(input);
+    if (url.hostname === 'reelboxe.vercel.app' && url.pathname === '/api/movies' && url.searchParams.get('appLock') === '1') {
+      return Response.json({ locked: false });
+    }
+    if (url.hostname === 'reelboxe.vercel.app' && url.pathname === '/api/movies' && url.searchParams.get('cacheVersion') === '1') {
+      assert.equal(url.searchParams.get('scope'), 'catalog');
+      versionCalls += 1;
+      return Response.json({ version: revision, cacheable: true });
+    }
+    throw new Error('Unexpected origin request: ' + url);
+  };
+
+  try {
+    const requestUrl = 'https://worker.test/catalog/version';
+    const ctx = { waitUntil(promise) { waits.push(promise); } };
+    const first = await worker.fetch(new Request(requestUrl), {}, ctx);
+    assert.equal(first.status, 200);
+    assert.deepEqual(await first.json(), { version: '120', cacheable: true });
+    await Promise.all(waits.splice(0));
+
+    const [fresh, stale] = catalogVersionCacheKeys(requestUrl, 'catalog');
+    assert.equal((await cache.match(fresh)).headers.get('Cache-Control'), 'public, max-age=1');
+    assert.equal((await cache.match(stale)).headers.get('Cache-Control'), 'public, max-age=86400');
+
+    const second = await worker.fetch(new Request(requestUrl), {}, ctx);
+    assert.deepEqual(await second.json(), { version: '120', cacheable: true });
+    assert.equal(versionCalls, 1, 'repeated active-client checks reuse the short edge pointer');
+
+    cache.entries.delete(fresh.url); // Simulate the one-second pointer expiring after an Admin publish.
+    revision = '121';
+    const afterPublish = await worker.fetch(new Request(requestUrl), {}, ctx);
+    assert.deepEqual(await afterPublish.json(), { version: '121', cacheable: true });
+    assert.equal(versionCalls, 2);
+    await Promise.all(waits);
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalCaches === undefined) delete globalThis.caches;
+    else globalThis.caches = originalCaches;
   }
 });
 
@@ -347,8 +398,8 @@ test('a failed origin refresh keeps the previous good catalogue visible until th
 
     const [freshCatalog, staleCatalog] = catalogCacheKeys(requestUrl, '100', 'category:action');
     const lastGoodCatalog = catalogLastGoodCacheKey(requestUrl, 'category:action');
-    assert.equal((await cache.match(freshCatalog)).headers.get('Cache-Control'), 'public, max-age=86400');
-    assert.equal((await cache.match(staleCatalog)).headers.get('Cache-Control'), 'public, max-age=604800');
+    assert.equal((await cache.match(freshCatalog)).headers.get('Cache-Control'), 'public, max-age=2592000');
+    assert.equal((await cache.match(staleCatalog)).headers.get('Cache-Control'), 'public, max-age=2592000');
     assert.equal((await cache.match(lastGoodCatalog)).headers.get('Cache-Control'), 'public, max-age=2592000');
 
     const [freshPointer] = catalogVersionCacheKeys(requestUrl, 'category:action');
