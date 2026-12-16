@@ -364,7 +364,9 @@ async function handleCatalog(request, ctx) {
       originFailure = "invalid-published-payload";
     }
   } catch (error) {
-    originFailure = error?.name === "TimeoutError" ? "origin-timeout" : "origin-fetch-failed";
+    const errorName = String(error?.name || "Error").replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 24);
+    const errorMessage = String(error?.message || "").replace(/[^a-zA-Z0-9 _.-]/g, " ").replace(/\s+/g, "-").slice(0, 80);
+    originFailure = [errorName, errorMessage].filter(Boolean).join(":") || "origin-fetch-failed";
     console.error("catalog-origin-failed", originFailure);
   }
 
