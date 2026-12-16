@@ -82,8 +82,8 @@ test('admin can retry cache invalidation without requiring a Neon connection', a
     assert.equal(response.statusCode, 200);
     assert.equal(body.cacheInvalidated, true);
     assert.deepEqual(body.cacheScopes, ['catalog', 'home', 'category:action']);
-    assert.equal(pipelineCommands.length, 4);
-    assert.deepEqual(pipelineCommands.map(command => command[0]), ['SET', 'INCR', 'SET', 'INCR']);
+    assert.equal(pipelineCommands.length, 6);
+    assert.deepEqual(pipelineCommands.map(command => command[0]), ['SET', 'INCR', 'SET', 'INCR', 'SET', 'INCR']);
   } finally {
     globalThis.fetch = previous.fetch;
     for (const [key, value] of Object.entries({ KV_REST_API_URL: previous.url, KV_REST_API_TOKEN: previous.token, DATABASE_URL: previous.db, MOVIES_ADMIN_TOKEN: previous.admin })) {
@@ -370,6 +370,54 @@ test('catalogue cache prefers active Upstash credentials over stale legacy KV va
       UPSTASH_REDIS_REST_TOKEN: previous.upstashToken,
       DATABASE_URL: previous.db,
       MOVIES_ADMIN_TOKEN: previous.admin,
+    })) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+  }
+});
+
+
+test('public global catalogue revision is readable through the cache-version API', async () => {
+  const previous = {
+    url: process.env.UPSTASH_REDIS_REST_URL,
+    token: process.env.UPSTASH_REDIS_REST_TOKEN,
+    legacyUrl: process.env.KV_REST_API_URL,
+    legacyToken: process.env.KV_REST_API_TOKEN,
+    fetch: globalThis.fetch,
+  };
+  process.env.UPSTASH_REDIS_REST_URL = 'https://redis.test';
+  process.env.UPSTASH_REDIS_REST_TOKEN = 'redis-token';
+  delete process.env.KV_REST_API_URL;
+  delete process.env.KV_REST_API_TOKEN;
+  let commands;
+  globalThis.fetch = async (url, options) => {
+    assert.equal(String(url), 'https://redis.test/pipeline');
+    commands = JSON.parse(options.body);
+    return Response.json([{ result: '12345' }]);
+  };
+  const response = {
+    statusCode: 0,
+    headers: {},
+    setHeader(name, value) { this.headers[name] = value; },
+    end(body) { this.body = body; },
+  };
+  try {
+    await handler({
+      method: 'GET',
+      headers: {},
+      query: { cacheVersion: '1', scope: 'catalog' },
+    }, response);
+    assert.equal(response.statusCode, 200);
+    assert.deepEqual(JSON.parse(response.body), { version: '12345', cacheable: true });
+    assert.equal(response.headers['X-Movies-Cache-Version'], '12345');
+    assert.deepEqual(commands, [['GET', 'movies:cache-version:catalog']]);
+  } finally {
+    globalThis.fetch = previous.fetch;
+    for (const [key, value] of Object.entries({
+      UPSTASH_REDIS_REST_URL: previous.url,
+      UPSTASH_REDIS_REST_TOKEN: previous.token,
+      KV_REST_API_URL: previous.legacyUrl,
+      KV_REST_API_TOKEN: previous.legacyToken,
     })) {
       if (value === undefined) delete process.env[key]; else process.env[key] = value;
     }
