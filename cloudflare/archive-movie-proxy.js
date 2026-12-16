@@ -308,7 +308,10 @@ async function handleCatalog(request, ctx) {
   const url = new URL(request.url);
   const cache = caches.default;
   const scope = catalogScope(url);
-  const version = await resolveCachedCatalogVersion(url, cache, ctx);
+  // Every edge view shares the same global Admin revision. A publish/edit/delete
+  // rotates this one pointer, making every old edge generation unreachable at once.
+  // The origin API still keeps separate per-view Redis generations for warm cache hits.
+  const version = await resolveCachedCatalogVersion(url, cache, ctx, "catalog");
   const cacheEnabled = Boolean(version);
   const [freshKey, staleKey] = cacheEnabled ? catalogCacheKeys(url, version, scope) : [null, null];
   const lastGoodKey = catalogLastGoodCacheKey(url, scope);
