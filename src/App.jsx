@@ -315,17 +315,10 @@ function MoviePlayerModal({
     String(item.season) + ':' + item.episode === archiveMedia.selectedEpisodeKey
   ) || null;
   const downloadFileName = activeArchiveEpisode?.file || activeVideoSource?.fileName || getArchiveItemFileName(selectedVideoLink) || '';
-  // The browser only receives a published ReelBox ID and the selected MP4 filename.
-  // public/download.html starts the attachment request in a hidden iframe; the Worker
-  // resolves the Archive.org origin server-side and never exposes it in the page URL.
+  // One click = one direct GET to the Worker attachment endpoint.
+  // Content-Disposition makes the browser download in-place without opening another tab
+  // or loading an intermediate HTML download page. The Worker keeps the Archive URL server-side.
   const downloadEndpoint = getArchiveMovieDownloadUrl(selected.id, selectedEpisodeIndex, downloadFileName);
-  const downloadPageUrl = downloadEndpoint
-    ? '/download.html?' + new URLSearchParams({
-      id: String(selected.id),
-      episode: String(selectedEpisodeIndex),
-      ...(downloadFileName ? { file: downloadFileName } : {}),
-    }).toString()
-    : '';
   const selectedPoster = getOptimizedPosterUrl(selected?.poster, { compact: compactPosters }) || selected?.poster || undefined;
   const activeSourceKey = activeVideoSource ? activeVideoSource.url : '';
   const [loadedSourceKey, setLoadedSourceKey] = useState('');
@@ -401,7 +394,7 @@ function MoviePlayerModal({
         </select>
       </label>
     </div>}
-    <div className="player-info"><div><h2>{selected.movie_name}</h2></div><div className="download-action"><a className="download-button" href={downloadPageUrl || undefined} target="_blank" rel="noopener noreferrer" aria-disabled={!downloadPageUrl} aria-label={'Download ' + selected.movie_name}>DOWNLOAD VIDEO ↓</a><small className="download-instructions">Click DOWNLOAD VIDEO. A secure ReelBox download page will open in a new tab. Your download will start automatically.</small></div></div>
+    <div className="player-info"><div><h2>{selected.movie_name}</h2></div><div className="download-action"><a className="download-button" href={downloadEndpoint || undefined} aria-disabled={!downloadEndpoint} aria-label={'Download ' + selected.movie_name}>DOWNLOAD VIDEO ↓</a><small className="download-instructions">Click DOWNLOAD VIDEO. Your video download will start automatically.</small></div></div>
   </section>;
 }
 
