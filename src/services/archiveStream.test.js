@@ -12,13 +12,14 @@ import {
   isFmp4FileName,
 } from './archiveStream.js';
 
-test('branded download page opens in a new tab without exposing the Archive origin', async () => {
+test('download button calls the attachment Worker directly in the current tab', async () => {
   const app = await readFile(new URL('../App.jsx', import.meta.url), 'utf8');
-  const page = await readFile(new URL('../../public/download.html', import.meta.url), 'utf8');
-  assert.match(app, /className="download-button" href=\{downloadPageUrl \|\| undefined\} target="_blank" rel="noopener noreferrer"/);
+  assert.match(app, /className="download-button" href=\{downloadEndpoint \|\| undefined\} aria-disabled=\{!downloadEndpoint\}/);
   assert.match(app, /getArchiveMovieDownloadUrl\(selected\.id, selectedEpisodeIndex, downloadFileName\)/);
-  assert.match(page, /archive-movie-proxy\.2aliishhfaq\.workers\.dev\/download/);
-  assert.doesNotMatch(page, /https:\/\/archive\.org/);
+  assert.doesNotMatch(app, /downloadPageUrl/);
+  assert.doesNotMatch(app, /download\.html/);
+  assert.doesNotMatch(app, /className="download-button"[^>]*target=/);
+  assert.match(app, /Your video download will start automatically\./);
 });
 
 test('uses the proven eight MiB range block size after the startup block', () => {
@@ -75,11 +76,12 @@ test('rejects unsafe or malformed download URLs', () => {
 });
 
 
-test('download action opens the ReelBox branded download page', async () => {
+test('download action targets the Worker attachment endpoint without an intermediate page', async () => {
   const app = await readFile(new URL('../App.jsx', import.meta.url), 'utf8');
   assert.match(app, /const downloadEndpoint = getArchiveMovieDownloadUrl\(selected\.id, selectedEpisodeIndex, downloadFileName\)/);
-  assert.match(app, /download\.html\?' \+ new URLSearchParams/);
-  assert.match(app, /target="_blank" rel="noopener noreferrer"/);
+  assert.match(app, /href=\{downloadEndpoint \|\| undefined\}/);
+  assert.doesNotMatch(app, /download\.html/);
+  assert.doesNotMatch(app, /target="_blank"/);
   assert.doesNotMatch(app, /getArchiveMovieDirectDownloadUrl\(selectedVideoLink, downloadFileName\)/);
 });
 
@@ -114,10 +116,13 @@ test('direct Archive download rejects unsafe hosts, path traversal, and non-MP4 
   ]) assert.equal(getArchiveMovieDirectDownloadUrl(source, file), '');
 });
 
-test('player download link uses the Worker-backed ReelBox download page', async () => {
+test('player download link is a same-tab Worker attachment request', async () => {
   const app = await readFile(new URL('../App.jsx', import.meta.url), 'utf8');
   assert.match(app, /getArchiveMovieDownloadUrl\(selected\.id, selectedEpisodeIndex, downloadFileName\)/);
-  assert.match(app, /href=\{downloadPageUrl \|\| undefined\}/);
+  assert.match(app, /href=\{downloadEndpoint \|\| undefined\}/);
+  assert.doesNotMatch(app, /href=\{downloadPageUrl \|\| undefined\}/);
+  assert.doesNotMatch(app, /target="_blank"/);
+  assert.doesNotMatch(app, /download\.html/);
   assert.doesNotMatch(app, /getArchiveMovieDirectDownloadUrl\(selectedVideoLink, downloadFileName\)/);
 });
 
@@ -163,9 +168,10 @@ test('private download URL rejects path traversal and non-video filenames', () =
   assert.equal(getArchiveMovieDownloadUrl('59', 0, 'movie.mkv'), '');
 });
 
-test('download instructions describe the new branded ReelBox page', async () => {
+test('download instructions promise an immediate in-place download', async () => {
   const app = await readFile(new URL('../App.jsx', import.meta.url), 'utf8');
-  assert.match(app, /A secure ReelBox download page will open in a new tab\./);
+  assert.match(app, /Click DOWNLOAD VIDEO\. Your video download will start automatically\./);
+  assert.doesNotMatch(app, /A secure ReelBox download page will open in a new tab/);
 });
 
 test('player streams MP4 directly from Archive.org and keeps downloads on the private Worker route', async () => {
@@ -174,8 +180,9 @@ test('player streams MP4 directly from Archive.org and keeps downloads on the pr
   assert.doesNotMatch(app, /getArchiveStreamUrl\(activeVideoSource\.url\)/);
   assert.doesNotMatch(app, /getArchiveMovieDirectDownloadUrl\(selectedVideoLink, downloadFileName\)/);
   assert.match(app, /getArchiveMovieDownloadUrl\(selected\.id, selectedEpisodeIndex, downloadFileName\)/);
-  assert.match(app, /href=\{downloadPageUrl \|\| undefined\}/);
-  assert.match(app, /download\.html\?' \+ new URLSearchParams/);
+  assert.match(app, /href=\{downloadEndpoint \|\| undefined\}/);
+  assert.doesNotMatch(app, /downloadPageUrl|download\.html/);
+  assert.doesNotMatch(app, /target="_blank"/);
   assert.doesNotMatch(app, /href=\{selectedVideoLink\}/);
   assert.doesNotMatch(app, /href=\{selected\.movie_link\}/);
   assert.doesNotMatch(app, /href=\{activeVideoSource\.url\}/);
