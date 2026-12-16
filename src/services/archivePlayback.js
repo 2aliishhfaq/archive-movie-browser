@@ -22,7 +22,7 @@ export function getArchiveItemIdentifier(source) {
     const parts = url.pathname.split('/').filter(Boolean);
     const identifier = ['download', 'details', 'embed'].includes(parts[0])
       ? parts[1]
-      : /^\\d+$/.test(parts[0] || '') && parts[1] === 'items'
+      : /^\d+$/.test(parts[0] || '') && parts[1] === 'items'
         ? parts[2]
         : null;
     return SAFE_IDENTIFIER.test(identifier || '') ? identifier : null;
@@ -39,7 +39,7 @@ export function getArchiveItemFileName(source) {
     const parts = url.pathname.split('/').filter(Boolean);
     const fileParts = parts[0] === 'download' && SAFE_IDENTIFIER.test(parts[1] || '')
       ? parts.slice(2)
-      : /^\\d+$/.test(parts[0] || '') && parts[1] === 'items' && SAFE_IDENTIFIER.test(parts[2] || '')
+      : /^\d+$/.test(parts[0] || '') && parts[1] === 'items' && SAFE_IDENTIFIER.test(parts[2] || '')
         ? parts.slice(3)
         : [];
     if (!fileParts.length) return null;
