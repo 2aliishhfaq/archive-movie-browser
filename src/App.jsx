@@ -1,5 +1,5 @@
 import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
-import { getArchiveStreamUrl, getArchiveMovieDirectDownloadUrl } from './services/archiveStream.js';
+import { getArchiveMovieDownloadUrl } from './services/archiveStream.js';
 import { normalizeSelectedMovie, getSafeMovieLinks } from './services/movieSelection.js';
 import ErrorBoundary from './components/ErrorBoundary.jsx';
 import { readLocalStorage, writeLocalStorage, removeLocalStorage } from './services/safeStorage.js';
@@ -315,32 +315,37 @@ function MoviePlayerModal({
     String(item.season) + ':' + item.episode === archiveMedia.selectedEpisodeKey
   ) || null;
   const downloadFileName = activeArchiveEpisode?.file || activeVideoSource?.fileName || getArchiveItemFileName(selectedVideoLink) || '';
-  // Downloads go straight to Internet Archive; the Cloudflare Worker is not in this path.
-  const directDownloadUrl = getArchiveMovieDirectDownloadUrl(selectedVideoLink, downloadFileName);
-  const selectedPoster = getOptimizedPosterUrl(selected?.poster, { compact: compactPosters }) || selected?.poster || undefined;
-  const activeSourceKey = activeVideoSource
-    ? activeVideoSource.url + (playback.proxyFallback ? ':direct' : ':proxy')
+  // The browser only receives a published ReelBox ID and the selected MP4 filename.
+  // public/download.html starts the attachment request in a hidden iframe; the Worker
+  // resolves the Archive.org origin server-side and never exposes it in the page URL.
+  const downloadEndpoint = getArchiveMovieDownloadUrl(selected.id, selectedEpisodeIndex, downloadFileName);
+  const downloadPageUrl = downloadEndpoint
+    ? '/download.html?' + new URLSearchParams({
+      id: String(selected.id),
+      episode: String(selectedEpisodeIndex),
+      ...(downloadFileName ? { file: downloadFileName } : {}),
+    }).toString()
     : '';
+  const selectedPoster = getOptimizedPosterUrl(selected?.poster, { compact: compactPosters }) || selected?.poster || undefined;
+  const activeSourceKey = activeVideoSource ? activeVideoSource.url : '';
   const [loadedSourceKey, setLoadedSourceKey] = useState('');
   const metadataLoaded = Boolean(activeSourceKey) && loadedSourceKey === activeSourceKey;
 
   // Do not let a stalled edge request leave the player loading forever.
   useEffect(() => {
     if (!activeVideoSource || metadataLoaded) return undefined;
-    const timeoutMs = playback.proxyFallback ? 25_000 : 12_000;
+    // Playback starts at the Archive.org MP4 URL; the Worker is deliberately bypassed.
+    // Give direct-origin startup enough time before trying the next Archive storage source.
     const timer = window.setTimeout(() => {
       const plan = getStartupFallbackPlan({
-        proxyAttempt: !playback.proxyFallback && getArchiveStreamUrl(activeVideoSource.url) !== activeVideoSource.url,
         hasNextSource: playback.index + 1 < sources.length,
       });
-      if (plan === 'direct') {
-        setPlayback(current => ({ ...current, proxyFallback: true, resumeAt: 0 }));
-      } else if (plan === 'next-source') {
-        setPlayback(current => ({ ...current, index: current.index + 1, proxyFallback: false, resumeAt: 0 }));
+      if (plan === 'next-source') {
+        setPlayback(current => ({ ...current, index: current.index + 1, resumeAt: 0 }));
       } else {
-        setPlayback(current => ({ ...current, status: 'fallback', sources: [], index: 0, proxyFallback: false, resumeAt: 0 }));
+        setPlayback(current => ({ ...current, status: 'fallback', sources: [], index: 0, resumeAt: 0 }));
       }
-    }, timeoutMs);
+    }, 25_000);
     return () => window.clearTimeout(timer);
   }, [activeSourceKey, activeVideoSource, metadataLoaded, playback.index, playback.proxyFallback, sources.length]);
 
@@ -362,7 +367,7 @@ function MoviePlayerModal({
       {playback.status === 'idle' || playback.status === 'resolving'
         ? <div className="player-loading" role="status"><span className="player-spinner" /><strong>Starting playback…</strong><small>Connecting to your video source. This may take a moment.</small></div>
         : activeVideoSource
-          ? <video key={activeVideoSource.url + (playback.proxyFallback ? ':direct' : ':proxy')} controls autoPlay playsInline preload="metadata" poster={selectedPoster}
+          ? <video key={activeVideoSource.url} controls autoPlay playsInline preload="metadata" poster={selectedPoster}
                 onLoadedMetadata={event => {
                   setLoadedSourceKey(activeSourceKey);
                   if (playback.resumeAt > 0) {
@@ -372,17 +377,11 @@ function MoviePlayerModal({
                 }}
                 onError={event => {
                   const resumeAt = getFailoverResumeTime(event.currentTarget.currentTime, event.currentTarget.duration);
-                  const proxyUrl = getArchiveStreamUrl(activeVideoSource.url);
-                  if (!playback.proxyFallback && proxyUrl !== activeVideoSource.url) {
-                    setPlayback(current => ({ ...current, proxyFallback: true, resumeAt }));
-                    return;
-                  }
                   setPlayback(current => current.index + 1 < sources.length
-                    ? { ...current, index: current.index + 1, proxyFallback: false, resumeAt }
-                    : { ...current, status: 'fallback', sources: [], index: 0, proxyFallback: false, resumeAt: 0 });
+                    ? { ...current, index: current.index + 1, resumeAt }
+                    : { ...current, status: 'fallback', sources: [], index: 0, resumeAt: 0 });
                 }}>
-                <source src={playback.proxyFallback ? activeVideoSource.url : getArchiveStreamUrl(activeVideoSource.url)} type="video/mp4" />
-                <a href={activeVideoSource.url}>Open video source</a>
+                <source src={activeVideoSource.url} type="video/mp4" />
               </video>
           : archivePlayerUrl
             ? <iframe key={archivePlayerUrl} title={selected.movie_name + ' — Internet Archive fallback player'} src={archivePlayerUrl} width="640" height="480" allow="autoplay; fullscreen; picture-in-picture; encrypted-media" allowFullScreen loading="eager" referrerPolicy="strict-origin-when-cross-origin" />
@@ -402,7 +401,7 @@ function MoviePlayerModal({
         </select>
       </label>
     </div>}
-    <div className="player-info"><div><h2>{selected.movie_name}</h2></div><div className="download-action"><a className="download-button" href={directDownloadUrl || undefined} target="_blank" rel="noopener noreferrer" aria-disabled={!directDownloadUrl} aria-label={'Download ' + selected.movie_name}>DOWNLOAD VIDEO ↓</a><small className="download-instructions">Click DOWNLOAD VIDEO. On the next screen, click ⋮ and select Download.</small></div></div>
+    <div className="player-info"><div><h2>{selected.movie_name}</h2></div><div className="download-action"><a className="download-button" href={downloadPageUrl || undefined} target="_blank" rel="noopener noreferrer" aria-disabled={!downloadPageUrl} aria-label={'Download ' + selected.movie_name}>DOWNLOAD VIDEO ↓</a><small className="download-instructions">Click DOWNLOAD VIDEO. A secure ReelBox download page will open in a new tab. Your download will start automatically.</small></div></div>
   </section>;
 }
 
