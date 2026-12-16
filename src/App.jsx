@@ -1,5 +1,6 @@
 import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { getArchiveMovieDownloadUrl } from './services/archiveStream.js';
+import { isDesktopInstallSurface, isStandaloneInstallMode } from './services/pwaInstall.js';
 import { normalizeSelectedMovie, getSafeMovieLinks } from './services/movieSelection.js';
 import ErrorBoundary from './components/ErrorBoundary.jsx';
 import { readLocalStorage, writeLocalStorage, removeLocalStorage } from './services/safeStorage.js';
@@ -9,7 +10,7 @@ import { CATALOG_EDGE_URL, MOVIE_CHANGE_KEY, fetchCatalogRevision } from './serv
 import { buildArchivePlaybackSources, getArchiveFastStartAlternative, getArchiveItemFileName, getArchiveItemIdentifier, getArchiveVideoCandidates, groupArchiveSeasons, getFailoverResumeTime, getStartupFallbackPlan } from './services/archivePlayback.js';
 
 const imageFallback = 'https://placehold.co/480x720/171717/f5f5f5?text=No+Poster';
-const INSTALL_CHECK_INTERVAL = 24 * 60 * 60 * 1000;
+const INSTALL_CHECK_INTERVAL = 7 * 24 * 60 * 60 * 1000;
 
 function revealAppShell() {
   document.documentElement.classList.add('reelbox-app-ready');
@@ -730,60 +731,54 @@ function MovieBrowser() {
   }, [movies, homeShelves]);
 
   useEffect(() => {
-    let deferred = null;
     let active = true;
-    const isStandalone = () => {
-      try {
-        return Boolean(window.matchMedia?.('(display-mode: standalone)').matches || window.navigator?.standalone === true);
-      } catch {
-        return window.navigator?.standalone === true;
+    const desktop = isDesktopInstallSurface(window);
+    const isStandalone = () => isStandaloneInstallMode(window);
+
+    const checkInstallState = async () => {
+      if (!active || !desktop || isStandalone()) {
+        setShowInstallNotice(false);
+        return;
       }
-    };
-    const checkInstallState = async (forcePrompt = false) => {
-      try {
-        if (!active || isStandalone()) { setShowInstallNotice(false); return; }
-        const canCheckInstalled = typeof window.navigator?.getInstalledRelatedApps === 'function';
-        const wasInstalled = readLocalStorage('reelbox-pwa-installed') === '1';
-        if (!canCheckInstalled && wasInstalled) { setShowInstallNotice(false); return; }
-        let installed = false;
-        if (canCheckInstalled) {
-          try { installed = (await window.navigator.getInstalledRelatedApps()).some(app => app.platform === 'webapp'); }
-          catch { /* Browser does not expose install-state checks. */ }
+
+      let installed = readLocalStorage('reelbox-pwa-installed') === '1';
+      if (typeof navigator.getInstalledRelatedApps === 'function') {
+        try {
+          const relatedApps = await navigator.getInstalledRelatedApps();
+          // Prefer the browser's current install inventory over a stale local marker.
+          installed = relatedApps.some(app => app.platform === 'webapp');
+        } catch {
+          // Fall back to the appinstalled event marker when the browser blocks this API.
         }
-        if (!active) return;
-        if (installed) {
-          writeLocalStorage('reelbox-pwa-installed', '1');
-          writeLocalStorage('reelbox-install-last-check', Date.now());
-          setShowInstallNotice(false);
-          return;
-        }
-        const lastCheck = Number(readLocalStorage('reelbox-install-last-check') || 0);
-        const dismissedUntil = Number(readLocalStorage('reelbox-install-dismissed-until') || 0);
-        if (forcePrompt || !lastCheck || Date.now() - lastCheck >= INSTALL_CHECK_INTERVAL) {
-          writeLocalStorage('reelbox-install-last-check', Date.now());
-          removeLocalStorage('reelbox-pwa-installed');
-          if (Date.now() >= dismissedUntil && (deferred || wasInstalled)) setShowInstallNotice(true);
-        }
-      } catch {
-        // Install-state detection is optional and must never crash the movie browser.
-        if (active) setShowInstallNotice(false);
       }
+      if (!active) return;
+
+      if (installed) {
+        writeLocalStorage('reelbox-pwa-installed', '1');
+        setShowInstallNotice(false);
+        return;
+      }
+
+      const dismissedUntil = Number(readLocalStorage('reelbox-install-dismissed-until') || 0);
+      if (Date.now() >= dismissedUntil) setShowInstallNotice(true);
     };
+
     const onBeforeInstall = event => {
       event.preventDefault();
-      deferred = event;
       setInstallPrompt(event);
-      checkInstallState(true);
+      if (active && desktop && !isStandalone()) {
+        const dismissedUntil = Number(readLocalStorage('reelbox-install-dismissed-until') || 0);
+        if (Date.now() >= dismissedUntil) setShowInstallNotice(true);
+      }
     };
     const onInstalled = () => {
-      deferred = null;
       setInstallPrompt(null);
       setShowInstallNotice(false);
       setInstallHelp(false);
       writeLocalStorage('reelbox-pwa-installed', '1');
-      writeLocalStorage('reelbox-install-last-check', Date.now());
       removeLocalStorage('reelbox-install-dismissed-until');
     };
+
     window.addEventListener('beforeinstallprompt', onBeforeInstall);
     window.addEventListener('appinstalled', onInstalled);
     try {
@@ -792,19 +787,19 @@ function MovieBrowser() {
           .then(registration => registration.update().catch(() => {}))
           .catch(() => {});
       }
-    } catch { /* Service workers are optional; they must not prevent the catalogue from rendering. */ }
+    } catch {
+      // Service workers are optional and must not prevent catalogue rendering.
+    }
     checkInstallState();
-    const intervalId = window.setInterval(checkInstallState, INSTALL_CHECK_INTERVAL);
     return () => {
       active = false;
-      window.clearInterval(intervalId);
       window.removeEventListener('beforeinstallprompt', onBeforeInstall);
       window.removeEventListener('appinstalled', onInstalled);
     };
   }, []);
 
   async function installReelbox() {
-    if (!installPrompt) { setInstallHelp(true); return; }
+    if (!installPrompt) { setShowInstallNotice(false); setInstallHelp(true); return; }
     await installPrompt.prompt();
     const choice = await installPrompt.userChoice;
     if (choice?.outcome === 'accepted') { setShowInstallNotice(false); setInstallPrompt(null); }
@@ -957,17 +952,20 @@ function MovieBrowser() {
         : !error && <div className="empty"><span>✳</span><h3>No films found</h3><p>Try another title or category.</p></div>}
       {!showHomeShelves && <div className="pagination"><button disabled={page===0 || loading} onClick={()=>setPage(p=>Math.max(0,p-1))}>← Previous</button><span>PAGE {page+1} OF {Math.max(1,Math.ceil(total/pageSize))}</span><button disabled={loading || (page+1)*pageSize>=total} onClick={()=>setPage(p=>p+1)}>Next →</button></div>}
     </section>
-    {showInstallNotice && <aside className="install-prompt" role="region" aria-label="Install Reelbox">
-      <button className="install-dismiss" type="button" onClick={dismissInstallNotice} aria-label="Dismiss install prompt">×</button>
-      <span className="install-mark">R</span>
-      <div className="install-copy"><strong>Install Reelbox</strong><span>Add Reelbox to your desktop or home screen for one-tap access.</span></div>
-      <button className="install-action" type="button" onClick={installReelbox}>INSTALL APP</button>
-    </aside>}
+    {showInstallNotice && <div className="install-prompt-backdrop" role="presentation">
+      <section className="install-prompt" role="dialog" aria-modal="true" aria-label="Install ReelBox on your desktop">
+        <button className="install-dismiss" type="button" onClick={dismissInstallNotice} aria-label="Not now">×</button>
+        <span className="install-mark">R</span>
+        <div className="install-copy"><strong>Get ReelBox on your desktop</strong><span>Install the ReelBox app for a one-click shortcut and a dedicated app window.</span></div>
+        <button className="install-action" type="button" onClick={installReelbox}>INSTALL REELBOX</button>
+        <button className="install-later" type="button" onClick={dismissInstallNotice}>NOT NOW</button>
+      </section>
+    </div>}
     {installHelp && <div className="install-help-backdrop" role="presentation" onClick={() => setInstallHelp(false)}>
       <section className="install-help" role="dialog" aria-modal="true" aria-label="Install Reelbox instructions" onClick={e => e.stopPropagation()}>
         <button className="install-dismiss" type="button" onClick={() => setInstallHelp(false)} aria-label="Close">×</button>
         <p className="eyebrow">REELBOX APP</p><h2>Add Reelbox to your device</h2>
-        <p>Open your browser menu and choose <strong>Install app</strong> or <strong>Add to Home screen</strong>. Your browser will create the Reelbox shortcut.</p>
+        <p>In Chrome or Edge, use the install icon in the address bar, or open the browser menu and choose <strong>Install ReelBox</strong> / <strong>Apps → Install this site as an app</strong>. In Safari on macOS, choose <strong>File → Add to Dock</strong>.</p>
         <button className="install-action" type="button" onClick={() => setInstallHelp(false)}>GOT IT</button>
       </section>
     </div>}
