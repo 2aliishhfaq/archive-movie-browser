@@ -269,6 +269,56 @@ test('active-client catalogue version endpoint returns the global Admin revision
   }
 });
 
+
+test('home, search and category edge caches all use the same global Admin revision', async () => {
+  const originalFetch = globalThis.fetch;
+  const originalCaches = globalThis.caches;
+  const cache = createCache();
+  const waits = [];
+  const requestedScopes = [];
+  globalThis.caches = { default: cache };
+  globalThis.fetch = async input => {
+    const url = new URL(input);
+    if (url.hostname === 'reelboxe.vercel.app' && url.searchParams.get('appLock') === '1') {
+      return Response.json({ locked: false });
+    }
+    if (url.hostname === 'reelboxe.vercel.app' && url.searchParams.get('cacheVersion') === '1') {
+      requestedScopes.push(url.searchParams.get('scope'));
+      return Response.json({ version: '900', cacheable: true });
+    }
+    if (url.hostname === 'reelboxe.vercel.app') {
+      return Response.json({
+        movies: [{ id: '59', movie_name: 'Admin published movie', movie_link: 'https://archive.org/download/item/movie.mp4' }],
+        total: 1
+      });
+    }
+    throw new Error('Unexpected origin request: ' + url);
+  };
+  try {
+    const ctx = { waitUntil(promise) { waits.push(promise); } };
+    const urls = [
+      'https://worker.test/catalog?limit=24',
+      'https://worker.test/catalog?q=wick',
+      'https://worker.test/catalog?category=Action&limit=24'
+    ];
+    for (const url of urls) {
+      const response = await worker.fetch(new Request(url), {}, ctx);
+      assert.equal(response.status, 200);
+      assert.equal(response.headers.get('X-Movies-Cache-Version'), '900');
+      await response.json();
+    }
+    await Promise.all(waits);
+    assert.deepEqual(requestedScopes, ['catalog', 'catalog', 'catalog']);
+    assert.ok(cache.entries.has(catalogCacheKeys(urls[0], '900', 'home')[0].url));
+    assert.ok(cache.entries.has(catalogCacheKeys(urls[1], '900', 'search')[0].url));
+    assert.ok(cache.entries.has(catalogCacheKeys(urls[2], '900', 'category:action')[0].url));
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalCaches === undefined) delete globalThis.caches;
+    else globalThis.caches = originalCaches;
+  }
+});
+
 test('catalogue version pointer falls back to its stale edge copy during Redis/version API outages', async () => {
   const [, stale] = catalogVersionCacheKeys('https://worker.test/catalog');
   const cache = createCache();
