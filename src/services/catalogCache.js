@@ -21,7 +21,7 @@ export function resolveCacheScope(query = {}, adminView = false) {
 }
 
 export function mutationCacheScopes({ movieId, movieIds = [], categories = [], categoryListChanged = true } = {}) {
-  const scopes = ['home', 'search', 'admin'];
+  const scopes = ['catalog', 'home', 'search', 'admin'];
   if (categoryListChanged) scopes.push('categories');
   if (movieId !== undefined && movieId !== null && validId(movieId)) scopes.push(movieCacheScope(movieId));
   for (const id of movieIds) if (validId(id)) scopes.push(movieCacheScope(id));
