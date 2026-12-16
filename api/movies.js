@@ -7,7 +7,7 @@ import { categoryCacheScope, createCachedLoader, mutationCacheScopes, movieCache
 export { mutationCacheScopes, resolveCacheScope } from '../src/services/catalogCache.js';
 
 // Versioned entries are disposable: mutations rotate generations, and abandoned generations expire.
-const CACHE_TTL = 604_800; // 7 days
+const CACHE_TTL = 2_592_000; // 30 days; version changes make old entries unreachable after an Admin mutation
 const CACHE_VERSION_PREFIX = 'movies:cache-version:';
 const cacheVersionKey = scope => CACHE_VERSION_PREFIX + scope;
 const json = (res, status, body, headers = {}) => {
@@ -97,7 +97,7 @@ async function invalidateCache(scopes = ['home', 'search', 'categories', 'admin'
 }
 
 async function currentCacheVersion(scope) {
-  if (!redisReady() || !scope || !/^(?:home|search|categories|admin|category:[a-z0-9_-]{1,100}|movie:\d{1,18}|movie:invalid)$/i.test(scope)) {
+  if (!redisReady() || !scope || !/^(?:home|search|categories|admin|category:[a-z0-9_-]{1,100}|movie:\d{1,18}|movie:invalid|catalog)$/i.test(scope)) {
     return { version: null, cacheable: false };
   }
   try {
