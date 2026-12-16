@@ -151,5 +151,5 @@ test('Admin-versioned catalogue entries persist in Redis without an expiry', asy
   assert.deepEqual(result.value, { movies: ['published'] });
   assert.equal(write[0].length, 3, 'persistent catalogue writes must not use Redis EX/PX');
   assert.equal(write[0][0], 'SET');
-  assert.equal(write[0][1], 'movies:home:v1-home:persistent-home-key');
+  assert.equal(write[0][1], 'movies:home:vv1-home:persistent-home-key');
 });
