@@ -296,7 +296,7 @@ export default async function handler(req, res) {
       ? categoryCacheScope(req.query.category)
       : requestedScope === 'movie' && validId(req.query?.id)
         ? movieCacheScope(req.query.id)
-        : ['home', 'search', 'categories', 'admin'].includes(requestedScope) ? requestedScope : null;
+        : ['home', 'search', 'categories', 'admin', 'catalog'].includes(requestedScope) ? requestedScope : null;
     const state = await currentCacheVersion(scope);
     return json(res, 200, state, {
       'Cache-Control': 'no-store, max-age=0',
