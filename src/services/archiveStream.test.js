@@ -167,3 +167,13 @@ test('download instructions describe the new branded ReelBox page', async () => 
   const app = await readFile(new URL('../App.jsx', import.meta.url), 'utf8');
   assert.match(app, /A secure ReelBox download page will open in a new tab\./);
 });
+
+test('player streams MP4 directly from Archive.org and keeps downloads on the private Worker route', async () => {
+  const app = await readFile(new URL('../App.jsx', import.meta.url), 'utf8');
+  assert.match(app, /<source src=\{activeVideoSource\.url\} type="video\/mp4" \/>/);
+  assert.doesNotMatch(app, /getArchiveStreamUrl\(activeVideoSource\.url\)/);
+  assert.doesNotMatch(app, /getArchiveMovieDirectDownloadUrl\(selectedVideoLink, downloadFileName\)/);
+  assert.match(app, /getArchiveMovieDownloadUrl\(selected\.id, selectedEpisodeIndex, downloadFileName\)/);
+  assert.match(app, /href=\{downloadPageUrl \|\| undefined\}/);
+  assert.match(app, /download\.html\?' \+ new URLSearchParams/);
+});
