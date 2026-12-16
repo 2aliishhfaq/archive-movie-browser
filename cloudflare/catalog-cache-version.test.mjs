@@ -548,6 +548,76 @@ test('a synchronous edge-cache write failure never blocks a fresh published cata
   }
 });
 
+
+test('catalogue responses remain readable when Cache.put consumes its input stream', async () => {
+  const originalFetch = globalThis.fetch;
+  const originalCaches = globalThis.caches;
+  const entries = new Map();
+  const cache = {
+    async match(key) {
+      const response = entries.get(key.url);
+      return response ? response.clone() : undefined;
+    },
+    async put(key, response) {
+      // Cache API consumes the Response body supplied to put().
+      const body = await response.arrayBuffer();
+      entries.set(key.url, new Response(body, {
+        status: response.status,
+        statusText: response.statusText,
+        headers: response.headers
+      }));
+    }
+  };
+  globalThis.caches = { default: cache };
+  let versionAvailable = true;
+  globalThis.fetch = async input => {
+    const url = new URL(input);
+    if (url.hostname === 'reelboxe.vercel.app' && url.searchParams.get('appLock') === '1') {
+      return Response.json({ locked: false });
+    }
+    if (url.hostname === 'reelboxe.vercel.app' && url.searchParams.get('cacheVersion') === '1') {
+      return Response.json(versionAvailable
+        ? { version: '101', cacheable: true }
+        : { version: null, cacheable: false });
+    }
+    if (url.hostname === 'reelboxe.vercel.app') {
+      return Response.json({
+        movies: [{ id: '59', movie_name: 'Admin published movie', movie_link: 'https://archive.org/download/item/movie.mp4' }],
+        total: 1
+      });
+    }
+    throw new Error('Unexpected origin request: ' + url);
+  };
+
+  try {
+    const waits = [];
+    const ctx = { waitUntil(promise) { waits.push(promise); } };
+    const cachedUrl = 'https://worker.test/catalog?limit=24&stream-clone=1';
+    const first = await worker.fetch(new Request(cachedUrl), {}, ctx);
+    assert.equal(first.status, 200);
+    assert.equal((await first.json()).movies[0].id, '59');
+    await Promise.all(waits.splice(0));
+    const second = await worker.fetch(new Request(cachedUrl), {}, ctx);
+    assert.equal(second.headers.get('X-Cache'), 'EDGE-HIT');
+    assert.equal((await second.json()).movies[0].id, '59');
+
+    entries.clear();
+    versionAvailable = false;
+    const resilientUrl = 'https://worker.test/catalog?limit=24&stream-clone=2';
+    const resilient = await worker.fetch(new Request(resilientUrl), {}, ctx);
+    assert.equal(resilient.status, 200);
+    assert.equal((await resilient.json()).movies[0].id, '59');
+    await Promise.all(waits.splice(0));
+    const resilientHit = await worker.fetch(new Request(resilientUrl), {}, ctx);
+    assert.equal(resilientHit.headers.get('X-Cache'), 'EDGE-RESILIENT-HIT');
+    assert.equal((await resilientHit.json()).movies[0].id, '59');
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalCaches === undefined) delete globalThis.caches;
+    else globalThis.caches = originalCaches;
+  }
+});
+
 test('a locked app blocks catalogue responses even when an old catalogue is already cached', async () => {
   const originalFetch = globalThis.fetch;
   const originalCaches = globalThis.caches;
