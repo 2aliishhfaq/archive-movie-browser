@@ -1,5 +1,3 @@
-import { getArchiveStreamUrl } from './archiveStream.js';
-
 const VIDEO_FILE = /\.(?:mp4|m4v|mpeg4)$/i;
 const SAFE_IDENTIFIER = /^[a-zA-Z0-9._-]{1,200}$/;
 const SAFE_DATANODE = /^ia\d+\.us\.archive\.org$/i;
@@ -100,24 +98,17 @@ export function getArchiveDatanodeSources(metadata, identifier, fileName) {
   return result;
 }
 
-export function buildArchiveWorkerFallback(source, fileName = null) {
-  if (typeof source !== 'string' || !source) return null;
-  const url = getArchiveStreamUrl(source);
-  if (url === source) return null;
-  return { server: 'WORKER', fileName, url };
-}
-
 export function buildArchivePlaybackSources(metadata, identifier, fileName) {
   const datanodes = getArchiveDatanodeSources(metadata, identifier, fileName);
   const directSources = [
     ...datanodes,
     { server: 'ARCHIVE', fileName, url: archiveDownloadUrl(identifier, fileName) },
   ];
-  const canonical = directSources.find(source => source.server === 'ARCHIVE') || directSources[0];
-  const workerFallback = canonical
-    ? buildArchiveWorkerFallback(canonical.url, fileName)
-    : null;
-  return workerFallback ? [...directSources, workerFallback] : directSources;
+  // Playback must stay on Internet Archive. Try both assigned storage nodes,
+  // then the canonical /download URL; never route MP4 bytes through a Worker.
+  return directSources.filter((source, index, all) =>
+    all.findIndex(candidate => candidate.url === source.url) === index
+  );
 }
 
 
