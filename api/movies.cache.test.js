@@ -393,7 +393,9 @@ test('public global catalogue revision is readable through the cache-version API
   globalThis.fetch = async (url, options) => {
     assert.equal(String(url), 'https://redis.test/pipeline');
     commands = JSON.parse(options.body);
-    return Response.json([{ result: '12345' }]);
+    return Response.json(commands.map(command => ({
+      result: command[1] === 'reelbox:app-lock:v1' ? '0' : '12345'
+    })));
   };
   const response = {
     statusCode: 0,
