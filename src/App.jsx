@@ -5,7 +5,7 @@ import ErrorBoundary from './components/ErrorBoundary.jsx';
 import { readLocalStorage, writeLocalStorage, removeLocalStorage } from './services/safeStorage.js';
 import { normalizeCatalogData, getOptimizedPosterUrl } from './services/catalogData.js';
 import { normalizeHomeCatalog } from './services/catalogShelves.js';
-import { CATALOG_EDGE_URL, MOVIE_CHANGE_KEY } from './services/catalogClient.js';
+import { CATALOG_EDGE_URL, MOVIE_CHANGE_KEY, fetchCatalogRevision } from './services/catalogClient.js';
 import { buildArchivePlaybackSources, buildArchiveWorkerFallback, getArchiveFastStartAlternative, getArchiveItemFileName, getArchiveItemIdentifier, getArchiveVideoCandidates, groupArchiveSeasons, getFailoverResumeTime, getStartupFallbackPlan } from './services/archivePlayback.js';
 
 const imageFallback = 'https://placehold.co/480x720/171717/f5f5f5?text=No+Poster';
@@ -618,19 +618,52 @@ function MovieBrowser() {
   }
 
   useEffect(() => {
-    const refreshAll = () => setCatalogRefresh(value => value + 1);
+    let active = true;
+    let checking = false;
+    let currentRevision = null;
+    const controller = new AbortController();
+
+    // Poll only the small global revision pointer. The full public catalogue is
+    // fetched again only after an Admin publish/edit/delete/import advances it.
+    const checkRevision = async () => {
+      if (!active || checking || document.visibilityState === 'hidden') return;
+      checking = true;
+      try {
+        const revision = await fetchCatalogRevision(controller.signal);
+        if (!active || !revision) return;
+        if (currentRevision === null) {
+          currentRevision = revision;
+        } else if (revision !== currentRevision) {
+          currentRevision = revision;
+          setCatalogRefresh(value => value + 1);
+        }
+      } catch { /* Keep the last good catalogue if the revision service is temporarily unavailable. */ }
+      finally { checking = false; }
+    };
+
+    const pollId = window.setInterval(checkRevision, 5000);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') checkRevision();
+    };
     const onStorage = event => {
-      if (event.key === MOVIE_CHANGE_KEY) refreshAll();
+      if (event.key === MOVIE_CHANGE_KEY) checkRevision();
     };
     let channel = null;
     try { if (typeof BroadcastChannel === 'function') channel = new BroadcastChannel('reelbox-movies'); }
-    catch { /* BroadcastChannel can be unavailable in restricted browser contexts. */ }
+    catch { /* BroadcastChannel is optional; revision polling covers other devices. */ }
     if (channel) channel.onmessage = event => {
-      if (event.data?.type === 'changed') refreshAll();
+      if (event.data?.type === 'changed') checkRevision();
     };
+    document.addEventListener('visibilitychange', onVisibility);
     window.addEventListener('storage', onStorage);
+    checkRevision();
+
     return () => {
+      active = false;
+      controller.abort();
+      window.clearInterval(pollId);
       channel?.close();
+      document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('storage', onStorage);
     };
   }, []);
