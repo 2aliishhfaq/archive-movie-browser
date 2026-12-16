@@ -19,7 +19,7 @@ test('download button calls the attachment Worker directly in the current tab', 
   assert.doesNotMatch(app, /downloadPageUrl/);
   assert.doesNotMatch(app, /download\.html/);
   assert.doesNotMatch(app, /className="download-button"[^>]*target=/);
-  assert.match(app, /Your video download will start automatically\./);
+  assert.match(app, /To download dual-audio movies, click DOWNLOAD VIDEO\./);
 });
 
 test('uses the proven eight MiB range block size after the startup block', () => {
