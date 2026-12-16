@@ -168,9 +168,10 @@ test('private download URL rejects path traversal and non-video filenames', () =
   assert.equal(getArchiveMovieDownloadUrl('59', 0, 'movie.mkv'), '');
 });
 
-test('download instructions promise an immediate in-place download', async () => {
+test('download instructions explain dual-audio downloads without the old caption', async () => {
   const app = await readFile(new URL('../App.jsx', import.meta.url), 'utf8');
-  assert.match(app, /Click DOWNLOAD VIDEO\. Your video download will start automatically\./);
+  assert.match(app, /To download dual-audio movies, click DOWNLOAD VIDEO\./);
+  assert.doesNotMatch(app, /Your video download will start automatically\./);
   assert.doesNotMatch(app, /A secure ReelBox download page will open in a new tab/);
 });
 
