@@ -6,7 +6,7 @@ import { readLocalStorage, writeLocalStorage, removeLocalStorage } from './servi
 import { normalizeCatalogData, getOptimizedPosterUrl } from './services/catalogData.js';
 import { normalizeHomeCatalog } from './services/catalogShelves.js';
 import { CATALOG_EDGE_URL, MOVIE_CHANGE_KEY, fetchCatalogRevision } from './services/catalogClient.js';
-import { buildArchivePlaybackSources, buildArchiveWorkerFallback, getArchiveFastStartAlternative, getArchiveItemFileName, getArchiveItemIdentifier, getArchiveVideoCandidates, groupArchiveSeasons, getFailoverResumeTime, getStartupFallbackPlan } from './services/archivePlayback.js';
+import { buildArchivePlaybackSources, getArchiveFastStartAlternative, getArchiveItemFileName, getArchiveItemIdentifier, getArchiveVideoCandidates, groupArchiveSeasons, getFailoverResumeTime, getStartupFallbackPlan } from './services/archivePlayback.js';
 
 const imageFallback = 'https://placehold.co/480x720/171717/f5f5f5?text=No+Poster';
 const INSTALL_CHECK_INTERVAL = 24 * 60 * 60 * 1000;
@@ -76,11 +76,8 @@ async function resolveArchivePlaybackSources(source, signal) {
   const directSource = isDirectVideoUrl(source) ? source : null;
   const identifier = getArchiveItemIdentifier(source);
   if (!identifier) {
-    const workerFallback = directSource ? buildArchiveWorkerFallback(directSource) : null;
     return {
-      sources: directSource
-        ? [{ server: 'DIRECT', url: directSource }, ...(workerFallback ? [workerFallback] : [])]
-        : [],
+      sources: directSource ? [{ server: 'ARCHIVE', url: directSource }] : [],
       identifier: null, metadata: null, seasons: [], selectedEpisode: null,
     };
   }
@@ -95,12 +92,8 @@ async function resolveArchivePlaybackSources(source, signal) {
       cache: 'force-cache',
       signal,
     }).then(response => response.ok ? response.json() : null).catch(() => null);
-    const workerFallback = buildArchiveWorkerFallback(directSource, fileName);
     return {
-      sources: [
-        { server: 'ARCHIVE', url: directSource, fileName },
-        ...(workerFallback ? [workerFallback] : []),
-      ],
+      sources: [{ server: 'ARCHIVE', url: directSource, fileName }],
       identifier, metadata: null, metadataPromise, seasons: [], selectedEpisode: null,
     };
   }
@@ -325,9 +318,7 @@ function MoviePlayerModal({
     String(item.season) + ':' + item.episode === archiveMedia.selectedEpisodeKey
   ) || null;
   const downloadFileName = activeArchiveEpisode?.file || activeVideoSource?.fileName || getArchiveItemFileName(selectedVideoLink) || '';
-  // One click = one direct GET to the Worker attachment endpoint.
-  // Content-Disposition makes the browser download in-place without opening another tab
-  // or loading an intermediate HTML download page. The Worker keeps the Archive URL server-side.
+  // Downloads remain on their separate attachment route; playback never uses it.
   const downloadEndpoint = getArchiveMovieDownloadUrl(selected.id, selectedEpisodeIndex, downloadFileName);
   const selectedPoster = getOptimizedPosterUrl(selected?.poster, { compact: compactPosters }) || selected?.poster || undefined;
   const activeSourceKey = activeVideoSource ? activeVideoSource.url : '';
@@ -346,8 +337,8 @@ function MoviePlayerModal({
   // Do not let a stalled edge request leave the player loading forever.
   useEffect(() => {
     if (!activeVideoSource || metadataLoaded) return undefined;
-    // Archive.org remains first. The range-aware Worker is queued as an automatic
-    // fallback and is used only when direct playback fails or stalls.
+    // Playback stays on Archive.org only: rotate through its assigned storage
+    // mirrors, then fall back to Archive's own embedded player.
     const timer = window.setTimeout(() => {
       const plan = getStartupFallbackPlan({
         hasNextSource: playback.index + 1 < sources.length,
@@ -355,7 +346,7 @@ function MoviePlayerModal({
       if (plan === 'next-source') {
         setPlayback(current => ({ ...current, index: current.index + 1, resumeAt: 0 }));
       } else {
-        setPlayback(current => ({ ...current, status: 'error' }));
+        setPlayback(current => ({ ...current, status: 'fallback' }));
       }
     }, 8_000);
     return () => window.clearTimeout(timer);
@@ -378,7 +369,7 @@ function MoviePlayerModal({
         if (current.sources?.[current.index]?.url !== waitingSource) return current;
         return current.index + 1 < current.sources.length
           ? { ...current, index: current.index + 1, resumeAt }
-          : { ...current, status: 'error' };
+          : { ...current, status: 'fallback' };
       });
     }, 8500);
   };
@@ -458,7 +449,7 @@ function MoviePlayerModal({
                           }
                           setPlayback(current => current.index + 1 < current.sources.length
                             ? { ...current, index: current.index + 1, resumeAt: getFailoverResumeTime(video.currentTime, video.duration) }
-                            : { ...current, status: 'error' });
+                            : { ...current, status: 'fallback' });
                         });
                       }
                     }
@@ -477,7 +468,7 @@ function MoviePlayerModal({
                     const resumeAt = getFailoverResumeTime(event.currentTarget.currentTime, event.currentTarget.duration);
                     setPlayback(current => current.index + 1 < sources.length
                       ? { ...current, index: current.index + 1, resumeAt }
-                      : { ...current, status: 'error' });
+                      : { ...current, status: 'fallback' });
                   }}>
                   <source src={activeVideoSource.url} type="video/mp4" />
                 </video>
@@ -895,7 +886,14 @@ function MovieBrowser() {
             setPlayback(current => {
               const retained = current.sources.slice(0, current.index + 1);
               const extra = alternatives.filter(option => !retained.some(item => item.url === option.url));
-              return { ...current, status: 'ready', sources: [...retained, ...extra], index: retained.length ? current.index : 0 };
+              const combined = [...retained, ...extra];
+              // Metadata may arrive after the first URL has already failed.
+              // Resume on the next newly-discovered Archive mirror, not the failed URL.
+              const recovering = current.status === 'fallback' || current.status === 'error';
+              const nextIndex = recovering && current.index + 1 < combined.length
+                ? current.index + 1
+                : current.index;
+              return { ...current, status: 'ready', sources: combined, index: nextIndex };
             });
           }).catch(() => {
             // Metadata enrichment is optional; the already-open video remains playable.
