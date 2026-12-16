@@ -400,7 +400,7 @@ export default async function handler(req, res) {
       if (body.action === 'refresh-cache') {
         const requestedScopes = Array.isArray(body.cacheScopes) ? body.cacheScopes : [];
         const cacheScopes = [...new Set(requestedScopes.filter(scope => typeof scope === 'string' &&
-          /^(?:home|search|categories|admin|category:[a-z0-9_-]{1,100}|movie:\d{1,18})$/i.test(scope)))];
+          /^(?:home|search|categories|admin|category:[a-z0-9_-]{1,100}|movie:\d{1,18}|catalog)$/i.test(scope)))];
         if (!cacheScopes.length) return json(res, 400, { error: 'Valid cache scopes are required.' });
         const cacheInvalidated = await invalidateCache(cacheScopes);
         return json(res, 200, { cacheInvalidated, cacheScopes });
