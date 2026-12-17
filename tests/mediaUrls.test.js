@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { handleMediaUrls } from './_mediaUrls.js';
-import moviesHandler from './movies.js';
+import { handleMediaUrls } from '../server/mediaUrls.js';
+import moviesHandler from '../api/movies.js';
 
 function responseRecorder() {
   return {

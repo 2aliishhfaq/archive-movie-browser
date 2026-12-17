@@ -3,7 +3,7 @@ import { getAppLockState, setAppLockState } from './_app-lock.js';
 import { timingSafeEqual } from 'node:crypto';
 import { groupCatalogRowsIntoShelves } from '../src/services/catalogShelves.js';
 import { normalizeMovieLinks } from '../src/services/movieLinks.js';
-import { handleMediaUrls } from './_mediaUrls.js';
+import { handleMediaUrls } from '../server/mediaUrls.js';
 import { categoryCacheScope, createCachedLoader, mutationCacheScopes, movieCacheScope, normalizeCategory, resolveCacheScope } from '../src/services/catalogCache.js';
 export { mutationCacheScopes, resolveCacheScope } from '../src/services/catalogCache.js';
 

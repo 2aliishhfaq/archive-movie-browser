@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createDecipheriv, createHash, createHmac } from 'node:crypto';
-import { createSignedMediaUrl, getArchiveFileIdentity, getArchiveItemIdentifier, safeArchiveVideoLink } from './_mediaToken.js';
+import { createSignedMediaUrl, getArchiveFileIdentity, getArchiveItemIdentifier, safeArchiveVideoLink } from '../server/mediaToken.js';
 
 const SECRET = 'test-only-media-hmac-secret-that-is-long-enough';
 
