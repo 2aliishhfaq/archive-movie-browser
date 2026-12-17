@@ -21,12 +21,46 @@ function AdminPanel() {
   const [availableCategories, setAvailableCategories] = useState([]);
   const [pendingCacheScopes, setPendingCacheScopes] = useState([]);
   const [cacheRetryBusy, setCacheRetryBusy] = useState(false);
+  const [maintenance, setMaintenance] = useState({ enabled: false, message: 'We are performing scheduled maintenance. Please check back soon.' });
+  const [maintenanceBusy, setMaintenanceBusy] = useState(false);
+  const [maintenanceError, setMaintenanceError] = useState('');
 
   useEffect(() => {
     const controller = new AbortController();
     fetchCategoryOptions(controller.signal).then(setAvailableCategories).catch(() => {});
     return () => controller.abort();
   }, []);
+
+  async function loadMaintenance(authToken = token) {
+    if (!authToken.trim()) return;
+    try {
+      const response = await fetch('/api/movies?maintenance=1&_=' + Date.now(), { cache: 'no-store', headers: { Authorization: 'Bearer ' + authToken.trim(), 'Cache-Control': 'no-cache' } });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'Could not read maintenance status.');
+      setMaintenance({ enabled: data.enabled === true, message: data.message || 'We are performing scheduled maintenance. Please check back soon.' });
+    } catch (err) { setMaintenanceError(err.message || 'Could not read maintenance status.'); }
+  }
+
+  async function setMaintenanceMode(enabled) {
+    if (maintenanceBusy) return;
+    const confirmation = enabled
+      ? 'Turn ON Maintenance Mode? Public visitors will no longer be able to browse the catalogue.'
+      : 'Turn OFF Maintenance Mode and make the public catalogue available again?';
+    if (!window.confirm(confirmation)) return;
+    setMaintenanceBusy(true);
+    setMaintenanceError('');
+    try {
+      const response = await fetch('/api/movies', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token.trim() },
+        body: JSON.stringify({ action: 'maintenance', enabled, message: maintenance.message }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'Could not update maintenance mode.');
+      setMaintenance({ enabled: data.enabled === true, message: data.message });
+    } catch (err) { setMaintenanceError(err.message || 'Maintenance setting failed.'); }
+    finally { setMaintenanceBusy(false); }
+  }
 
   async function loadAdminMovies(authToken = token) {
     if (!authToken.trim()) return;
@@ -49,6 +83,7 @@ function AdminPanel() {
         setToken(saved);
         setAuthorized(true);
         loadAdminMovies(saved);
+        loadMaintenance(saved);
       })
       .catch(() => window.sessionStorage.removeItem('archive-admin-token'));
   }, []);
@@ -63,7 +98,7 @@ function AdminPanel() {
       if (!response.ok) throw new Error('Incorrect password. Access denied.');
       window.sessionStorage.setItem('archive-admin-token', authToken);
       setAuthorized(true);
-      await loadAdminMovies(authToken);
+      await Promise.all([loadAdminMovies(authToken), loadMaintenance(authToken)]);
     } catch (err) { setError(err.message || 'Could not verify password.'); }
     finally { setAuthBusy(false); }
   }
@@ -212,6 +247,14 @@ function AdminPanel() {
         <p className="eyebrow">COLLECTION MANAGEMENT</p>
         <h1>Bring films<br/><em>into the archive.</em></h1>
         <p className="admin-copy">Search Internet Archive movie records or add one video URL / a JSON array of episodes under a single poster. Duplicate imports and unsupported files are skipped.</p>
+        <section className="dashboard-section maintenance-admin-panel" aria-labelledby="maintenance-heading">
+          <div className="dashboard-section-heading"><p className="eyebrow">SITE AVAILABILITY</p><h2 id="maintenance-heading">Maintenance Mode</h2><p>Temporarily hide the public ReelBox catalogue without changing your videos, database records, or Cloudflare streaming Worker.</p></div>
+          <div className="maintenance-admin-status"><span className={maintenance.enabled ? 'maintenance-indicator is-on' : 'maintenance-indicator'} aria-hidden="true" /><div><strong>{maintenance.enabled ? 'Public site is OFFLINE' : 'Public site is LIVE'}</strong><span>{maintenance.enabled ? 'Visitors see the maintenance screen. Admin access remains available.' : 'Visitors can browse and stream normally.'}</span></div></div>
+          <label className="maintenance-message-label">VISITOR MESSAGE<textarea rows={2} maxLength={240} value={maintenance.message} onChange={event => setMaintenance(current => ({ ...current, message: event.target.value }))} /></label>
+          <div className="maintenance-actions"><button className="admin-submit" type="button" onClick={() => setMaintenanceMode(!maintenance.enabled)} disabled={maintenanceBusy}>{maintenanceBusy ? 'UPDATING…' : maintenance.enabled ? 'TURN MAINTENANCE OFF' : 'TURN MAINTENANCE ON'}</button><button className="admin-clear" type="button" onClick={() => loadMaintenance()} disabled={maintenanceBusy}>REFRESH STATUS</button></div>
+          {maintenanceError && <div className="admin-message admin-error" role="alert">{maintenanceError}</div>}
+          <p className="admin-security">Changes apply globally without a redeploy. Public API catalogue reads are also blocked while maintenance is ON. This control requires the existing Upstash Redis connection.</p>
+        </section>
         <section className="dashboard-section" id="movie-editor">
           <div className="dashboard-section-heading"><p className="eyebrow">YOUR MOVIE LIBRARY</p><h2>{editingId ? 'Edit movie' : 'Add your own movie'}</h2><p>Add one Archive.org URL for a single film, or a JSON array for a series with multiple episodes.</p></div>
           <form className="admin-form" onSubmit={publishMovie}>
