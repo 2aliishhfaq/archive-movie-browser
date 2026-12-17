@@ -5,6 +5,12 @@ const cors = {
   "Access-Control-Expose-Headers": "Content-Length,Content-Range,Accept-Ranges,ETag,Last-Modified,Content-Disposition,X-Cache,X-Data-Source,X-Origin-Cache,X-Stream-Proxy,X-Range-Cache,X-Range-Chunk-Bytes,X-Range-First-Chunk-Bytes"
 };
 const allowed = host => host === "archive.org" || host.endsWith(".archive.org");
+function isAllowedArchiveUrl(value) {
+  try {
+    const url = value instanceof URL ? value : new URL(value);
+    return url.protocol === "https:" && allowed(url.hostname.toLowerCase()) && !url.username && !url.password && (!url.port || url.port === "443");
+  } catch { return false; }
+}
 const jsonHeaders = { ...cors, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
 const CATALOG_ORIGIN = "https://reelboxe.vercel.app/api/movies";
 const APP_LOCK_ORIGIN = "https://reelboxe.vercel.app/api/movies?appLock=1";
@@ -476,504 +482,561 @@ export function resolvePublishedMovieDownload(movie, episodeIndex = 0, requested
   return { target: downloadTarget, title };
 }
 
-async function handleMovieDownload(request) {
-  if (!["GET", "HEAD"].includes(request.method)) {
-    return Response.json({ error: "Method not allowed" }, {
-      status: 405, headers: { ...jsonHeaders, Allow: "GET, HEAD, OPTIONS" }
-    });
-  }
 
-  const url = new URL(request.url);
-  const id = url.searchParams.get("id") || "";
-  const rawEpisode = url.searchParams.get("episode") ?? "0";
-  if (!SAFE_MOVIE_DOWNLOAD_ID.test(id) || !/^(?:0|[1-9]\d?)$/.test(rawEpisode)) {
-    return Response.json({ error: "A valid published movie and episode are required." }, {
-      status: 400, headers: jsonHeaders
-    });
-  }
-  const episodeIndex = Number(rawEpisode);
-  if (episodeIndex > 39) {
-    return Response.json({ error: "The selected episode is invalid." }, { status: 400, headers: jsonHeaders });
-  }
+const MAX_REDIRECTS = 3;
+const MEDIA_MAX_TTL_SECONDS = 24 * 60 * 60;
+const MEDIA_RANGE_CACHE_TTL = 600;
+const MEDIA_RANGE_CACHE_MAX_BYTES = 8 * 1024 * 1024;
+const MEDIA_HEADER_TIMEOUT_MS = 10_000;
+const MEDIA_ALLOWED_EXTENSION = /\.(?:mp4|m4v|mpeg4)$/i;
 
-  const detailUrl = new URL(CATALOG_ORIGIN);
-  detailUrl.searchParams.set("id", id);
-  let detailResponse;
-  try {
-    detailResponse = await fetch(detailUrl.toString(), {
-      headers: { Accept: "application/json", "Cache-Control": "no-cache", Pragma: "no-cache" },
-      cache: "no-store",
-      signal: AbortSignal.timeout(9000)
-    });
-  } catch {
-    return Response.json({ error: "ReelBox could not verify this published video. Please retry." }, {
-      status: 503, headers: { ...jsonHeaders, "Retry-After": "5" }
-    });
-  }
-  if (!detailResponse.ok) {
-    const status = detailResponse.status === 423 ? 423 : 503;
-    return Response.json({ error: status === 423 ? "ReelBox is locked." : "Published video details are temporarily unavailable." }, {
-      status, headers: { ...jsonHeaders, "Retry-After": "5" }
-    });
-  }
+let mediaKeysPromise;
+let mediaKeysSecret;
 
-  let movie;
-  try {
-    const payload = await detailResponse.json();
-    movie = payload?.movie;
-  } catch { movie = null; }
-  if (!movie || String(movie.id) !== id) {
-    return Response.json({ error: "This published video could not be found." }, { status: 404, headers: jsonHeaders });
-  }
-
-  const requestedFileName = url.searchParams.get("file") || "";
-  if (requestedFileName.length > 500) {
-    return Response.json({ error: "The selected video file is invalid." }, { status: 400, headers: jsonHeaders });
-  }
-  const selected = resolvePublishedMovieDownload(movie, episodeIndex, requestedFileName);
-  if (!selected) {
-    return Response.json({ error: "A downloadable MP4 was not found for this movie or episode." }, {
-      status: 404, headers: jsonHeaders
-    });
-  }
-
-  const forwardedHeaders = new Headers();
-  for (const name of ["Range", "If-Range", "If-None-Match", "If-Modified-Since"]) {
-    const value = request.headers.get(name);
-    if (value) forwardedHeaders.set(name, value);
-  }
-
-  let fetched;
-  try {
-    fetched = await fetchArchiveResource(selected.target, { method: request.method, headers: forwardedHeaders });
-  } catch {
-    return Response.json({ error: "The video download source is temporarily unavailable." }, {
-      status: 502, headers: { ...jsonHeaders, "Retry-After": "10" }
-    });
-  }
-
-  const upstream = fetched.response;
-  if (!upstream.ok) {
-    try { await upstream.body?.cancel(); } catch {}
-    const status = upstream.status === 404 ? 404 : upstream.status === 416 ? 416 : 502;
-    return Response.json({ error: status === 404
-      ? "The published video file is no longer available."
-      : "The video download could not be started. Please retry." }, {
-      status, headers: jsonHeaders
-    });
-  }
-
-  const responseHeaders = streamingHeaders(upstream, request);
-  responseHeaders.set("Content-Type", responseHeaders.get("Content-Type") || "video/mp4");
-  responseHeaders.set("Content-Disposition", safeDownloadName(
-    selected.title, fetched.finalUrl, responseHeaders.get("Content-Type")
-  ));
-  responseHeaders.set("Cache-Control", "private, no-store");
-  responseHeaders.set("Referrer-Policy", "no-referrer");
-  responseHeaders.set("X-Download-Proxy", "ReelBox");
-  return new Response(request.method === "HEAD" ? null : upstream.body, {
-    status: upstream.status,
-    statusText: upstream.statusText,
-    headers: responseHeaders
-  });
+function mediaAllowedOrigins(env) {
+  return String(env.MEDIA_ALLOWED_ORIGINS || 'https://reelboxe.vercel.app')
+    .split(',')
+    .map(value => value.trim().replace(/\/$/, ''))
+    .filter(Boolean);
 }
 
+function mediaOriginAllowed(request, env) {
+  const allowlist = mediaAllowedOrigins(env);
+  const origin = request.headers.get('Origin');
+  const referer = request.headers.get('Referer');
 
-const MAX_REDIRECTS = 5;
-const FMP4_FIRST_CHUNK_BYTES = 1 * 1024 * 1024;
-const FMP4_RANGE_CHUNK_BYTES = 8 * 1024 * 1024;
-const FMP4_RANGE_CACHE_TTL = 3600;
-const FMP4_MAX_CACHEABLE_RANGE_BYTES = 32 * 1024 * 1024;
-// Cache API handles cross-request persistence; this short-lived map collapses simultaneous
-// misses inside one Worker isolate so a burst for the same movie/block makes one subrequest.
-const inFlightFmp4Blocks = new Map();
-
-function isAllowedArchiveUrl(value) {
-  try {
-    const url = value instanceof URL ? value : new URL(value);
-    return url.protocol === "https:" &&
-      allowed(url.hostname.toLowerCase()) &&
-      !url.username && !url.password &&
-      (!url.port || url.port === "443");
-  } catch { return false; }
-}
-
-async function fetchArchiveResource(target, init = {}) {
-  let current = target instanceof URL ? new URL(target.toString()) : new URL(target);
-  for (let redirect = 0; redirect <= MAX_REDIRECTS; redirect += 1) {
-    if (!isAllowedArchiveUrl(current)) throw new Error("Archive URL or redirect is not allowed");
-    const response = await fetch(current.toString(), { ...init, redirect: "manual" });
-    if (![301, 302, 303, 307, 308].includes(response.status)) {
-      return { response, finalUrl: current.toString() };
+  if (origin) {
+    try {
+      if (!allowlist.includes(new URL(origin).origin)) return false;
+    } catch {
+      return false;
     }
-    const location = response.headers.get("Location");
-    if (!location) return { response, finalUrl: current.toString() };
-    const next = new URL(location, current);
-    try { await response.body?.cancel(); } catch {}
-    if (!isAllowedArchiveUrl(next)) throw new Error("Blocked an upstream redirect outside archive.org");
-    current = next;
   }
-  throw new Error("Too many upstream redirects");
+
+  if (referer) {
+    try {
+      if (!allowlist.includes(new URL(referer).origin)) return false;
+    } catch {
+      return false;
+    }
+  }
+
+  // Non-browser download managers commonly omit these headers. A valid HMAC
+  // ticket remains mandatory, so absence of Origin/Referer is not authorization.
+  return true;
 }
 
-function streamingHeaders(upstream, request, extra = {}) {
-  const headers = new Headers();
-  for (const name of [
-    "content-type", "content-length", "content-range", "accept-ranges",
-    "etag", "last-modified", "expires", "cache-control", "vary"
-  ]) {
-    const value = upstream.headers.get(name);
-    if (value !== null) headers.set(name, value);
-  }
-  for (const [name, value] of Object.entries(cors)) headers.set(name, value);
-  headers.set("X-Content-Type-Options", "nosniff");
-  headers.set("X-Stream-Proxy", "archive-range");
-  if (request.headers.has("Range") || [206, 304, 416].includes(upstream.status)) {
-    headers.set("Cache-Control", "private, no-store");
-  }
-  for (const [name, value] of Object.entries(extra)) {
-    if (value !== undefined && value !== null) headers.set(name, value);
+function mediaCorsHeaders(request, env) {
+  const headers = new Headers({
+    'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS',
+    'Access-Control-Allow-Headers': 'Range, If-Range, If-None-Match, If-Modified-Since',
+    'Access-Control-Expose-Headers': 'Content-Range, Content-Length, Accept-Ranges, Content-Disposition, ETag, Last-Modified, Retry-After, X-Range-Cache',
+    'Access-Control-Max-Age': '86400',
+    'Vary': 'Origin',
+  });
+
+  const origin = request.headers.get('Origin');
+  if (origin) {
+    try {
+      if (mediaAllowedOrigins(env).includes(new URL(origin).origin)) {
+        headers.set('Access-Control-Allow-Origin', origin);
+      }
+    } catch {
+      // Invalid Origin is rejected before this is used.
+    }
   }
   return headers;
 }
 
-function parseExplicitByteRange(value) {
-  const match = /^bytes=(\d+)-(\d*)$/i.exec(String(value || "").trim());
-  if (!match) return null;
-  const start = Number(match[1]);
-  const end = match[2] === "" ? null : Number(match[2]);
-  if (!Number.isSafeInteger(start) || start < 0 || (end !== null && (!Number.isSafeInteger(end) || end < start))) return null;
-  if (end !== null && end - start + 1 > FMP4_MAX_CACHEABLE_RANGE_BYTES) return null;
-  return { start, end };
+function mediaJson(request, env, body, status = 200, extra = {}) {
+  const headers = mediaCorsHeaders(request, env);
+  headers.set('Content-Type', 'application/json; charset=utf-8');
+  headers.set('Cache-Control', 'no-store');
+  headers.set('X-Content-Type-Options', 'nosniff');
+  for (const [name, value] of Object.entries(extra)) headers.set(name, value);
+  return new Response(JSON.stringify(body), { status, headers });
 }
 
-function parseContentRange(value) {
-  const match = /^bytes\s+(\d+)-(\d+)\/(\d+)$/i.exec(String(value || "").trim());
-  if (!match) return null;
+function mediaResponseHeaders(upstream, request, env, payload, finalUrl, cacheStatus = null) {
+  const headers = mediaCorsHeaders(request, env);
+  headers.set('Vary', 'Origin, Range');
+  for (const name of [
+    'Content-Type', 'Content-Length', 'Content-Range', 'Accept-Ranges',
+    'ETag', 'Last-Modified', 'Retry-After',
+  ]) {
+    const value = upstream?.headers.get(name);
+    if (value) headers.set(name, value);
+  }
+
+  const contentType = (upstream?.headers.get('Content-Type') || '').split(';')[0].trim().toLowerCase();
+  if (upstream?.ok && (!contentType || contentType === 'application/octet-stream' || contentType === 'binary/octet-stream')) {
+    headers.set('Content-Type', 'video/mp4');
+  }
+
+  if (upstream?.ok) {
+    headers.set('Accept-Ranges', 'bytes');
+    headers.set('Content-Disposition', payload.mode === 'download'
+      ? safeDownloadName(payload.name, finalUrl, 'video/mp4')
+      : 'inline');
+    headers.set('X-Content-Type-Options', 'nosniff');
+    headers.set('Referrer-Policy', 'no-referrer');
+    headers.set('Cache-Control', 'private, max-age=300');
+  } else {
+    headers.set('Cache-Control', 'no-store');
+  }
+
+  if (cacheStatus) headers.set('X-Range-Cache', cacheStatus);
+  return headers;
+}
+
+function decodeBase64Url(value, maxLength = 128) {
+  if (typeof value !== 'string' || value.length < 40 || value.length > maxLength || !/^[A-Za-z0-9_-]+$/.test(value)) return null;
+  try {
+    const normalized = value.replace(/-/g, '+').replace(/_/g, '/');
+    const padded = normalized + '='.repeat((4 - normalized.length % 4) % 4);
+    const binary = atob(padded);
+    return Uint8Array.from(binary, character => character.charCodeAt(0));
+  } catch {
+    return null;
+  }
+}
+
+async function getMediaKeys(secret) {
+  if (!mediaKeysPromise || mediaKeysSecret !== secret) {
+    mediaKeysSecret = secret;
+    mediaKeysPromise = (async () => {
+      const rawSecret = new TextEncoder().encode(secret);
+      const hmac = await crypto.subtle.importKey(
+        'raw',
+        rawSecret,
+        { name: 'HMAC', hash: 'SHA-256' },
+        false,
+        ['verify'],
+      );
+      const aesMaterial = await crypto.subtle.digest('SHA-256', rawSecret);
+      const aes = await crypto.subtle.importKey(
+        'raw',
+        aesMaterial,
+        { name: 'AES-GCM' },
+        false,
+        ['decrypt'],
+      );
+      return { hmac, aes };
+    })();
+  }
+  return mediaKeysPromise;
+}
+
+function validSignedArchiveUrl(value) {
+  let url;
+  try { url = new URL(value); } catch { return false; }
+  if (url.protocol !== 'https:' || !isAllowedArchiveUrl(url) ||
+      url.username || url.password || (url.port && url.port !== '443') ||
+      url.search || url.hash) return false;
+
+  const host = url.hostname.toLowerCase();
+  const parts = url.pathname.split('/').filter(Boolean);
+  const downloadIndex = parts.indexOf('download');
+  const itemsIndex = parts.indexOf('items');
+  const identifier = downloadIndex >= 0 && downloadIndex + 2 < parts.length ? parts[downloadIndex + 1] : itemsIndex >= 0 && itemsIndex + 2 < parts.length ? parts[itemsIndex + 1] : '';
+  const fileParts = downloadIndex >= 0 && downloadIndex + 2 < parts.length ? parts.slice(downloadIndex + 2) : itemsIndex >= 0 && itemsIndex + 2 < parts.length ? parts.slice(itemsIndex + 2) : [];
+
+  const fileName = fileParts.join('/');
+  return SAFE_ARCHIVE_IDENTIFIER.test(identifier) &&
+    fileParts.length > 0 &&
+    !fileParts.some(part => !part || part === '.' || part === '..' || part.includes('\\')) &&
+    MEDIA_ALLOWED_EXTENSION.test(fileName) &&
+    (host === 'archive.org' || host.endsWith('.archive.org'));
+}
+
+async function verifyMediaTicket(request, env, expectedMode) {
+  const url = new URL(request.url);
+  const token = url.searchParams.get('t') || '';
+  const signature = decodeBase64Url(url.searchParams.get('s') || '');
+  if (!token || token.length > 4096 || !signature || !env.MEDIA_HMAC_SECRET) return null;
+
+  let keys;
+  try {
+    keys = await getMediaKeys(env.MEDIA_HMAC_SECRET);
+    const valid = await crypto.subtle.verify(
+      'HMAC',
+      keys.hmac,
+      signature,
+      new TextEncoder().encode(token),
+    );
+    if (!valid) return null;
+  } catch {
+    mediaKeysPromise = null;
+    mediaKeysSecret = undefined;
+    return null;
+  }
+
+  let payload;
+  try {
+    const tokenBytes = decodeBase64Url(token, 4096);
+    if (!tokenBytes || tokenBytes.byteLength < 29 || tokenBytes.byteLength > 3072) return null;
+    const iv = tokenBytes.subarray(0, 12);
+    const ciphertextAndTag = tokenBytes.subarray(12);
+    const plaintext = await crypto.subtle.decrypt(
+      { name: 'AES-GCM', iv, tagLength: 128 },
+      keys.aes,
+      ciphertextAndTag,
+    );
+    payload = JSON.parse(new TextDecoder().decode(plaintext));
+  } catch {
+    return null;
+  }
+
+  const now = Math.floor(Date.now() / 1000);
+  if (
+    payload?.v !== 1 ||
+    !/^[0-9]{1,18}$/.test(String(payload.id || '')) ||
+    payload.mode !== expectedMode ||
+    !Number.isSafeInteger(payload.exp) ||
+    payload.exp <= now ||
+    payload.exp > now + MEDIA_MAX_TTL_SECONDS + 60 ||
+    typeof payload.name !== 'string' ||
+    payload.name.length < 1 ||
+    payload.name.length > 180 ||
+    !validSignedArchiveUrl(payload.url)
+  ) return null;
+
+  return { payload, signature: url.searchParams.get('s') };
+}
+
+function parseSingleMediaRange(value) {
+  if (!value) return null;
+  const match = /^bytes=(\d*)-(\d*)$/i.exec(value.trim());
+  if (!match || (!match[1] && !match[2])) return { invalid: true };
+
+  const first = match[1];
+  const last = match[2];
+  if (!first) {
+    const suffix = Number(last);
+    if (!Number.isSafeInteger(suffix) || suffix <= 0) return { invalid: true };
+    return { suffix, raw: value.trim() };
+  }
+
+  const start = Number(first);
+  const end = last === '' ? null : Number(last);
+  if (!Number.isSafeInteger(start) || start < 0 ||
+      (end !== null && (!Number.isSafeInteger(end) || end < start))) return { invalid: true };
+
+  const length = end === null ? null : end - start + 1;
+  return { start, end, length, raw: value.trim() };
+}
+
+function isHonoredMediaRange(range, upstream) {
+  const contentRange = upstream.headers.get('Content-Range') || '';
+  const match = /^bytes (\d+)-(\d+)\/(\d+)$/i.exec(contentRange);
+  if (!match) return false;
+
   const start = Number(match[1]);
   const end = Number(match[2]);
   const total = Number(match[3]);
-  if (![start, end, total].every(Number.isSafeInteger) || start < 0 || end < start || total <= end) return null;
-  return { start, end, total };
+  if (![start, end, total].every(Number.isSafeInteger) ||
+      total < 1 || start < 0 || end < start || end >= total) return false;
+
+  const expectedStart = range.suffix !== undefined
+    ? Math.max(total - range.suffix, 0)
+    : range.start;
+  const expectedEnd = range.suffix !== undefined
+    ? total - 1
+    : range.end === null
+      ? total - 1
+      : Math.min(range.end, total - 1);
+
+  if (start !== expectedStart || end !== expectedEnd) return false;
+  const declaredLength = upstream.headers.get('Content-Length');
+  return !declaredLength || Number(declaredLength) === end - start + 1;
 }
 
-/* global FixedLengthStream */
-// Identity stream: declares an exact HTTP byte length without buffering or changing the bytes.
-function withFixedLengthStream(body, length) {
-  const FixedLength = typeof FixedLengthStream === "function" ? FixedLengthStream : null;
-  if (!body || !FixedLength || !Number.isSafeInteger(length) || length < 0) return body;
-  const fixed = new FixedLength(length);
-  body.pipeTo(fixed.writable).catch(() => {});
-  return fixed.readable;
+function mediaRangeCacheKey(request, range, payload) {
+  const key = new URL('/__media_range_cache_v1/' + encodeURIComponent(payload.id), request.url);
+  key.searchParams.set('asset', payload.url);
+  key.searchParams.set('range', range.raw);
+  key.searchParams.set('origin', request.headers.get('Origin') || 'none');
+  return new Request(key.toString(), { method: 'GET' });
 }
 
-export async function createFmp4CacheBlock(request) {
-  if (request.method !== "GET") return new Response(null, { status: 405, headers: { Allow: "GET" } });
-  const url = new URL(request.url);
-  const raw = url.searchParams.get("url");
-  if (!raw || raw.length > 8192) return new Response("Invalid Archive source", { status: 400, headers: { "Cache-Control": "no-store" } });
-  let target;
-  try { target = new URL(raw); } catch { return new Response("Invalid Archive source", { status: 400, headers: { "Cache-Control": "no-store" } }); }
-  if (!isAllowedArchiveUrl(target)) return new Response("Archive host is not allowed", { status: 403, headers: { "Cache-Control": "no-store" } });
-  const chunkStart = Number(url.searchParams.get("start"));
-  if (!Number.isSafeInteger(chunkStart) || chunkStart < 0 ||
-      (chunkStart !== 0 && (chunkStart < FMP4_FIRST_CHUNK_BYTES ||
-        (chunkStart - FMP4_FIRST_CHUNK_BYTES) % FMP4_RANGE_CHUNK_BYTES !== 0))) {
-    return new Response("Invalid aligned byte block", { status: 400, headers: { "Cache-Control": "no-store" } });
-  }
-  const chunkBytes = chunkStart === 0 ? FMP4_FIRST_CHUNK_BYTES : FMP4_RANGE_CHUNK_BYTES;
-  const chunkEnd = chunkStart + chunkBytes - 1;
-  const upstreamHeaders = new Headers({ Range: "bytes=" + chunkStart + "-" + chunkEnd, "Accept-Encoding": "identity" });
-  let fetched;
-  try { fetched = await fetchArchiveResource(target, { method: "GET", headers: upstreamHeaders }); } catch {
-    return new Response("Archive byte block unavailable", { status: 502, headers: { "Cache-Control": "no-store" } });
-  }
-  const upstream = fetched.response;
-  const range = parseContentRange(upstream.headers.get("Content-Range"));
-  const expectedEnd = range ? Math.min(chunkEnd, range.total - 1) : -1;
-  const rawType = (upstream.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase();
-  const pathIsMp4 = /\.(?:mp4|m4v|mpeg4)$/i.test(target.pathname);
-  const isMp4 = rawType === "video/mp4" || (rawType === "application/octet-stream" && pathIsMp4);
-  if (upstream.status !== 206 || !range || range.start !== chunkStart || range.end !== expectedEnd || !isMp4 || upstream.headers.has("Set-Cookie")) {
-    try { await upstream.body?.cancel(); } catch {}
-    return new Response("Archive origin did not honour the aligned MP4 byte range", { status: 502, headers: { "Cache-Control": "no-store" } });
-  }
-  const headers = new Headers({
-    "Content-Type": "video/mp4",
-    "Content-Length": String(range.end - range.start + 1),
-    "Cache-Control": "public, max-age=" + FMP4_RANGE_CACHE_TTL,
-    "X-Range-Chunk-Start": String(chunkStart),
-    "X-Range-Chunk-Length": String(range.end - range.start + 1),
-    "X-Range-Total": String(range.total)
-  });
-  const etag = upstream.headers.get("ETag");
-  const lastModified = upstream.headers.get("Last-Modified");
-  if (etag) headers.set("ETag", etag);
-  if (lastModified) headers.set("Last-Modified", lastModified);
-  return new Response(upstream.body, { status: 200, headers });
+function canCacheMediaRange(range) {
+  return Boolean(range && !range.invalid && range.start !== undefined &&
+    range.end !== null && range.length > 0 && range.length <= MEDIA_RANGE_CACHE_MAX_BYTES);
 }
 
-async function fetchFmp4RangeBlock(request, target, ctx, chunkStart) {
-  const blockUrl = new URL("/__fmp4_cache_block_v4", request.url);
-  blockUrl.searchParams.set("url", target.toString());
-  blockUrl.searchParams.set("start", String(chunkStart));
-  const blockRequest = new Request(blockUrl.toString(), { method: "GET" });
-  const maxLength = chunkStart === 0 ? FMP4_FIRST_CHUNK_BYTES : FMP4_RANGE_CHUNK_BYTES;
-  const cache = globalThis.caches?.default;
+async function fetchMediaOrigin(target, headers, method) {
+  let current = new URL(target.toString());
 
-  const readBlock = async (response, cacheStatus) => {
-    if (response.status !== 200) return null;
-    const total = Number(response.headers.get("X-Range-Total"));
-    const length = Number(response.headers.get("X-Range-Chunk-Length") || response.headers.get("Content-Length"));
-    if (!Number.isSafeInteger(total) || total <= chunkStart || !Number.isSafeInteger(length) || length < 1 || length > maxLength) {
-      try { await response.body?.cancel(); } catch {}
-      return null;
-    }
-    const bytes = new Uint8Array(await response.arrayBuffer());
-    if (bytes.byteLength !== length) return null;
-    return {
-      bytes, total, chunkStart,
-      contentType: response.headers.get("Content-Type") || "video/mp4",
-      etag: response.headers.get("ETag"),
-      lastModified: response.headers.get("Last-Modified"),
-      cacheStatus
-    };
-  };
+  for (let redirect = 0; redirect <= MAX_REDIRECTS; redirect += 1) {
+    if (!isAllowedArchiveUrl(current)) throw new Error('Archive URL or redirect is not allowed');
 
-  // Cache in the main Worker isolate: Cache API storage on the exported WorkerEntrypoint
-  // did not persist reliably on workers.dev. This path is shared with the proven catalogue cache.
-  if (cache) {
-    try {
-      const cached = await cache.match(blockRequest);
-      if (cached) {
-        const block = await readBlock(cached, "HIT");
-        if (block) return block;
-        try { await cache.delete(blockRequest); } catch {}
-      }
-    } catch { /* Cache is an optimization; fetch a fresh block below. */ }
-  }
-
-  // Retry one transient cache-block/network/5xx failure without unbounded origin traffic.
-  // In-flight coalescing still makes concurrent viewers share this bounded retry.
-  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort('Archive response header timeout'), MEDIA_HEADER_TIMEOUT_MS);
     let response;
     try {
-      response = await createFmp4CacheBlock(blockRequest.clone());
-    } catch {
-      if (attempt === 0) continue;
-      return null;
+      response = await fetch(current.toString(), {
+        method,
+        headers,
+        redirect: 'manual',
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
+    } catch (error) {
+      clearTimeout(timer);
+      controller.abort();
+      throw error;
     }
 
-    if (response.status !== 200) {
-      const retryable = response.status >= 500 && response.status <= 599;
-      try { await response.body?.cancel(); } catch {}
-      if (retryable && attempt === 0) continue;
-      return null;
+    if (![301, 302, 303, 307, 308].includes(response.status)) {
+      return { response, finalUrl: current.toString(), controller };
     }
 
-    try {
-      const block = await readBlock(response, "MISS");
-      if (!block) {
-        if (attempt === 0) continue;
-        return null;
-      }
-      if (cache) {
-        // Cache storage is optional: a synchronous Cache API/ExecutionContext error must
-        // never discard bytes that were already fetched successfully from Archive.org.
-        try {
-          const cacheResponse = new Response(block.bytes, { status: 200, headers: response.headers });
-          const write = Promise.resolve(cache.put(blockRequest, cacheResponse)).catch(() => {});
-          if (ctx?.waitUntil) {
-            try { ctx.waitUntil(write); } catch { /* Keep the verified block for this response. */ }
-          } else {
-            await write;
-          }
-        } catch { /* Cache write failure is a miss, not a playback failure. */ }
-      }
-      return block;
-    } catch {
-      try { await response.body?.cancel(); } catch {}
-      if (attempt === 0) continue;
-      return null;
+    const location = response.headers.get('Location');
+    if (!location) return { response, finalUrl: current.toString(), controller };
+
+    let next;
+    try { next = new URL(location, current); } catch {
+      controller.abort();
+      throw new Error('Archive redirect URL is invalid');
     }
+
+    try { await response.body?.cancel(); } catch {}
+    controller.abort();
+    if (!isAllowedArchiveUrl(next)) throw new Error('Blocked Archive redirect outside archive.org');
+    current = next;
   }
-  return null;
+
+  throw new Error('Archive redirect limit exceeded');
 }
 
-async function loadFmp4RangeBlock(request, target, ctx, chunkStart) {
-  const key = target.toString() + "|" + chunkStart;
-  const existing = inFlightFmp4Blocks.get(key);
-  if (existing) return existing;
-
-  const pending = fetchFmp4RangeBlock(request, target, ctx, chunkStart);
-  inFlightFmp4Blocks.set(key, pending);
-  try {
-    return await pending;
-  } finally {
-    if (inFlightFmp4Blocks.get(key) === pending) inFlightFmp4Blocks.delete(key);
-  }
-}
-
-function fmp4RangeBody(request, target, ctx, firstBlock, start, end) {
-  let cursor = start;
-  let nextBlock = firstBlock;
+function streamWithIdleTimeout(body, controller, idleMs = 20_000) {
+  if (!body) return null;
+  const reader = body.getReader();
+  let timer = null;
+  let stopped = false;
+  let output;
+  const resetTimer = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      if (stopped) return;
+      stopped = true;
+      controller.abort('Archive storage node stalled');
+      try { reader.cancel('Archive storage node stalled').catch(() => {}); } catch {}
+      try { output.error(new Error('Archive storage idle timeout')); } catch {}
+    }, idleMs);
+  };
   return new ReadableStream({
-    async pull(controller) {
+    start(streamController) {
+      output = streamController;
+      resetTimer();
+    },
+    async pull(streamController) {
       try {
-        if (cursor > end) { controller.close(); return; }
-        const chunkStart = cursor < FMP4_FIRST_CHUNK_BYTES
-          ? 0
-          : FMP4_FIRST_CHUNK_BYTES + Math.floor((cursor - FMP4_FIRST_CHUNK_BYTES) / FMP4_RANGE_CHUNK_BYTES) * FMP4_RANGE_CHUNK_BYTES;
-        const block = nextBlock && nextBlock.chunkStart === chunkStart
-          ? nextBlock
-          : await loadFmp4RangeBlock(request, target, ctx, chunkStart);
-        nextBlock = null;
-        if (!block || !block.bytes) throw new Error("Archive.org could not provide a complete aligned fMP4 byte block");
-        const offset = cursor - chunkStart;
-        if (offset < 0 || offset >= block.bytes.byteLength) throw new Error("fMP4 chunk offset is outside the cached block");
-        const count = Math.min(end - cursor + 1, block.bytes.byteLength - offset);
-        if (count < 1) throw new Error("fMP4 chunk returned no requested bytes");
-        controller.enqueue(block.bytes.subarray(offset, offset + count));
-        cursor += count;
-        if (cursor > end) controller.close();
-      } catch (error) { controller.error(error); }
-    }
-  });
-}
-
-async function handleFmp4Range(request, target, ctx) {
-  if (request.method !== "GET" || request.headers.has("If-Range") ||
-      request.headers.has("If-None-Match") || request.headers.has("If-Modified-Since")) return null;
-
-  const requested = parseExplicitByteRange(request.headers.get("Range"));
-  if (!requested || new URL(request.url).searchParams.get("download") === "1") return null;
-
-  const firstChunkStart = requested.start < FMP4_FIRST_CHUNK_BYTES
-    ? 0
-    : FMP4_FIRST_CHUNK_BYTES + Math.floor((requested.start - FMP4_FIRST_CHUNK_BYTES) / FMP4_RANGE_CHUNK_BYTES) * FMP4_RANGE_CHUNK_BYTES;
-  const firstBlock = await loadFmp4RangeBlock(request, target, ctx, firstChunkStart);
-  if (!firstBlock) return null;
-
-  if (firstBlock.passthrough) {
-    const upstream = firstBlock.passthrough;
-    const headers = streamingHeaders(upstream, request);
-    return new Response(upstream.body, { status: upstream.status, statusText: upstream.statusText, headers });
-  }
-
-  const total = firstBlock.total;
-  if (requested.start >= total) {
-    return new Response(null, {
-      status: 416,
-      headers: {
-        ...cors,
-        "Accept-Ranges": "bytes",
-        "Content-Range": "bytes */" + total,
-        "Content-Length": "0",
-        "Cache-Control": "private, no-store",
-        "X-Stream-Proxy": "fmp4-range-cache"
+        const result = await reader.read();
+        if (stopped) return;
+        if (result.done) {
+          stopped = true;
+          clearTimeout(timer);
+          streamController.close();
+          return;
+        }
+        resetTimer();
+        streamController.enqueue(result.value);
+      } catch (error) {
+        if (stopped) return;
+        stopped = true;
+        clearTimeout(timer);
+        streamController.error(error);
       }
-    });
-  }
-
-  // For open-ended browser ranges, advertise the full remaining representation.
-  // The response body still pulls aligned 8 MiB blocks on demand and streams them.
-  const end = requested.end === null ? total - 1 : Math.min(requested.end, total - 1);
-  const responseHeaders = new Headers({
-    ...cors,
-    "Content-Type": "video/mp4",
-    "Content-Length": String(end - requested.start + 1),
-    "Content-Range": "bytes " + requested.start + "-" + end + "/" + total,
-    "Accept-Ranges": "bytes",
-    "Cache-Control": "private, no-store",
-    "X-Stream-Proxy": "fmp4-range-cache",
-    "X-Range-Cache": firstBlock.cacheStatus || "HIT",
-    "X-Range-Chunk-Bytes": String(FMP4_RANGE_CHUNK_BYTES),
-    "X-Range-First-Chunk-Bytes": String(FMP4_FIRST_CHUNK_BYTES)
-  });
-  if (firstBlock.etag) responseHeaders.set("ETag", firstBlock.etag);
-  if (firstBlock.lastModified) responseHeaders.set("Last-Modified", firstBlock.lastModified);
-
-  const responseLength = end - requested.start + 1;
-  const body = fmp4RangeBody(request, target, ctx, firstBlock, requested.start, end);
-  // Keep FixedLengthStream for bounded ranges only. Large open-ended browser requests
-  // can span multi-gigabyte files; a plain backpressure-aware stream with Content-Range
-  // avoids imposing a giant fixed-length transform on the entire playback session.
-  // HTTP/2 carries the stream length naturally, while Content-Range remains authoritative.
-  const responseBody = responseLength <= FMP4_MAX_CACHEABLE_RANGE_BYTES
-    ? withFixedLengthStream(body, responseLength)
-    : body;
-  if (responseLength > FMP4_MAX_CACHEABLE_RANGE_BYTES) responseHeaders.delete("Content-Length");
-  return new Response(responseBody, {
-    status: 206,
-    headers: responseHeaders
+    },
+    async cancel(reason) {
+      stopped = true;
+      clearTimeout(timer);
+      controller.abort(reason);
+      try { await reader.cancel(reason); } catch {}
+    },
   });
 }
 
-async function handleStreamProxy(request, ctx) {
-  if (!["GET", "HEAD"].includes(request.method)) {
-    return Response.json({ error: "Method not allowed" }, {
-      status: 405, headers: { ...jsonHeaders, Allow: "GET, HEAD, OPTIONS" }
+async function handleSignedMedia(request, env, ctx, expectedMode) {
+  if (!['GET', 'HEAD', 'OPTIONS'].includes(request.method)) {
+    return mediaJson(request, env, { error: 'Method not allowed' }, 405, { Allow: 'GET, HEAD, OPTIONS' });
+  }
+
+  if (request.method === 'OPTIONS') {
+    if (!mediaOriginAllowed(request, env)) {
+      return mediaJson(request, env, { error: 'Origin not allowed' }, 403);
+    }
+    return new Response(null, { status: 204, headers: mediaCorsHeaders(request, env) });
+  }
+
+  if (!mediaOriginAllowed(request, env)) {
+    return mediaJson(request, env, { error: 'Origin not allowed' }, 403);
+  }
+
+  const verified = await verifyMediaTicket(request, env, expectedMode);
+  if (!verified) {
+    return mediaJson(request, env, { error: 'Invalid or expired media URL' }, 403);
+  }
+
+  const { payload } = verified;
+  const rangeHeader = request.headers.get('Range');
+  const range = parseSingleMediaRange(rangeHeader);
+  if (range?.invalid) {
+    return mediaJson(request, env, { error: 'Invalid or unsupported byte range' }, 400, {
+      'Accept-Ranges': 'bytes',
     });
   }
-  const url = new URL(request.url);
-  const raw = url.searchParams.get("url");
-  if (!raw || raw.length > 8192) {
-    return Response.json({ error: "Provide ?url=https://archive.org/download/..." }, {
-      status: 400, headers: jsonHeaders
-    });
+
+  if (expectedMode === 'download' && env.DOWNLOAD_MODE === 'redirect' && request.method === 'GET') {
+    const direct = new URL(payload.url);
+    const parts = direct.pathname.split('/').filter(Boolean);
+    const downloadIndex = parts.indexOf('download');
+    const itemsIndex = parts.indexOf('items');
+    const identifier = downloadIndex >= 0 ? parts[downloadIndex + 1] : parts[itemsIndex + 1];
+    const fileParts = downloadIndex >= 0 ? parts.slice(downloadIndex + 2) : parts.slice(itemsIndex + 2);
+    const canonical = new URL('https://archive.org/download/' +
+      encodeURIComponent(identifier) + '/' + fileParts.map(encodeURIComponent).join('/'));
+    canonical.searchParams.set('download', '1');
+    const headers = mediaCorsHeaders(request, env);
+    headers.set('Location', canonical.toString());
+    headers.set('Cache-Control', 'no-store');
+    return new Response(null, { status: 302, headers });
   }
-  let target;
-  try { target = new URL(raw); } catch {
-    return Response.json({ error: "Invalid URL" }, { status: 400, headers: jsonHeaders });
-  }
-  if (!isAllowedArchiveUrl(target)) {
-    return Response.json({ error: "Only HTTPS Internet Archive hosts are allowed" }, {
-      status: 403, headers: jsonHeaders
-    });
-  }
-  // Exact client ranges are served from a 1 MiB startup block, then aligned 8 MiB edge-cache blocks.
-  try {
-    const cachedRange = await handleFmp4Range(request, target, ctx);
-    if (cachedRange) return cachedRange;
-  } catch { /* Cache optimization must not block direct Range passthrough. */ }
-  const headers = new Headers();
-  for (const name of ["Range", "If-Range", "If-None-Match", "If-Modified-Since"]) {
+
+  const forwarded = new Headers({ 'Accept-Encoding': 'identity' });
+  for (const name of ['Range', 'If-Range', 'If-None-Match', 'If-Modified-Since']) {
     const value = request.headers.get(name);
-    if (value) headers.set(name, value);
+    if (value) forwarded.set(name, value);
   }
+
+  const cache = globalThis.caches?.default;
+  const cacheKey = request.method === 'GET' && range && canCacheMediaRange(range)
+    ? mediaRangeCacheKey(request, range, payload)
+    : null;
+
+  if (cacheKey && cache) {
+    try {
+      const cached = await cache.match(cacheKey);
+      if (cached) {
+        const headers = new Headers(cached.headers);
+        const cachedStatus = Number(headers.get('X-Cached-Status') || 206);
+        headers.delete('X-Cached-Status');
+        headers.set('Content-Disposition', payload.mode === 'download'
+          ? safeDownloadName(payload.name, payload.url, 'video/mp4')
+          : 'inline');
+        headers.set('Cache-Control', 'private, max-age=300');
+        headers.set('X-Range-Cache', 'HIT');
+        return new Response(cached.body, { status: cachedStatus, headers });
+      }
+    } catch {
+      // Range cache is an optimization; origin passthrough must still work.
+    }
+  }
+
   let fetched;
   try {
-    fetched = await fetchArchiveResource(target, { method: request.method, headers });
-  } catch {
-    return Response.json({ error: "Archive stream could not be reached safely" }, {
-      status: 502, headers: { ...jsonHeaders, "X-Stream-Error": "upstream" }
+    fetched = await fetchMediaOrigin(new URL(payload.url), forwarded, request.method);
+  } catch (error) {
+    const status = error?.name === 'AbortError' ? 504 : 502;
+    return mediaJson(request, env, {
+      error: status === 504 ? 'Archive storage timed out' : 'Archive storage is temporarily unavailable',
+    }, status, { 'Retry-After': '5' });
+  }
+
+  const upstream = fetched.response;
+  const finalUrl = fetched.finalUrl;
+
+  if (rangeHeader && ![416, 429, 503].includes(upstream.status) &&
+      !(request.headers.has('If-Range') && upstream.status === 200)) {
+    const validPartial = upstream.status === 206 && isHonoredMediaRange(range, upstream);
+    if (!validPartial) {
+      try { await upstream.body?.cancel(); } catch {}
+      fetched.controller.abort('Archive origin did not honour the requested byte range');
+      return mediaJson(request, env, {
+        error: 'Archive storage did not honour the requested byte range.',
+      }, 502, { 'Accept-Ranges': 'bytes', 'Retry-After': '3' });
+    }
+  }
+
+  if (upstream.status === 429 || upstream.status === 503) {
+    const headers = mediaResponseHeaders(upstream, request, env, payload, finalUrl);
+    headers.set('Cache-Control', 'no-store');
+    return new Response(request.method === 'HEAD' ? null : streamWithIdleTimeout(upstream.body, fetched.controller), {
+      status: upstream.status,
+      statusText: upstream.statusText,
+      headers,
     });
   }
-  const upstream = fetched.response;
-  const responseHeaders = streamingHeaders(upstream, request);
-  if (url.searchParams.get("download") === "1" && upstream.ok) {
-    responseHeaders.set("Content-Disposition", safeDownloadName(
-      url.searchParams.get("filename"), fetched.finalUrl, responseHeaders.get("Content-Type")
-    ));
-    responseHeaders.set("Cache-Control", "private, no-store");
-  } else if (!request.headers.has("Range") && upstream.status === 200) {
-    responseHeaders.set("Cache-Control", upstream.headers.get("Cache-Control") || "public, max-age=300");
+
+  if (upstream.ok) {
+    const contentType = (upstream.headers.get('Content-Type') || '').split(';')[0].trim().toLowerCase();
+    if (contentType && !['video/mp4', 'application/octet-stream', 'binary/octet-stream'].includes(contentType)) {
+      try { await upstream.body?.cancel(); } catch {}
+      fetched.controller.abort();
+      return mediaJson(request, env, { error: 'Archive origin did not return an MP4 response' }, 502);
+    }
   }
-  return new Response(request.method === "HEAD" ? null : upstream.body, {
-    status: upstream.status, statusText: upstream.statusText, headers: responseHeaders
+
+  const cacheableUpstream = cacheKey && cache && upstream.status === 206 && request.method === 'GET'
+    ? upstream.clone()
+    : null;
+  const streamedUpstream = request.method === 'HEAD' ? null : streamWithIdleTimeout(upstream.body, fetched.controller);
+  const response = new Response(streamedUpstream, {
+    status: upstream.status,
+    statusText: upstream.statusText,
+    headers: mediaResponseHeaders(upstream, request, env, payload, finalUrl, cacheKey ? 'MISS' : null),
   });
+
+  if (cacheKey && cacheableUpstream && upstream.status === 206 && request.method === 'GET') {
+    const contentRange = upstream.headers.get('Content-Range') || '';
+    const match = /^bytes (\d+)-(\d+)\/(\d+)$/i.exec(contentRange);
+    if (match) {
+      const start = Number(match[1]);
+      const end = Number(match[2]);
+      const total = Number(match[3]);
+      const expectedStart = range.start;
+      const expectedEnd = range.end;
+      if (start === expectedStart && end === expectedEnd &&
+          Number.isSafeInteger(total) && total > end) {
+        const cacheHeaders = new Headers(response.headers);
+        cacheHeaders.set('X-Cached-Status', '206');
+        cacheHeaders.set('Cache-Control', 'public, max-age=' + MEDIA_RANGE_CACHE_TTL);
+        const cacheResponse = new Response(cacheableUpstream.body, {
+          status: 200,
+          headers: cacheHeaders,
+        });
+        const write = cache.put(cacheKey, cacheResponse).catch(() => {});
+        try { ctx?.waitUntil(write); } catch { /* Cache write is best-effort. */ }
+      }
+    }
+  }
+
+  if (request.method === 'HEAD') {
+    return new Response(null, { status: upstream.status, statusText: upstream.statusText, headers: response.headers });
+  }
+
+  return response;
+}
+
+export async function mediaTicketCacheKey(requestUrl, range, signature) {
+  return mediaRangeCacheKey(new Request(requestUrl), range, { id: 'test', url: signature });
 }
 
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
-    if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
+    if (request.method === "OPTIONS") {
+      if (url.pathname === "/stream") return handleSignedMedia(request, env, ctx, "stream");
+      if (url.pathname === "/download") return handleSignedMedia(request, env, ctx, "download");
+      return new Response(null, { status: 204, headers: cors });
+    }
 
     if (url.pathname === "/health" && request.method === "GET") {
       return Response.json({
         ok: true, service: "archive-movie-proxy", status: "ready",
         catalogueCache: true, archiveFallback: true,
-        rangeStreaming: true, fmp4RangeCache: true, rangeChunkBytes: FMP4_RANGE_CHUNK_BYTES, hlsProxy: false, secureArchiveAllowlist: true
+        rangeStreaming: true, signedMediaUrls: true, streamingRangeCache: true, hlsProxy: false, secureArchiveAllowlist: true
       }, { headers: jsonHeaders });
     }
     if (url.pathname === "/catalog" || url.pathname === "/catalog/version" || url.pathname === "/stream" || url.pathname === "/download" || url.pathname === "/") {
@@ -982,9 +1045,10 @@ export default {
     }
     if (url.pathname === "/catalog/version") return handleCatalogVersion(request, ctx);
     if (url.pathname === "/catalog") return handleCatalog(request, ctx);
-    if (url.pathname === "/download") return handleMovieDownload(request);
+    if (url.pathname === "/download") return handleSignedMedia(request, env, ctx, "download");
     if (url.pathname === "/hls") return Response.json({ error: "HLS is disabled; ReelBox streams MP4 directly from Internet Archive." }, { status: 410, headers: jsonHeaders });
-    if (url.pathname === "/stream" || url.pathname === "/") return handleStreamProxy(request, ctx);
+    if (url.pathname === "/stream") return handleSignedMedia(request, env, ctx, "stream");
+    if (url.pathname === "/") return Response.json({ ok: true, service: "archive-movie-proxy" }, { headers: jsonHeaders });
 
     return Response.json({ error: "Not found" }, { status: 404, headers: jsonHeaders });
   }
