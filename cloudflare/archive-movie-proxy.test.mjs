@@ -31,7 +31,13 @@ function signedUrl(mode = 'stream', url = ARCHIVE_URL) {
   return result.toString();
 }
 
-function setup({ originStatus = 206, lock = false, ignoreRange = false, badContentRange = false } = {}) {
+function setup({
+  originStatus = 206,
+  lock = false,
+  ignoreRange = false,
+  badContentRange = false,
+  mutateRedirectHeaders = false,
+} = {}) {
   const upstreamCalls = [];
   const cacheEntries = new Map();
   const pendingWrites = [];
@@ -63,6 +69,7 @@ function setup({ originStatus = 206, lock = false, ignoreRange = false, badConte
     upstreamCalls.push({ url: url.toString(), method: init.method || 'GET', range: headers.get('Range') });
 
     if (url.hostname === 'archive.org') {
+      if (mutateRedirectHeaders && init.headers instanceof Headers) init.headers.delete('Range');
       return new Response(null, {
         status: 302,
         headers: { Location: STORAGE_URL },
@@ -166,6 +173,20 @@ test('signed stream follows one Archive redirect, forwards Range and streams exa
       'ia903.us.archive.org',
     ]);
     assert.equal(state.upstreamCalls[1].range, 'bytes=20-39');
+  } finally {
+    state.restore();
+  }
+});
+
+test('preserves Range on Archive.org 302 redirects even if fetch mutates the first-hop Headers object', async () => {
+  const state = setup({ mutateRedirectHeaders: true });
+  try {
+    const response = await state.request('stream', { range: 'bytes=30-49' });
+    assert.equal(response.status, 206);
+    assert.equal(response.headers.get('Content-Range'), 'bytes 30-49/' + TOTAL);
+    assert.deepEqual(new Uint8Array(await response.arrayBuffer()), bytes(30, 20));
+    assert.equal(state.upstreamCalls[0].range, 'bytes=30-49');
+    assert.equal(state.upstreamCalls[1].range, 'bytes=30-49');
   } finally {
     state.restore();
   }

@@ -766,6 +766,8 @@ function canCacheMediaRange(range) {
 
 async function fetchMediaOrigin(target, headers, method) {
   let current = new URL(target.toString());
+  // Preserve Range/If-Range across redirects even if the fetch runtime mutates per-hop headers.
+  const stableHeaders = new Headers(headers);
 
   for (let redirect = 0; redirect <= MAX_REDIRECTS; redirect += 1) {
     if (!isAllowedArchiveUrl(current)) throw new Error('Archive URL or redirect is not allowed');
@@ -774,10 +776,13 @@ async function fetchMediaOrigin(target, headers, method) {
     const timer = setTimeout(() => controller.abort('Archive response header timeout'), MEDIA_HEADER_TIMEOUT_MS);
     let response;
     try {
+      const requestHeaders = new Headers(stableHeaders);
+      if (stableHeaders.has('Range')) requestHeaders.set('Range', stableHeaders.get('Range'));
       response = await fetch(current.toString(), {
         method,
-        headers,
+        headers: requestHeaders,
         redirect: 'manual',
+        cache: 'no-store',
         signal: controller.signal,
       });
       clearTimeout(timer);
@@ -953,6 +958,13 @@ async function handleSignedMedia(request, env, ctx, expectedMode) {
     if (!validPartial) {
       try { await upstream.body?.cancel(); } catch {}
       fetched.controller.abort('Archive origin did not honour the requested byte range');
+      console.error('archive-range-mismatch', JSON.stringify({
+        requestedRange: rangeHeader,
+        upstreamStatus: upstream.status,
+        contentRange: upstream.headers.get('Content-Range') || '',
+        contentLength: upstream.headers.get('Content-Length') || '',
+        finalHost: (() => { try { return new URL(finalUrl).hostname; } catch { return 'unknown'; } })(),
+      }));
       return mediaJson(request, env, {
         error: 'Archive storage did not honour the requested byte range.',
       }, 502, { 'Accept-Ranges': 'bytes', 'Retry-After': '3' });
