@@ -8,6 +8,8 @@ export { mutationCacheScopes, resolveCacheScope } from '../src/services/catalogC
 // Stable versioned catalogue entries stay warm for 10 years; mutations rotate the namespace.
 const CACHE_TTL = 315_360_000;
 const CACHE_VERSION_PREFIX = 'movies:cache-version:';
+const MAINTENANCE_KEY = 'reelbox:site:maintenance:v1';
+const DEFAULT_MAINTENANCE_MESSAGE = 'We are performing scheduled maintenance. Please check back soon.';
 const cacheVersionKey = scope => CACHE_VERSION_PREFIX + scope;
 const json = (res, status, body, headers = {}) => {
   res.statusCode = status;
@@ -267,6 +269,33 @@ export default async function handler(req, res) {
     return json(res, 405, { error: 'Method not allowed' });
   }
   if (method !== 'GET' && !isAdmin(req)) return json(res, 401, { error: 'Admin authorization required' });
+
+  // Maintenance status is deliberately uncached and stored in Redis so the admin
+  // switch takes effect across serverless instances without a redeploy.
+  if (method === 'GET' && req.query?.maintenance === '1') {
+    try {
+      const [raw] = await redisPipeline([['GET', MAINTENANCE_KEY]]);
+      const state = raw ? JSON.parse(raw) : {};
+      return json(res, 200, { enabled: state.enabled === true, message: typeof state.message === 'string' ? state.message : DEFAULT_MAINTENANCE_MESSAGE, updatedAt: state.updatedAt || null }, { 'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0', 'Pragma': 'no-cache', 'Surrogate-Control': 'no-store' });
+    } catch (error) {
+      console.error('maintenance-status-unavailable', error.message);
+      return json(res, 503, { error: 'Maintenance status is temporarily unavailable.' }, { 'Retry-After': '10' });
+    }
+  }
+
+  // Admin routes remain accessible while maintenance is enabled. Every public
+  // catalogue/API read is blocked server-side as well as by the client UI.
+  if (method === 'GET' && req.query?.admin !== '1') {
+    try {
+      const [raw] = await redisPipeline([['GET', MAINTENANCE_KEY]]);
+      const state = raw ? JSON.parse(raw) : {};
+      if (state.enabled === true) return json(res, 503, { maintenance: true, message: typeof state.message === 'string' ? state.message : DEFAULT_MAINTENANCE_MESSAGE }, { 'Retry-After': '60', 'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0' });
+    } catch (error) {
+      console.error('maintenance-enforcement-unavailable', error.message);
+      return json(res, 503, { maintenance: true, message: 'ReelBox is temporarily unavailable. Please try again shortly.' }, { 'Retry-After': '10' });
+    }
+  }
+
   // The edge checks one small generation per view; admin writes rotate only affected scopes.
   if (method === 'GET' && req.query?.cacheVersion === '1') {
     const requestedScope = String(req.query?.scope || 'home');
@@ -366,6 +395,14 @@ export default async function handler(req, res) {
     }
     if (method === 'POST') {
       const body = await readBody(req);
+      if (body.action === 'maintenance') {
+        if (!redisReady()) return json(res, 503, { error: 'Maintenance control requires the configured Upstash Redis connection.' });
+        const enabled = body.enabled === true;
+        const message = typeof body.message === 'string' && body.message.trim() ? body.message.trim().slice(0, 240) : DEFAULT_MAINTENANCE_MESSAGE;
+        const state = { enabled, message, updatedAt: new Date().toISOString() };
+        await redisPipeline([['SET', MAINTENANCE_KEY, JSON.stringify(state)]]);
+        return json(res, 200, { success: true, ...state }, { 'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0' });
+      }
       if (body.action === 'refresh-cache') {
         const requestedScopes = Array.isArray(body.cacheScopes) ? body.cacheScopes : [];
         const cacheScopes = [...new Set(requestedScopes.filter(scope => typeof scope === 'string' &&
