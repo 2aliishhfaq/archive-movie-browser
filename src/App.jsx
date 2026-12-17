@@ -1,5 +1,4 @@
 import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
-import { getArchiveMovieDownloadUrl } from './services/archiveStream.js';
 import { isDesktopInstallSurface, isStandaloneInstallMode } from './services/pwaInstall.js';
 import { normalizeSelectedMovie, getSafeMovieLinks } from './services/movieSelection.js';
 import ErrorBoundary from './components/ErrorBoundary.jsx';
@@ -312,15 +311,20 @@ function MoviePlayerModal({
   const selectedVideoLink = videoLinks[selectedEpisodeIndex]?.url || selected?.movie_link || '';
   const archivePlayerUrl = getArchiveEmbedUrl(selectedVideoLink);
   const sources = Array.isArray(playback?.sources) ? playback.sources : [];
-  const activeVideoSource = sources[playback?.index] || null;
+  const sourceListKey = JSON.stringify(sources.map(source => [source?.url || '', source?.fileName || '', source?.server || '']));
   const seasons = Array.isArray(archiveMedia?.seasons) ? archiveMedia.seasons : [];
   const activeSeason = seasons.find(item => String(item.season) === archiveMedia.selectedSeason) || null;
   const activeArchiveEpisode = activeSeason?.episodes.find(item =>
     String(item.season) + ':' + item.episode === archiveMedia.selectedEpisodeKey
   ) || null;
-  const downloadFileName = activeArchiveEpisode?.file || activeVideoSource?.fileName || getArchiveItemFileName(selectedVideoLink) || '';
-  // Downloads remain on their separate attachment route; playback never uses it.
-  const downloadEndpoint = getArchiveMovieDownloadUrl(selected.id, selectedEpisodeIndex, downloadFileName);
+  const downloadFileName = activeArchiveEpisode?.file || sources[0]?.fileName || getArchiveItemFileName(selectedVideoLink) || '';
+  const mediaSigningKey = String(selected?.id || '') + '|' + selectedEpisodeIndex + '|' + downloadFileName;
+  const [signedMedia, setSignedMedia] = useState(null);
+  const [signingRetry, setSigningRetry] = useState(0);
+  const activeSignedMedia = signedMedia?.key === mediaSigningKey ? signedMedia : null;
+  const signedSources = Array.isArray(activeSignedMedia?.streamSources) ? activeSignedMedia.streamSources : [];
+  const activeVideoSource = signedSources[playback?.index] || null;
+  const downloadEndpoint = activeSignedMedia?.downloadUrl || '';
   const selectedPoster = getOptimizedPosterUrl(selected?.poster, { compact: compactPosters }) || selected?.poster || undefined;
   const activeSourceKey = activeVideoSource ? activeVideoSource.url : '';
   const [loadedSourceKey, setLoadedSourceKey] = useState('');
@@ -329,6 +333,65 @@ function MoviePlayerModal({
   const videoRef = useRef(null);
   const stallTimerRef = useRef(null);
   const metadataLoaded = Boolean(activeSourceKey) && loadedSourceKey === activeSourceKey;
+
+  useEffect(() => {
+    if (!selected?.id || !sources.length || !downloadFileName) {
+      setSignedMedia(null);
+      return undefined;
+    }
+    const controller = new AbortController();
+    // Keep the last valid signed source mounted while metadata adds mirror URLs.
+    // This avoids resetting the video playhead just because a fallback URL arrived.
+    setPlayerError('');
+    const requestPayload = {
+      id: String(selected.id),
+      episodeIndex: selectedEpisodeIndex,
+      fileName: downloadFileName,
+      sources: sources.map(source => ({
+        server: source.server,
+        fileName: source.fileName,
+        url: source.url,
+      })),
+    };
+    fetch('/api/movies?action=media-urls', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify(requestPayload),
+      signal: controller.signal,
+    })
+      .then(async response => {
+        const payload = await response.json().catch(() => null);
+        if (!response.ok || !Array.isArray(payload?.streamSources) || !payload.streamSources.length || !payload.downloadUrl) {
+          throw new Error(payload?.error || 'Secure video URLs could not be created.');
+        }
+        return payload;
+      })
+      .then(payload => {
+        if (controller.signal.aborted) return;
+        setSignedMedia(current => {
+          const existing = current?.key === mediaSigningKey ? current.streamSources || [] : [];
+          const merged = [...existing];
+          for (const source of payload.streamSources) {
+            const duplicate = merged.some(item => item.server === source.server && item.fileName === source.fileName);
+            if (!duplicate) merged.push(source);
+          }
+          return {
+            key: mediaSigningKey,
+            streamSources: merged,
+            downloadUrl: payload.downloadUrl,
+            expiresIn: payload.expiresIn,
+          };
+        });
+        setPlayback(current => current.status === 'resolving' ? { ...current, status: 'ready' } : current);
+      })
+      .catch(error => {
+        if (controller.signal.aborted) return;
+        setPlayerError(error?.message || 'Secure media service is temporarily unavailable.');
+        setPlayback(current => ({ ...current, status: 'error' }));
+      });
+    return () => controller.abort();
+  }, [selected?.id, selectedEpisodeIndex, downloadFileName, sourceListKey, signingRetry]);
 
   useEffect(() => {
     setManualPlayRequired(false);
@@ -397,6 +460,8 @@ function MoviePlayerModal({
   };
 
   const retryPlayback = () => {
+    setSignedMedia(null);
+    setSigningRetry(value => value + 1);
     setLoadedSourceKey('');
     setManualPlayRequired(false);
     setPlayerError('');
@@ -418,7 +483,7 @@ function MoviePlayerModal({
       >{link.title || 'Episode ' + (index + 1)}</button>)}
     </div>}
     <div className="video-frame">
-      {playback.status === 'idle' || playback.status === 'resolving'
+      {playback.status === 'idle' || playback.status === 'resolving' || !activeVideoSource
         ? <div className="player-loading" role="status"><span className="player-spinner" /><strong>Starting playback…</strong><small>Connecting to your video source. This may take a moment.</small></div>
         : playback.status === 'error'
           ? <div className="player-unavailable" role="alert">
@@ -428,7 +493,7 @@ function MoviePlayerModal({
             </div>
           : activeVideoSource
             ? <>
-                <video ref={videoRef} key={activeVideoSource.url} controls autoPlay playsInline preload="auto" poster={selectedPoster}
+                <video ref={videoRef} key={activeVideoSource.url} controls autoPlay playsInline preload="metadata" poster={selectedPoster}
                   onLoadedMetadata={event => {
                     if (playback.resumeAt > 0) {
                       event.currentTarget.currentTime = getFailoverResumeTime(playback.resumeAt, event.currentTarget.duration);
