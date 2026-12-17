@@ -353,7 +353,7 @@ function MoviePlayerModal({
         url: source.url,
       })),
     };
-    fetch('/api/media-urls', {
+    fetch('/api/movies?action=media-urls', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
       credentials: 'same-origin',

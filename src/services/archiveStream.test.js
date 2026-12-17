@@ -15,7 +15,7 @@ import {
 test('download button calls the attachment Worker directly in the current tab', async () => {
   const app = await readFile(new URL('../App.jsx', import.meta.url), 'utf8');
   assert.match(app, /className="download-button" href=\{downloadEndpoint \|\| undefined\} aria-disabled=\{!downloadEndpoint\}/);
-  assert.match(app, /fetch\('\/api\/media-urls'/);
+  assert.match(app, /fetch\('\/api\/movies\?action=media-urls'/);
   assert.match(app, /const downloadEndpoint = activeSignedMedia\?\.downloadUrl \|\| ''/);
   assert.doesNotMatch(app, /downloadPageUrl/);
   assert.doesNotMatch(app, /download\.html/);
@@ -79,7 +79,7 @@ test('rejects unsafe or malformed download URLs', () => {
 
 test('download action targets the Worker attachment endpoint without an intermediate page', async () => {
   const app = await readFile(new URL('../App.jsx', import.meta.url), 'utf8');
-  assert.match(app, /fetch\('\/api\/media-urls'/);
+  assert.match(app, /fetch\('\/api\/movies\?action=media-urls'/);
   assert.match(app, /const downloadEndpoint = activeSignedMedia\?\.downloadUrl \|\| ''/);
   assert.match(app, /href=\{downloadEndpoint \|\| undefined\}/);
   assert.doesNotMatch(app, /download\.html/);
@@ -120,7 +120,7 @@ test('direct Archive download rejects unsafe hosts, path traversal, and non-MP4 
 
 test('player download link is a same-tab Worker attachment request', async () => {
   const app = await readFile(new URL('../App.jsx', import.meta.url), 'utf8');
-  assert.match(app, /fetch\('\/api\/media-urls'/);
+  assert.match(app, /fetch\('\/api\/movies\?action=media-urls'/);
   assert.match(app, /const downloadEndpoint = activeSignedMedia\?\.downloadUrl \|\| ''/);
   assert.match(app, /href=\{downloadEndpoint \|\| undefined\}/);
   assert.doesNotMatch(app, /href=\{downloadPageUrl \|\| undefined\}/);
@@ -183,8 +183,7 @@ test('player streams MP4 through signed Worker URLs and keeps downloads on the p
   assert.match(app, /<source src=\{activeVideoSource\.url\} type="video\/mp4" \/>/);
   assert.doesNotMatch(app, /getArchiveStreamUrl\(activeVideoSource\.url\)/);
   assert.doesNotMatch(app, /getArchiveMovieDirectDownloadUrl\(selectedVideoLink, downloadFileName\)/);
-  assert.match(app, /fetch\('\/api\/media-urls'/);
-  assert.match(app, /fetch\('\/api\/media-urls'/);
+  assert.match(app, /fetch\('\/api\/movies\?action=media-urls'/);
   assert.match(app, /streamSources/);
   assert.match(app, /const downloadEndpoint = activeSignedMedia\?\.downloadUrl \|\| ''/);
   assert.match(app, /href=\{downloadEndpoint \|\| undefined\}/);

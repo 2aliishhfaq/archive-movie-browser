@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import handler from './media-urls.js';
+import { handleMediaUrls } from './_mediaUrls.js';
+import moviesHandler from './movies.js';
 
 function responseRecorder() {
   return {
@@ -14,7 +15,7 @@ function responseRecorder() {
 
 test('media URL signing endpoint is POST-only', async () => {
   const res = responseRecorder();
-  await handler({ method: 'GET', headers: {}, query: {} }, res);
+  await handleMediaUrls({ method: 'GET', headers: {}, query: {} }, res);
   assert.equal(res.statusCode, 405);
   assert.equal(res.headers.allow, 'POST');
 });
@@ -22,7 +23,7 @@ test('media URL signing endpoint is POST-only', async () => {
 test('media URL signing endpoint rejects missing and foreign Origins before database access', async () => {
   for (const headers of [{}, { origin: 'https://other-site.example' }, { origin: 'not a URL' }]) {
     const res = responseRecorder();
-    await handler({ method: 'POST', headers, body: { id: '59' } }, res);
+    await handleMediaUrls({ method: 'POST', headers, body: { id: '59' } }, res);
     assert.equal(res.statusCode, 403);
     assert.match(JSON.parse(res.body).error, /ReelBox/);
   }
@@ -37,7 +38,7 @@ test('media URL signing endpoint accepts the production ReelBox origin gate', as
     delete process.env.UPSTASH_REDIS_REST_URL;
     delete process.env.UPSTASH_REDIS_REST_TOKEN;
     const res = responseRecorder();
-    await handler({ method: 'POST', headers: { origin: 'https://reelboxe.vercel.app' }, body: { id: '59' } }, res);
+    await handleMediaUrls({ method: 'POST', headers: { origin: 'https://reelboxe.vercel.app' }, body: { id: '59' } }, res);
     // The app-lock store is not configured in this isolated unit test. Reaching
     // its fail-closed response proves the origin check accepted the request.
     assert.equal(res.statusCode, 503);
@@ -50,4 +51,16 @@ test('media URL signing endpoint accepts the production ReelBox origin gate', as
     if (originalRedisToken === undefined) delete process.env.UPSTASH_REDIS_REST_TOKEN;
     else process.env.UPSTASH_REDIS_REST_TOKEN = originalRedisToken;
   }
+});
+
+test('the existing movies endpoint dispatches the media-ticket action without requiring Admin credentials', async () => {
+  const res = responseRecorder();
+  await moviesHandler({
+    method: 'POST',
+    headers: { origin: 'https://other-site.example' },
+    query: { action: 'media-urls' },
+    body: { id: '59' },
+  }, res);
+  assert.equal(res.statusCode, 403);
+  assert.match(JSON.parse(res.body).error, /ReelBox/);
 });

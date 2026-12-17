@@ -53,7 +53,7 @@ function safeMovieTitle(value) {
     .slice(0, 140) || 'ReelBox Movie';
 }
 
-export default async function handler(req, res) {
+export async function handleMediaUrls(req, res) {
   if (req.method !== 'POST') {
     res.setHeader('Allow', 'POST');
     return json(res, 405, { error: 'Method not allowed' });

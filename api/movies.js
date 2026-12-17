@@ -3,6 +3,7 @@ import { getAppLockState, setAppLockState } from './_app-lock.js';
 import { timingSafeEqual } from 'node:crypto';
 import { groupCatalogRowsIntoShelves } from '../src/services/catalogShelves.js';
 import { normalizeMovieLinks } from '../src/services/movieLinks.js';
+import { handleMediaUrls } from './_mediaUrls.js';
 import { categoryCacheScope, createCachedLoader, mutationCacheScopes, movieCacheScope, normalizeCategory, resolveCacheScope } from '../src/services/catalogCache.js';
 export { mutationCacheScopes, resolveCacheScope } from '../src/services/catalogCache.js';
 
@@ -268,6 +269,11 @@ export default async function handler(req, res) {
   if (!['GET', 'POST', 'PUT', 'DELETE'].includes(method)) {
     res.setHeader('Allow', 'GET, POST, PUT, DELETE');
     return json(res, 405, { error: 'Method not allowed' });
+  }
+  // Reuse the existing movies serverless function to stay within Vercel Hobby's
+  // 12-function deployment cap; this public media-ticket action is separately guarded.
+  if (method === 'POST' && req.query?.action === 'media-urls') {
+    return handleMediaUrls(req, res);
   }
   const authorizedAdmin = isAdmin(req);
   if (method !== 'GET' && !authorizedAdmin) return json(res, 401, { error: 'Admin authorization required' });
