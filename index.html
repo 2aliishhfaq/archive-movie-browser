@@ -65,7 +65,24 @@
     <div id="reelbox-boot" aria-label="Reelbox movie collection" aria-busy="true"></div>
     <div id="root"></div>
     <script>
-      (() => {
+      (async () => {
+        // Check the server-side maintenance flag before rendering any cached or
+        // Worker-sourced catalogue into the pre-React boot shell.
+        try {
+          const maintenanceResponse = await fetch('/api/movies?maintenance=1', { cache: 'no-store' });
+          if (!maintenanceResponse.ok) throw new Error('Maintenance status unavailable');
+          const maintenanceState = await maintenanceResponse.json();
+          if (maintenanceState.enabled === true) {
+            document.getElementById('reelbox-boot')?.replaceChildren();
+            document.documentElement.classList.add('reelbox-app-ready');
+            return;
+          }
+        } catch {
+          // Fail closed until the React gate can show the maintenance fallback.
+          document.getElementById('reelbox-boot')?.replaceChildren();
+          document.documentElement.classList.add('reelbox-app-ready');
+          return;
+        }
         const root = document.getElementById('reelbox-boot');
         if (location.pathname !== '/' && location.pathname !== '') {
           root?.remove();
