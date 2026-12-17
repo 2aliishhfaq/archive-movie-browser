@@ -1109,10 +1109,16 @@ function PublicMaintenanceGate() {
         const response = await fetch('/api/movies?maintenance=1&_=' + Date.now(), { cache: 'no-store', headers: { 'Cache-Control': 'no-cache' } });
         if (!response.ok) throw new Error('Maintenance status unavailable');
         const data = await response.json();
-        if (active) setStatus({ loading: false, enabled: data.enabled === true, message: data.message || '' });
+        if (active) {
+          setStatus({ loading: false, enabled: data.enabled === true, message: data.message || '' });
+          revealAppShell();
+        }
       } catch {
         // Fail closed: never expose the public catalogue if the lock state cannot be verified.
-        if (active) setStatus({ loading: false, enabled: true, message: 'ReelBox is temporarily unavailable. Please try again shortly.' });
+        if (active) {
+          setStatus({ loading: false, enabled: true, message: 'ReelBox is temporarily unavailable. Please try again shortly.' });
+          revealAppShell();
+        }
       }
     };
     check();
