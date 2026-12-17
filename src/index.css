@@ -865,3 +865,24 @@
 .app-crash-diagnostic{width:100%;color:#b8b8b0;font:11px 'DM Mono',monospace}
 .app-crash-diagnostic summary{cursor:pointer;padding:8px 0}
 .app-crash-diagnostic code{display:block;overflow-wrap:anywhere;color:#d9e75d;white-space:pre-wrap}
+
+/* Public maintenance screen and admin availability controls. */
+.maintenance-screen{min-height:100svh;display:grid;place-items:center;padding:28px;background:#090909;color:#f5f3ed;text-align:center}
+.maintenance-card{width:min(100%,560px);padding:clamp(28px,6vw,56px);border:1px solid #34332f;background:linear-gradient(145deg,#171715,#10100f);box-shadow:0 24px 80px #0008}
+.maintenance-mark{display:grid;place-items:center;width:52px;height:52px;margin:0 auto 24px;border:1px solid #77705c;color:#e8d9ad;font-size:27px;font-weight:800}
+.maintenance-card .eyebrow{color:#b9a979;letter-spacing:.18em;font-size:10px}
+.maintenance-card h1{margin:14px 0;font-size:clamp(30px,7vw,48px);letter-spacing:-.045em;line-height:1.04}
+.maintenance-card>p:not(.eyebrow){margin:0 auto;color:#aaa79e;max-width:420px;font-size:14px;line-height:1.7}
+.maintenance-status{display:inline-block;margin-top:28px;padding:8px 12px;border:1px solid #514b3b;color:#d5c69a;font-size:10px;letter-spacing:.12em;text-transform:uppercase}
+.maintenance-card>a{display:block;width:max-content;margin:28px auto 0;color:#aaa79e;font-size:12px;text-decoration:underline;text-underline-offset:4px}
+.maintenance-admin-status{display:flex;align-items:center;gap:13px;padding:16px;border:1px solid #393936;background:#171716;margin:18px 0}
+.maintenance-admin-status>div{display:grid;gap:4px}
+.maintenance-admin-status strong{font-size:14px;color:#f0eee7}
+.maintenance-admin-status span:not(.maintenance-indicator){font-size:12px;color:#99968d;line-height:1.5}
+.maintenance-indicator{width:11px;height:11px;flex:0 0 11px;border-radius:50%;background:#6fbd8b;box-shadow:0 0 0 4px #6fbd8b20}
+.maintenance-indicator.is-on{background:#d77a65;box-shadow:0 0 0 4px #d77a6520}
+.maintenance-message-label{display:grid;gap:8px;color:#aaa79e;font-size:10px;letter-spacing:.12em}
+.maintenance-message-label textarea{width:100%;resize:vertical;padding:12px;border:1px solid #393936;background:#10100f;color:#eee;font:inherit;font-size:13px;line-height:1.5}
+.maintenance-actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:16px}
+.maintenance-actions .admin-submit{flex:1 1 220px;margin:0}
+.maintenance-actions .admin-clear{margin:0}
