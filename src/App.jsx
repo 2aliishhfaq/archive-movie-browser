@@ -1099,6 +1099,34 @@ function MovieBrowser() {
 
 const AdminPanel = lazy(() => import('./AdminPanel.jsx'));
 
+function PublicMaintenanceGate() {
+  const [status, setStatus] = useState({ loading: true, enabled: false, message: '' });
+
+  useEffect(() => {
+    let active = true;
+    const check = async () => {
+      try {
+        const response = await fetch('/api/movies?maintenance=1&_=' + Date.now(), { cache: 'no-store', headers: { 'Cache-Control': 'no-cache' } });
+        if (!response.ok) throw new Error('Maintenance status unavailable');
+        const data = await response.json();
+        if (active) setStatus({ loading: false, enabled: data.enabled === true, message: data.message || '' });
+      } catch {
+        // Fail closed: never expose the public catalogue if the lock state cannot be verified.
+        if (active) setStatus({ loading: false, enabled: true, message: 'ReelBox is temporarily unavailable. Please try again shortly.' });
+      }
+    };
+    check();
+    const interval = window.setInterval(check, 30_000);
+    const onFocus = () => check();
+    window.addEventListener('focus', onFocus);
+    return () => { active = false; window.clearInterval(interval); window.removeEventListener('focus', onFocus); };
+  }, []);
+
+  if (status.loading) return <main className="maintenance-screen" aria-busy="true"><div className="maintenance-card"><span className="maintenance-mark">R</span><p className="eyebrow">REELBOX</p><h1>Checking site status…</h1><p>Please wait a moment.</p></div></main>;
+  if (status.enabled) return <main className="maintenance-screen"><div className="maintenance-card"><span className="maintenance-mark">R</span><p className="eyebrow">REELBOX · TEMPORARILY OFFLINE</p><h1>We’ll be right back.</h1><p>{status.message}</p><span className="maintenance-status">Maintenance in progress</span><a href="/admin">Administrator access</a></div></main>;
+  return <MovieBrowser />;
+}
+
 export default function App() {
   useEffect(() => {
     // Keep the one-shot crash guard until the app has been stable for a while.
@@ -1113,5 +1141,5 @@ export default function App() {
   }, []);
   return window.location.pathname === '/admin'
     ? <Suspense fallback={<main className="admin-shell" aria-busy="true"><p className="eyebrow">LOADING ADMIN…</p></main>}><AdminPanel /></Suspense>
-    : <MovieBrowser />;
+    : <PublicMaintenanceGate />;
 }
