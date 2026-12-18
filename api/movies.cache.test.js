@@ -1,4 +1,4 @@
-import { createAdminSession, ADMIN_SESSION_COOKIE } from './admin/session-auth.js';
+import { createAdminSession, ADMIN_SESSION_COOKIE } from '../src/server/adminSessionAuth.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import handler, { mutationCacheScopes, resolveCacheScope, validateMovie } from './movies.js';
