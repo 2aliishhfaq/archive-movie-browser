@@ -1,3 +1,4 @@
+import { createAdminSession, ADMIN_SESSION_COOKIE } from '../src/server/adminSessionAuth.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import handler, { mutationCacheScopes, resolveCacheScope, validateMovie } from './movies.js';
@@ -74,7 +75,7 @@ test('admin can retry cache invalidation without requiring a Neon connection', a
   try {
     await handler({
       method: 'POST',
-      headers: { authorization: 'Bearer admin-token' },
+      headers: { cookie: `${ADMIN_SESSION_COOKIE}=${createAdminSession('admin-token')}`, host: 'reelbox.test', origin: 'https://reelbox.test', 'sec-fetch-site': 'same-origin' },
       body: { action: 'refresh-cache', cacheScopes: ['home', 'category:action'] },
       query: {},
     }, response);
@@ -119,7 +120,7 @@ test('admin cache retry reports a pending refresh instead of hiding Redis failur
   try {
     await handler({
       method: 'POST',
-      headers: { authorization: 'Bearer admin-token' },
+      headers: { cookie: `${ADMIN_SESSION_COOKIE}=${createAdminSession('admin-token')}`, host: 'reelbox.test', origin: 'https://reelbox.test', 'sec-fetch-site': 'same-origin' },
       body: { action: 'refresh-cache', cacheScopes: ['home'] },
       query: {},
     }, response);
@@ -240,11 +241,11 @@ test('authenticated admin actions have a separate 60 request per minute allowanc
   try {
     for (let attempt = 1; attempt <= 60; attempt += 1) {
       const res = createApiResponse();
-      await handler({ method: 'POST', headers: { authorization: 'Bearer admin-token', 'x-forwarded-for': '198.51.100.20' }, body: { action: 'maintenance', enabled: false }, query: {} }, res);
+      await handler({ method: 'POST', headers: { cookie: `${ADMIN_SESSION_COOKIE}=${createAdminSession('admin-token')}`, host: 'reelbox.test', origin: 'https://reelbox.test', 'sec-fetch-site': 'same-origin', 'x-forwarded-for': '198.51.100.20' }, body: { action: 'maintenance', enabled: false }, query: {} }, res);
       assert.equal(res.statusCode, 200);
     }
     const blocked = createApiResponse();
-    await handler({ method: 'POST', headers: { authorization: 'Bearer admin-token', 'x-forwarded-for': '198.51.100.20' }, body: { action: 'maintenance', enabled: false }, query: {} }, blocked);
+    await handler({ method: 'POST', headers: { cookie: `${ADMIN_SESSION_COOKIE}=${createAdminSession('admin-token')}`, host: 'reelbox.test', origin: 'https://reelbox.test', 'sec-fetch-site': 'same-origin', 'x-forwarded-for': '198.51.100.20' }, body: { action: 'maintenance', enabled: false }, query: {} }, blocked);
     assert.equal(blocked.statusCode, 429);
     assert.equal(blocked.headers['X-RateLimit-Limit'], '60');
   } finally {
@@ -262,7 +263,7 @@ test('admin API fails closed when Redis rate protection is unavailable', async (
   process.env.MOVIES_ADMIN_TOKEN = 'admin-token';
   try {
     const res = createApiResponse();
-    await handler({ method: 'POST', headers: { authorization: 'Bearer admin-token', 'x-forwarded-for': '198.51.100.30' }, body: { action: 'maintenance', enabled: false }, query: {} }, res);
+    await handler({ method: 'POST', headers: { cookie: `${ADMIN_SESSION_COOKIE}=${createAdminSession('admin-token')}`, host: 'reelbox.test', origin: 'https://reelbox.test', 'sec-fetch-site': 'same-origin', 'x-forwarded-for': '198.51.100.30' }, body: { action: 'maintenance', enabled: false }, query: {} }, res);
     assert.equal(res.statusCode, 503);
     assert.equal(res.headers['X-RateLimit-Status'], 'unavailable');
     assert.equal(res.headers['Retry-After'], '30');

@@ -2,6 +2,10 @@ import { neon } from '@neondatabase/serverless';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { groupCatalogRowsIntoShelves } from '../src/services/catalogShelves.js';
 import { normalizeMovieLinks } from '../src/services/movieLinks.js';
+import {
+  createAdminSession, verifyAdminSession, readAdminSessionCookie,
+  adminSessionSetCookie, adminSessionClearCookie,
+} from '../src/server/adminSessionAuth.js';
 import { categoryCacheScope, createCachedLoader, mutationCacheScopes, movieCacheScope, normalizeCategory, resolveCacheScope } from '../src/services/catalogCache.js';
 export { mutationCacheScopes, resolveCacheScope } from '../src/services/catalogCache.js';
 
@@ -30,7 +34,21 @@ const safeEqual = (a, b) => {
   const right = Buffer.from(String(b || ''));
   return left.length > 0 && left.length === right.length && timingSafeEqual(left, right);
 };
-const isAdmin = req => safeEqual((req.headers.authorization || '').replace(/^Bearer\s+/i, ''), process.env.MOVIES_ADMIN_TOKEN);
+export { safeEqual };
+export const isAdmin = req => {
+  const cookieHeader = String(req.headers.cookie || '');
+  const cookie = cookieHeader.split(';').map(part => part.trim()).find(part => part.startsWith('__Host-reelbox_admin='));
+  if (!cookie) return false;
+  return verifyAdminSession(cookie.slice('__Host-reelbox_admin='.length));
+};
+const isSameOrigin = req => {
+  const origin = req.headers.origin;
+  const host = req.headers.host;
+  const fetchSite = String(req.headers['sec-fetch-site'] || '').toLowerCase();
+  let originUrl;
+  try { originUrl = origin ? new URL(origin) : null; } catch { return false; }
+  return fetchSite !== 'cross-site' && originUrl?.protocol === 'https:' && !!host && originUrl.host === host;
+};
 const ADMIN_RATE_WINDOW_SECONDS = 60;
 const ADMIN_AUTH_FAILURE_LIMIT = 10;
 const ADMIN_AUTHENTICATED_LIMIT = 60;
@@ -40,7 +58,7 @@ function clientIp(req) {
   const address = forwarded || String(req.headers['x-real-ip'] || '').trim() || 'unknown';
   return createHash('sha256').update(address).digest('hex');
 }
-async function enforceAdminRateLimit(req, authenticated) {
+export async function enforceAdminRateLimit(req, authenticated) {
   if (!redisReady()) return { status: 503, retryAfter: 30, error: 'Admin protection is temporarily unavailable.' };
   const limit = authenticated ? ADMIN_AUTHENTICATED_LIMIT : ADMIN_AUTH_FAILURE_LIMIT;
   const environment = String(process.env.VERCEL_ENV || 'unknown').replace(/[^a-z0-9_-]/gi, '_');
@@ -290,6 +308,37 @@ async function importArchiveMovies(body, sql, res) {
 
 export default async function handler(req, res) {
   const method = req.method || 'GET';
+  // Keep admin session endpoints inside this existing function so the Hobby
+  // deployment stays within Vercel's serverless-function count limit.
+  if (method === 'GET' && req.query?.adminSession === '1') {
+    const authenticated = verifyAdminSession(readAdminSessionCookie(req.headers.cookie));
+    return json(res, 200, { authenticated }, { 'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0', 'Pragma': 'no-cache' });
+  }
+  if (method === 'DELETE' && req.query?.adminSession === '1') {
+    if (!isSameOrigin(req)) return json(res, 403, { error: 'Same-origin request required.' });
+    return json(res, 200, { authenticated: false }, { 'Set-Cookie': adminSessionClearCookie(), 'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0' });
+  }
+  if (method === 'POST') {
+    let postBody;
+    try { postBody = await readBody(req); }
+    catch { return json(res, 400, { error: 'Invalid request body.' }); }
+    req.body = postBody;
+    if (postBody.action === 'admin-session-login') {
+      if (!isSameOrigin(req)) return json(res, 403, { error: 'Same-origin request required.' });
+      const password = typeof postBody.password === 'string' ? postBody.password : '';
+      const authenticated = safeEqual(password, process.env.MOVIES_ADMIN_TOKEN);
+      const limited = await enforceAdminRateLimit(req, authenticated);
+      if (limited) return json(res, limited.status, { error: limited.error }, { 'Retry-After': String(limited.retryAfter) });
+      if (!authenticated) return json(res, 401, { error: 'Incorrect password. Access denied.' });
+      try {
+        const session = createAdminSession();
+        return json(res, 200, { authenticated: true, expiresIn: 8 * 60 * 60 }, { 'Set-Cookie': adminSessionSetCookie(session), 'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0' });
+      } catch (error) {
+        console.error('admin-session-create-failed', error.message);
+        return json(res, 503, { error: 'Admin session service is unavailable.' });
+      }
+    }
+  }
   if (!['GET', 'POST', 'PUT', 'DELETE'].includes(method)) {
     res.setHeader('Allow', 'GET, POST, PUT, DELETE');
     return json(res, 405, { error: 'Method not allowed' });
@@ -303,6 +352,9 @@ export default async function handler(req, res) {
       ...(limited.status === 429 ? { 'X-RateLimit-Limit': String(authenticated ? ADMIN_AUTHENTICATED_LIMIT : ADMIN_AUTH_FAILURE_LIMIT), 'X-RateLimit-Status': 'limited' } : { 'X-RateLimit-Status': 'unavailable' })
     });
     if (!authenticated) return json(res, 401, { error: 'Admin authorization required' });
+    if (method !== 'GET' && !isSameOrigin(req)) {
+      return json(res, 403, { error: 'Cross-origin admin request blocked.' });
+    }
   }
 
   // Maintenance status is deliberately uncached and stored in Redis so the admin
