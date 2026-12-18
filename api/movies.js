@@ -43,7 +43,8 @@ function clientIp(req) {
 async function enforceAdminRateLimit(req, authenticated) {
   if (!redisReady()) return { status: 503, retryAfter: 30, error: 'Admin protection is temporarily unavailable.' };
   const limit = authenticated ? ADMIN_AUTHENTICATED_LIMIT : ADMIN_AUTH_FAILURE_LIMIT;
-  const key = `reelbox:security:admin:${authenticated ? 'auth' : 'fail'}:${clientIp(req)}`;
+  const environment = String(process.env.VERCEL_ENV || 'unknown').replace(/[^a-z0-9_-]/gi, '_');
+  const key = `reelbox:security:admin:${environment}:${authenticated ? 'auth' : 'fail'}:${clientIp(req)}`;
   try {
     const [, count] = await redisPipeline([
       ['SET', key, '0', 'EX', String(ADMIN_RATE_WINDOW_SECONDS), 'NX'],
