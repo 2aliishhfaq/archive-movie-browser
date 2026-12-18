@@ -74,7 +74,7 @@ function AdminPanel() {
 
   useEffect(() => {
     let active = true;
-    fetch('/api/admin/session', { credentials: 'same-origin', cache: 'no-store' })
+    fetch('/api/movies?adminSession=1', { credentials: 'same-origin', cache: 'no-store' })
       .then(response => response.json())
       .then(data => {
         if (!active || data.authenticated !== true) return;
@@ -91,11 +91,11 @@ function AdminPanel() {
     setError('');
     setAuthBusy(true);
     try {
-      const response = await fetch('/api/admin/session', {
+      const response = await fetch('/api/movies', {
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ password: token.trim() }),
+        body: JSON.stringify({ action: 'admin-session-login', password: token.trim() }),
       });
       const data = await response.json();
       if (!response.ok || data.authenticated !== true) throw new Error(data.error || 'Incorrect password. Access denied.');
@@ -218,7 +218,7 @@ function AdminPanel() {
 
   async function clearToken() {
     try {
-      const response = await fetch('/api/admin/session', { method: 'DELETE', credentials: 'same-origin' });
+      const response = await fetch('/api/movies?adminSession=1', { method: 'DELETE', credentials: 'same-origin' });
       if (!response.ok) throw new Error('Server could not end the admin session. Please retry.');
     } catch (err) {
       setError(err.message || 'Could not end the admin session. Please retry.');
