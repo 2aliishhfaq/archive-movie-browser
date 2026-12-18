@@ -1100,35 +1100,45 @@ function MovieBrowser() {
 const AdminPanel = lazy(() => import('./AdminPanel.jsx'));
 
 function PublicMaintenanceGate() {
-  const [status, setStatus] = useState({ loading: true, enabled: false, message: '' });
+  // Maintenance is opt-in: the normal catalogue remains the default UI.
+  // Only an explicit server response { enabled: true } replaces it.
+  const [status, setStatus] = useState({ enabled: false, message: '' });
 
   useEffect(() => {
     let active = true;
+    let inFlight = false;
     const check = async () => {
+      if (inFlight) return;
+      inFlight = true;
       try {
-        const response = await fetch('/api/movies?maintenance=1&_=' + Date.now(), { cache: 'no-store', headers: { 'Cache-Control': 'no-cache' } });
+        const response = await fetch('/api/movies?maintenance=1&_=' + Date.now(), {
+          cache: 'no-store',
+          headers: { Accept: 'application/json', 'Cache-Control': 'no-cache' },
+        });
         if (!response.ok) throw new Error('Maintenance status unavailable');
         const data = await response.json();
-        if (active) {
-          setStatus({ loading: false, enabled: data.enabled === true, message: data.message || '' });
-          revealAppShell();
+        if (active && typeof data.enabled === 'boolean') {
+          setStatus({ enabled: data.enabled, message: data.message || '' });
         }
       } catch {
-        // Fail closed: never expose the public catalogue if the lock state cannot be verified.
-        if (active) {
-          setStatus({ loading: false, enabled: true, message: 'ReelBox is temporarily unavailable. Please try again shortly.' });
-          revealAppShell();
-        }
+        // A status-check/network error is not an admin activation. Do not show
+        // the maintenance page unless the API explicitly confirms enabled=true.
+      } finally {
+        inFlight = false;
+        if (active) revealAppShell();
       }
     };
     check();
     const interval = window.setInterval(check, 30_000);
     const onFocus = () => check();
     window.addEventListener('focus', onFocus);
-    return () => { active = false; window.clearInterval(interval); window.removeEventListener('focus', onFocus); };
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+      window.removeEventListener('focus', onFocus);
+    };
   }, []);
 
-  if (status.loading) return <main className="maintenance-screen" aria-busy="true"><div className="maintenance-card"><span className="maintenance-mark">R</span><p className="eyebrow">REELBOX</p><h1>Checking site status…</h1><p>Please wait a moment.</p></div></main>;
   if (status.enabled) return <main className="maintenance-screen"><div className="maintenance-card"><span className="maintenance-mark">R</span><p className="eyebrow">REELBOX · TEMPORARILY OFFLINE</p><h1>We’ll be right back.</h1><p>{status.message}</p><span className="maintenance-status">Maintenance in progress</span><a href="/admin">Administrator access</a></div></main>;
   return <MovieBrowser />;
 }
