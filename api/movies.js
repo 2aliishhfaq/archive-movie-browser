@@ -2,6 +2,7 @@ import { neon } from '@neondatabase/serverless';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { groupCatalogRowsIntoShelves } from '../src/services/catalogShelves.js';
 import { normalizeMovieLinks } from '../src/services/movieLinks.js';
+import { verifyAdminSession } from './admin/session-auth.js';
 import { categoryCacheScope, createCachedLoader, mutationCacheScopes, movieCacheScope, normalizeCategory, resolveCacheScope } from '../src/services/catalogCache.js';
 export { mutationCacheScopes, resolveCacheScope } from '../src/services/catalogCache.js';
 
@@ -30,7 +31,13 @@ const safeEqual = (a, b) => {
   const right = Buffer.from(String(b || ''));
   return left.length > 0 && left.length === right.length && timingSafeEqual(left, right);
 };
-const isAdmin = req => safeEqual((req.headers.authorization || '').replace(/^Bearer\s+/i, ''), process.env.MOVIES_ADMIN_TOKEN);
+export { safeEqual };
+export const isAdmin = req => {
+  const cookieHeader = String(req.headers.cookie || '');
+  const cookie = cookieHeader.split(';').map(part => part.trim()).find(part => part.startsWith('__Host-reelbox_admin='));
+  if (!cookie) return false;
+  return verifyAdminSession(cookie.slice('__Host-reelbox_admin='.length));
+};
 const ADMIN_RATE_WINDOW_SECONDS = 60;
 const ADMIN_AUTH_FAILURE_LIMIT = 10;
 const ADMIN_AUTHENTICATED_LIMIT = 60;
@@ -40,7 +47,7 @@ function clientIp(req) {
   const address = forwarded || String(req.headers['x-real-ip'] || '').trim() || 'unknown';
   return createHash('sha256').update(address).digest('hex');
 }
-async function enforceAdminRateLimit(req, authenticated) {
+export async function enforceAdminRateLimit(req, authenticated) {
   if (!redisReady()) return { status: 503, retryAfter: 30, error: 'Admin protection is temporarily unavailable.' };
   const limit = authenticated ? ADMIN_AUTHENTICATED_LIMIT : ADMIN_AUTH_FAILURE_LIMIT;
   const environment = String(process.env.VERCEL_ENV || 'unknown').replace(/[^a-z0-9_-]/gi, '_');
@@ -303,6 +310,16 @@ export default async function handler(req, res) {
       ...(limited.status === 429 ? { 'X-RateLimit-Limit': String(authenticated ? ADMIN_AUTHENTICATED_LIMIT : ADMIN_AUTH_FAILURE_LIMIT), 'X-RateLimit-Status': 'limited' } : { 'X-RateLimit-Status': 'unavailable' })
     });
     if (!authenticated) return json(res, 401, { error: 'Admin authorization required' });
+    if (method !== 'GET') {
+      const origin = req.headers.origin;
+      const host = req.headers.host;
+      const fetchSite = String(req.headers['sec-fetch-site'] || '').toLowerCase();
+      let originHost = '';
+      try { originHost = origin ? new URL(origin).host : ''; } catch { /* Invalid Origin is rejected below. */ }
+      if (fetchSite === 'cross-site' || !originHost || !host || originHost !== host) {
+        return json(res, 403, { error: 'Cross-origin admin request blocked.' });
+      }
+    }
   }
 
   // Maintenance status is deliberately uncached and stored in Redis so the admin
