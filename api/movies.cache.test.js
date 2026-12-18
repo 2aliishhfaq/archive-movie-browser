@@ -272,3 +272,29 @@ test('admin API fails closed when Redis rate protection is unavailable', async (
     }
   }
 });
+
+
+test('preview and production admin rate limits are isolated', async () => {
+  const previous = { url: process.env.KV_REST_API_URL, token: process.env.KV_REST_API_TOKEN, admin: process.env.MOVIES_ADMIN_TOKEN, env: process.env.VERCEL_ENV, fetch: globalThis.fetch };
+  process.env.KV_REST_API_URL = 'https://redis.test';
+  process.env.KV_REST_API_TOKEN = 'redis-token';
+  process.env.MOVIES_ADMIN_TOKEN = 'admin-token';
+  globalThis.fetch = mockRedisFetch();
+  try {
+    process.env.VERCEL_ENV = 'preview';
+    for (let attempt = 0; attempt < 10; attempt += 1) {
+      const res = createApiResponse();
+      await handler({ method: 'POST', headers: { 'x-forwarded-for': '198.51.100.40' }, body: { action: 'maintenance', enabled: false }, query: {} }, res);
+      assert.equal(res.statusCode, 401);
+    }
+    process.env.VERCEL_ENV = 'production';
+    const production = createApiResponse();
+    await handler({ method: 'POST', headers: { 'x-forwarded-for': '198.51.100.40' }, body: { action: 'maintenance', enabled: false }, query: {} }, production);
+    assert.equal(production.statusCode, 401, 'preview attempts must not exhaust the production allowance');
+  } finally {
+    globalThis.fetch = previous.fetch;
+    for (const [key, value] of Object.entries({ KV_REST_API_URL: previous.url, KV_REST_API_TOKEN: previous.token, MOVIES_ADMIN_TOKEN: previous.admin, VERCEL_ENV: previous.env })) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+  }
+});
