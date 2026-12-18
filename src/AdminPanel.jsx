@@ -31,10 +31,9 @@ function AdminPanel() {
     return () => controller.abort();
   }, []);
 
-  async function loadMaintenance(authToken = token) {
-    if (!authToken.trim()) return;
+  async function loadMaintenance() {
     try {
-      const response = await fetch('/api/movies?maintenance=1&_=' + Date.now(), { cache: 'no-store', headers: { Authorization: 'Bearer ' + authToken.trim(), 'Cache-Control': 'no-cache' } });
+      const response = await fetch('/api/movies?maintenance=1&_=' + Date.now(), { cache: 'no-store', credentials: 'same-origin', headers: { 'Cache-Control': 'no-cache' } });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || 'Could not read maintenance status.');
       setMaintenance({ enabled: data.enabled === true, message: data.message || 'We are performing scheduled maintenance. Please check back soon.' });
@@ -52,7 +51,7 @@ function AdminPanel() {
     try {
       const response = await fetch('/api/movies', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token.trim() },
+        credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'maintenance', enabled, message: maintenance.message }),
       });
       const data = await response.json();
@@ -62,11 +61,10 @@ function AdminPanel() {
     finally { setMaintenanceBusy(false); }
   }
 
-  async function loadAdminMovies(authToken = token) {
-    if (!authToken.trim()) return;
+  async function loadAdminMovies() {
     setAdminLoading(true);
     try {
-      const response = await fetch('/api/movies?admin=1&limit=500&offset=0', { headers: { Authorization: 'Bearer ' + authToken.trim() } });
+      const response = await fetch('/api/movies?admin=1&limit=500&offset=0', { credentials: 'same-origin' });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || 'Could not load movie library.');
       setAdminMovies(data.movies || []);
@@ -75,17 +73,17 @@ function AdminPanel() {
   }
 
   useEffect(() => {
-    const saved = window.sessionStorage.getItem('archive-admin-token');
-    if (!saved) return;
-    fetch('/api/movies?admin=1&limit=1', { headers: { Authorization: 'Bearer ' + saved } })
-      .then(response => {
-        if (!response.ok) throw new Error('Admin session expired.');
-        setToken(saved);
+    let active = true;
+    fetch('/api/admin/session', { credentials: 'same-origin', cache: 'no-store' })
+      .then(response => response.json())
+      .then(data => {
+        if (!active || data.authenticated !== true) return;
         setAuthorized(true);
-        loadAdminMovies(saved);
-        loadMaintenance(saved);
+        loadAdminMovies();
+        loadMaintenance();
       })
-      .catch(() => window.sessionStorage.removeItem('archive-admin-token'));
+      .catch(() => {});
+    return () => { active = false; };
   }, []);
 
   async function unlockDashboard(event) {
@@ -93,12 +91,17 @@ function AdminPanel() {
     setError('');
     setAuthBusy(true);
     try {
-      const authToken = token.trim();
-      const response = await fetch('/api/movies?admin=1&limit=1', { headers: { Authorization: 'Bearer ' + authToken } });
-      if (!response.ok) throw new Error('Incorrect password. Access denied.');
-      window.sessionStorage.setItem('archive-admin-token', authToken);
+      const response = await fetch('/api/admin/session', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: token.trim() }),
+      });
+      const data = await response.json();
+      if (!response.ok || data.authenticated !== true) throw new Error(data.error || 'Incorrect password. Access denied.');
+      setToken('');
       setAuthorized(true);
-      await Promise.all([loadAdminMovies(authToken), loadMaintenance(authToken)]);
+      await Promise.all([loadAdminMovies(), loadMaintenance()]);
     } catch (err) { setError(err.message || 'Could not verify password.'); }
     finally { setAuthBusy(false); }
   }
@@ -106,7 +109,7 @@ function AdminPanel() {
   async function deleteMovie(id) {
     if (!window.confirm('Delete this movie from the public catalogue?')) return;
     try {
-      const response = await fetch('/api/movies', { method: 'DELETE', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token.trim() }, body: JSON.stringify({ id }) });
+      const response = await fetch('/api/movies', { method: 'DELETE', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }) });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || 'Delete failed.');
       announceMovieChange();
@@ -139,7 +142,7 @@ function AdminPanel() {
       };
       const response = await fetch('/api/movies', {
         method: editingId ? 'PUT' : 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token.trim() },
+        credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(editingId ? { ...moviePayload, id: editingId } : moviePayload),
       });
       const data = await response.json();
@@ -171,7 +174,7 @@ function AdminPanel() {
     try {
       const response = await fetch('/api/movies', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token.trim() },
+        credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'refresh-cache', cacheScopes: pendingCacheScopes }),
       });
       const data = await response.json();
@@ -197,7 +200,7 @@ function AdminPanel() {
     try {
       const response = await fetch('/api/movies', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token.trim() },
+        credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'import', query, category, limit }),
       });
       const data = await response.json();
@@ -213,8 +216,14 @@ function AdminPanel() {
     finally { setBusy(false); }
   }
 
-  function clearToken() {
-    window.sessionStorage.removeItem('archive-admin-token');
+  async function clearToken() {
+    try {
+      const response = await fetch('/api/admin/session', { method: 'DELETE', credentials: 'same-origin' });
+      if (!response.ok) throw new Error('Server could not end the admin session. Please retry.');
+    } catch (err) {
+      setError(err.message || 'Could not end the admin session. Please retry.');
+      return;
+    }
     setToken('');
     setAuthorized(false);
     setAdminMovies([]);
@@ -296,7 +305,7 @@ function AdminPanel() {
           {availableCategories.map(item => <option key={item} value={item} />)}
         </datalist>
         <p className="admin-security">Choose an existing category or type a new one. New categories appear in the public category bar after saving a movie.</p>
-        <p className="admin-security">Dashboard access is verified by the server. This session is stored only in the current browser tab.</p>
+        <p className="admin-security">Admin access uses an HttpOnly, Secure session cookie. The password is not stored in browser storage and the session expires automatically.</p>
         <button className="admin-clear" type="button" onClick={clearToken}>LOCK ADMIN DASHBOARD</button>
       </section>
     </>}
