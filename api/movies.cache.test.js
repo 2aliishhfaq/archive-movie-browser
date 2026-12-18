@@ -105,7 +105,11 @@ test('admin cache retry reports a pending refresh instead of hiding Redis failur
   delete process.env.DATABASE_URL;
   process.env.MOVIES_ADMIN_TOKEN = 'admin-token';
   let attempts = 0;
-  globalThis.fetch = async () => { attempts += 1; return new Response('Redis unavailable', { status: 503 }); };
+  globalThis.fetch = async () => {
+    attempts += 1;
+    if (attempts === 1) return Response.json([{ result: 'OK' }, { result: 1 }]); // limiter succeeds
+    return new Response('Redis unavailable', { status: 503 });
+  };
   const response = {
     statusCode: 0,
     headers: {},
@@ -122,7 +126,7 @@ test('admin cache retry reports a pending refresh instead of hiding Redis failur
     const body = JSON.parse(response.body);
     assert.equal(response.statusCode, 200);
     assert.equal(body.cacheInvalidated, false);
-    assert.equal(attempts, 3);
+    assert.equal(attempts, 4);
   } finally {
     globalThis.fetch = previous.fetch;
     for (const [key, value] of Object.entries({ KV_REST_API_URL: previous.url, KV_REST_API_TOKEN: previous.token, DATABASE_URL: previous.db, MOVIES_ADMIN_TOKEN: previous.admin })) {
@@ -164,4 +168,107 @@ test('rejects a malformed episode URL in an otherwise valid movie payload', () =
     ],
   });
   assert.match(result, /valid HTTPS Internet Archive URL/);
+});
+
+
+function createApiResponse() {
+  return {
+    statusCode: 0,
+    headers: {},
+    setHeader(name, value) { this.headers[name] = value; },
+    end(body) { this.body = body; },
+  };
+}
+
+function mockRedisFetch() {
+  const store = new Map();
+  return async (url, options) => {
+    assert.equal(String(url), 'https://redis.test/pipeline');
+    const commands = JSON.parse(options.body);
+    const entries = commands.map(([command, key, value, ...args]) => {
+      if (command === 'SET') {
+        if (args.includes('NX') && store.has(key)) return { result: null };
+        store.set(key, value);
+        return { result: 'OK' };
+      }
+      if (command === 'INCR') {
+        const next = Number(store.get(key) || 0) + 1;
+        store.set(key, String(next));
+        return { result: next };
+      }
+      if (command === 'GET') return { result: store.get(key) || null };
+      return { result: 'OK' };
+    });
+    return Response.json(entries);
+  };
+}
+
+test('admin API throttles failed authorization attempts at 10 per IP per minute', async () => {
+  const previous = { url: process.env.KV_REST_API_URL, token: process.env.KV_REST_API_TOKEN, admin: process.env.MOVIES_ADMIN_TOKEN, fetch: globalThis.fetch };
+  process.env.KV_REST_API_URL = 'https://redis.test';
+  process.env.KV_REST_API_TOKEN = 'redis-token';
+  process.env.MOVIES_ADMIN_TOKEN = 'admin-token';
+  globalThis.fetch = mockRedisFetch();
+  try {
+    for (let attempt = 1; attempt <= 10; attempt += 1) {
+      const res = createApiResponse();
+      await handler({ method: 'POST', headers: { 'x-forwarded-for': '198.51.100.10' }, body: { action: 'maintenance', enabled: false }, query: {} }, res);
+      assert.equal(res.statusCode, 401);
+    }
+    const blocked = createApiResponse();
+    await handler({ method: 'POST', headers: { 'x-forwarded-for': '198.51.100.10' }, body: { action: 'maintenance', enabled: false }, query: {} }, blocked);
+    assert.equal(blocked.statusCode, 429);
+    assert.equal(blocked.headers['Retry-After'], '60');
+    assert.equal(blocked.headers['X-RateLimit-Limit'], '10');
+    const otherIp = createApiResponse();
+    await handler({ method: 'POST', headers: { 'x-forwarded-for': '198.51.100.11' }, body: { action: 'maintenance', enabled: false }, query: {} }, otherIp);
+    assert.equal(otherIp.statusCode, 401);
+  } finally {
+    globalThis.fetch = previous.fetch;
+    for (const [key, value] of Object.entries({ KV_REST_API_URL: previous.url, KV_REST_API_TOKEN: previous.token, MOVIES_ADMIN_TOKEN: previous.admin })) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+  }
+});
+
+test('authenticated admin actions have a separate 60 request per minute allowance', async () => {
+  const previous = { url: process.env.KV_REST_API_URL, token: process.env.KV_REST_API_TOKEN, admin: process.env.MOVIES_ADMIN_TOKEN, fetch: globalThis.fetch };
+  process.env.KV_REST_API_URL = 'https://redis.test';
+  process.env.KV_REST_API_TOKEN = 'redis-token';
+  process.env.MOVIES_ADMIN_TOKEN = 'admin-token';
+  globalThis.fetch = mockRedisFetch();
+  try {
+    for (let attempt = 1; attempt <= 60; attempt += 1) {
+      const res = createApiResponse();
+      await handler({ method: 'POST', headers: { authorization: 'Bearer admin-token', 'x-forwarded-for': '198.51.100.20' }, body: { action: 'maintenance', enabled: false }, query: {} }, res);
+      assert.equal(res.statusCode, 200);
+    }
+    const blocked = createApiResponse();
+    await handler({ method: 'POST', headers: { authorization: 'Bearer admin-token', 'x-forwarded-for': '198.51.100.20' }, body: { action: 'maintenance', enabled: false }, query: {} }, blocked);
+    assert.equal(blocked.statusCode, 429);
+    assert.equal(blocked.headers['X-RateLimit-Limit'], '60');
+  } finally {
+    globalThis.fetch = previous.fetch;
+    for (const [key, value] of Object.entries({ KV_REST_API_URL: previous.url, KV_REST_API_TOKEN: previous.token, MOVIES_ADMIN_TOKEN: previous.admin })) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+  }
+});
+
+test('admin API fails closed when Redis rate protection is unavailable', async () => {
+  const previous = { url: process.env.KV_REST_API_URL, token: process.env.KV_REST_API_TOKEN, admin: process.env.MOVIES_ADMIN_TOKEN };
+  delete process.env.KV_REST_API_URL;
+  delete process.env.KV_REST_API_TOKEN;
+  process.env.MOVIES_ADMIN_TOKEN = 'admin-token';
+  try {
+    const res = createApiResponse();
+    await handler({ method: 'POST', headers: { authorization: 'Bearer admin-token', 'x-forwarded-for': '198.51.100.30' }, body: { action: 'maintenance', enabled: false }, query: {} }, res);
+    assert.equal(res.statusCode, 503);
+    assert.equal(res.headers['X-RateLimit-Status'], 'unavailable');
+    assert.equal(res.headers['Retry-After'], '30');
+  } finally {
+    for (const [key, value] of Object.entries({ KV_REST_API_URL: previous.url, KV_REST_API_TOKEN: previous.token, MOVIES_ADMIN_TOKEN: previous.admin })) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+  }
 });
