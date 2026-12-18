@@ -1,5 +1,5 @@
 import { neon } from '@neondatabase/serverless';
-import { timingSafeEqual } from 'node:crypto';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { groupCatalogRowsIntoShelves } from '../src/services/catalogShelves.js';
 import { normalizeMovieLinks } from '../src/services/movieLinks.js';
 import { categoryCacheScope, createCachedLoader, mutationCacheScopes, movieCacheScope, normalizeCategory, resolveCacheScope } from '../src/services/catalogCache.js';
@@ -31,6 +31,31 @@ const safeEqual = (a, b) => {
   return left.length > 0 && left.length === right.length && timingSafeEqual(left, right);
 };
 const isAdmin = req => safeEqual((req.headers.authorization || '').replace(/^Bearer\s+/i, ''), process.env.MOVIES_ADMIN_TOKEN);
+const ADMIN_RATE_WINDOW_SECONDS = 60;
+const ADMIN_AUTH_FAILURE_LIMIT = 10;
+const ADMIN_AUTHENTICATED_LIMIT = 60;
+function clientIp(req) {
+  // Vercel supplies the forwarded client address at the edge. Hash it before storage.
+  const forwarded = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+  const address = forwarded || String(req.headers['x-real-ip'] || '').trim() || 'unknown';
+  return createHash('sha256').update(address).digest('hex');
+}
+async function enforceAdminRateLimit(req, authenticated) {
+  if (!redisReady()) return { status: 503, retryAfter: 30, error: 'Admin protection is temporarily unavailable.' };
+  const limit = authenticated ? ADMIN_AUTHENTICATED_LIMIT : ADMIN_AUTH_FAILURE_LIMIT;
+  const key = `reelbox:security:admin:${authenticated ? 'auth' : 'fail'}:${clientIp(req)}`;
+  try {
+    const [, count] = await redisPipeline([
+      ['SET', key, '0', 'EX', String(ADMIN_RATE_WINDOW_SECONDS), 'NX'],
+      ['INCR', key],
+    ]);
+    if (Number(count) > limit) return { status: 429, retryAfter: ADMIN_RATE_WINDOW_SECONDS, error: 'Too many admin requests. Please wait before trying again.' };
+    return null;
+  } catch (error) {
+    console.error('admin-rate-limit-unavailable', error.message);
+    return { status: 503, retryAfter: 30, error: 'Admin protection is temporarily unavailable.' };
+  }
+}
 const redisConfig = () => ({
   url: process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL,
   token: process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN,
@@ -268,7 +293,16 @@ export default async function handler(req, res) {
     res.setHeader('Allow', 'GET, POST, PUT, DELETE');
     return json(res, 405, { error: 'Method not allowed' });
   }
-  if (method !== 'GET' && !isAdmin(req)) return json(res, 401, { error: 'Admin authorization required' });
+  const adminIntent = method !== 'GET' || req.query?.admin === '1';
+  if (adminIntent) {
+    const authenticated = isAdmin(req);
+    const limited = await enforceAdminRateLimit(req, authenticated);
+    if (limited) return json(res, limited.status, { error: limited.error }, {
+      'Retry-After': String(limited.retryAfter),
+      ...(limited.status === 429 ? { 'X-RateLimit-Limit': String(authenticated ? ADMIN_AUTHENTICATED_LIMIT : ADMIN_AUTH_FAILURE_LIMIT), 'X-RateLimit-Status': 'limited' } : { 'X-RateLimit-Status': 'unavailable' })
+    });
+    if (!authenticated) return json(res, 401, { error: 'Admin authorization required' });
+  }
 
   // Maintenance status is deliberately uncached and stored in Redis so the admin
   // switch takes effect across serverless instances without a redeploy.
