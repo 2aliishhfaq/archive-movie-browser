@@ -1,9 +1,11 @@
 /*
-  Content-Security-Policy: default-src 'self'; script-src 'self' https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: https://archive.org https://*.archive.org; connect-src 'self' https://archive.org; media-src 'self' https://archive.org https://*.archive.org; frame-src https://archive.org https://challenges.cloudflare.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'
+  Content-Security-Policy: default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self' 'sha256-Sc8DQmSXMBoNnBvAz3/Hgej+zcx7AuILlKHWBQckxx8=' https://cdn.jsdelivr.net https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data: https:; connect-src 'self' https://archive.org https://*.archive.org https://archive-movie-proxy.2aliishhfaq.workers.dev https://challenges.cloudflare.com; media-src 'self' blob: https://archive.org https://*.archive.org https://archive-movie-proxy.2aliishhfaq.workers.dev; frame-src https://archive.org https://*.archive.org https://challenges.cloudflare.com; worker-src 'self' blob:; manifest-src 'self'; upgrade-insecure-requests
+  Strict-Transport-Security: max-age=63072000; includeSubDomains; preload
   X-Content-Type-Options: nosniff
   X-Frame-Options: DENY
   Referrer-Policy: strict-origin-when-cross-origin
   Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), fullscreen=(self "https://archive.org"), autoplay=(self "https://archive.org")
+  X-Permitted-Cross-Domain-Policies: none
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
 /poster-index.json
