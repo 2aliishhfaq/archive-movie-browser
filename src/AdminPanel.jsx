@@ -73,6 +73,8 @@ function AdminPanel() {
   }
 
   useEffect(() => {
+    // Remove the old JavaScript-readable admin secret left by previous app versions.
+    try { window.sessionStorage.removeItem('archive-admin-token'); } catch { /* Storage may be unavailable. */ }
     let active = true;
     fetch('/api/movies?adminSession=1', { credentials: 'same-origin', cache: 'no-store' })
       .then(response => response.json())
@@ -217,6 +219,7 @@ function AdminPanel() {
   }
 
   async function clearToken() {
+    try { window.sessionStorage.removeItem('archive-admin-token'); } catch { /* Storage may be unavailable. */ }
     try {
       const response = await fetch('/api/movies?adminSession=1', { method: 'DELETE', credentials: 'same-origin' });
       if (!response.ok) throw new Error('Server could not end the admin session. Please retry.');
