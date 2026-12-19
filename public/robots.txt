@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://www.orphanedfilms.com/sitemap.xml
+Sitemap: https://reelboxe.vercel.app/sitemap.xml
