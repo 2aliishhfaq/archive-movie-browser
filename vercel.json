@@ -1,6 +1,38 @@
 {
   "rewrites": [
     {
+      "source": "/api/tv/playlist.m3u",
+      "destination": "/api/tv?format=m3u"
+    },
+    {
+      "source": "/api/tv/guide.xml",
+      "destination": "/api/tv?format=xml"
+    },
+    {
+      "source": "/api/tv/channels.m3u",
+      "destination": "/api/tv?format=channels"
+    },
+    {
+      "source": "/api/tv/films.m3u",
+      "destination": "/api/tv?format=films"
+    },
+    {
+      "source": "/api/tv/library.zip",
+      "destination": "/api/tv?format=library"
+    },
+    {
+      "source": "/api/tv/live/:channel",
+      "destination": "/api/tv?live=:channel"
+    },
+    {
+      "source": "/api/tv/film/:film",
+      "destination": "/api/tv?film=:film"
+    },
+    {
+      "source": "/sitemap.xml",
+      "destination": "/api/sitemap"
+    },
+    {
       "source": "/admin",
       "destination": "/index.html"
     },
