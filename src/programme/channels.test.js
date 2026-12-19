@@ -28,7 +28,7 @@ test('IPTV apps get one entry per channel, matched to the guide, each leading to
   const entries = m3u.split('\n').filter(line => line.startsWith('#EXTINF'));
   assert.equal(entries.length, data.channels.length, 'one entry per channel, not per film');
   assert.equal(new Set(entries.map(e => e.match(/tvg-id="([^"]+)"/)[1])).size, entries.length);
-  assert.match(m3u, /\nhttps:\/\/www\.orphanedfilms\.com\/api\/tv\/live\/kung-fu-theater\n/);
+  assert.match(m3u, /\nhttps:\/\/reelboxe\.vercel\.app\/api\/tv\/live\/kung-fu-theater\n/);
   const guideIds = [...toXMLTV(data).matchAll(/<channel id="([^"]+)"/g)].map(m => m[1]);
   assert.deepEqual(entries.map(e => e.match(/tvg-id="([^"]+)"/)[1]), guideIds, 'the same ids, in the same order, as the guide');
   const first = data.channels[0];
@@ -37,7 +37,7 @@ test('IPTV apps get one entry per channel, matched to the guide, each leading to
   assert.ok(streams.length > 1 && streams.length <= 4, 'then the next ones, in case a file has gone');
   assert.ok(streams.every(u => /^https:\/\/archive\.org\/download\//.test(u)));
   assert.deepEqual(liveStreams(data, 'no-such-channel'), []);
-  assert.match(m3u.split('\n')[0], /^#EXTM3U x-tvg-url="https:\/\/www\.orphanedfilms\.com\/api\/tv\/guide\.xml"/, 'apps find the guide in the header');
+  assert.match(m3u.split('\n')[0], /^#EXTM3U x-tvg-url="https:\/\/reelboxe\.vercel\.app\/api\/tv\/guide\.xml"/, 'apps find the guide in the header');
   assert.match(toChannelsM3U(data, 'http://localhost:5183'), /\nhttp:\/\/localhost:5183\/api\/tv\/live\/kung-fu-theater\n/, 'addresses follow the site serving them');
   // Every programme: a title, then a description, then its genres, in the DTD's order
   const guide = toXMLTV(schedule({ now, hours: 72 }));
