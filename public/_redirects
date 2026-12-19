@@ -1,8 +1,6 @@
 /mcp.html /mcp 301
 /stats.html /stats 301
 /admin /index.html 200
-/admin/ /index.html 200
-
-/admin/* /index.html 200
+/admin/* / 200
 # Cloudflare Pages SPA fallback
-# Pages production redeploy after path trigger correction
+# Remove invalid /index.html rewrite loops
