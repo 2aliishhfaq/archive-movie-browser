@@ -253,3 +253,11 @@ async function passkeyRoute(request, parts, { db, webauthn, now, netSalt }) {
   if (method === 'DELETE' && parts.length === 2 && isPasskeyId(parts[1])) return empty(await removePasskey(db, me.id, parts[1]) ? 204 : 404);
   return empty(404);
 }
+
+// This module also supplies the Cloudflare Worker handler above. On the Vercel
+// ReelBox deployment, the D1-backed community API is not configured; fail clearly
+// instead of letting Vercel report an unhandled-function 500.
+export default function handler(req, res) {
+  res.setHeader('Cache-Control', 'no-store');
+  return res.status(501).json({ error: 'Community and passkey endpoints are not enabled on this ReelBox deployment.' });
+}
