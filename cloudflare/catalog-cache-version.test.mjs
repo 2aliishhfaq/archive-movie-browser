@@ -79,7 +79,6 @@ test('catalogue version pointer uses distinct 15-second fresh and one-year stale
       return Response.json({ version: '42', cacheable: true });
     };
     const ctx = { waitUntil(promise) { waits.push(promise); } };
-  const env = { CATALOG_LIMITER: { async limit() { return { success: true }; } } };
     assert.equal(await resolveCachedCatalogVersion('https://worker.test/catalog', cache, ctx), '42');
     await Promise.all(waits);
     assert.equal(originCalls, 1);
@@ -151,6 +150,7 @@ test('a failed origin refresh keeps the previous good catalogue visible until th
     return Response.json({ movies: [{ id: version, movie_name: 'Snapshot ' + version, movie_link: 'https://archive.org/details/test' }], total: 1 });
   };
   const ctx = { waitUntil(promise) { waits.push(promise); } };
+  const env = { CATALOG_LIMITER: { async limit() { return { success: true }; } } };
   const requestUrl = 'https://worker.test/catalog?category=Action&limit=24';
   try {
     const first = await (await import('./archive-movie-proxy.js')).default.fetch(new Request(requestUrl), env, ctx);
