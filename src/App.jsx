@@ -576,9 +576,6 @@ function MoviePlayerModal({
   const selectedVideoLink = videoLinks[selectedEpisodeIndex]?.url || selected?.movie_link || '';
   const archivePlayerUrl = getArchiveEmbedUrl(selectedVideoLink);
   const downloadUrl = getDownloadUrl(selectedVideoLink, selected?.movie_name, selected?.direct_archive);
-  const downloadTarget = typeof downloadUrl === 'string' && downloadUrl.startsWith('https://archive-movie-proxy.2aliishhfaq.workers.dev/')
-    ? 'reelbox-download-target'
-    : undefined;
   const sources = Array.isArray(playback?.sources) ? playback.sources : [];
   const activeVideoSource = sources[playback?.index] || null;
   const seasons = Array.isArray(archiveMedia?.seasons) ? archiveMedia.seasons : [];
