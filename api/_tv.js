@@ -185,7 +185,7 @@ export function toM3U({ channels }) {
 // edge, so it must never carry an address a request made up): the request's host only when it is
 // ours (the domain, this project's workers.dev address, a local copy); otherwise SITE_URL (a fork sets
 // it) or the site's own address.
-const TRUSTED_HOST = /^((www\.)?orphanedfilms\.com|orphanedfilms\.[a-z0-9-]+\.workers\.dev|(localhost|127\.0\.0\.1|192\.168\.\d{1,3}\.\d{1,3})(:\d{2,5})?)$/;
+const TRUSTED_HOST = /^((www\.)?orphanedfilms\.com|reelboxe\.vercel\.app|orphanedfilms\.[a-z0-9-]+\.workers\.dev|(localhost|127\.0\.0\.1|192\.168\.\d{1,3}\.\d{1,3})(:\d{2,5})?)$/;
 export function siteOf(host) {
   const h = String(host || '').toLowerCase();
   if (!TRUSTED_HOST.test(h)) return (process.env.SITE_URL || SITE).replace(/\/+$/, '');
