@@ -12,7 +12,7 @@ import { isTakenDown, isRecent, isForbidden, neverOnAir } from '../src/services/
 import { isFeature, betterUpload } from '../src/services/indexBrowse.js';
 import { DAYS, ranked, inOctober, isFinaleDay } from '../src/halloween/days.js';
 
-const SITE = 'https://www.orphanedfilms.com';
+const SITE = 'https://reelboxe.vercel.app';
 const TMDB_IMAGE = 'https://image.tmdb.org/t/p/w342';
 
 const index = posterIndex.films;
