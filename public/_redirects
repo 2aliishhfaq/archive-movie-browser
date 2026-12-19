@@ -2,3 +2,5 @@
 /stats.html /stats 301
 /admin /index.html 200
 /admin/ /index.html 200
+
+/admin/* /index.html 200
