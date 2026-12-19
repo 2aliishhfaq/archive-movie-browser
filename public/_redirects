@@ -5,3 +5,4 @@
 
 /admin/* /index.html 200
 # Cloudflare Pages SPA fallback
+# Pages production redeploy after path trigger correction
