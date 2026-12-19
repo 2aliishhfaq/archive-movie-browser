@@ -150,9 +150,10 @@ test('a failed origin refresh keeps the previous good catalogue visible until th
     return Response.json({ movies: [{ id: version, movie_name: 'Snapshot ' + version, movie_link: 'https://archive.org/details/test' }], total: 1 });
   };
   const ctx = { waitUntil(promise) { waits.push(promise); } };
+  const env = { CATALOG_LIMITER: { async limit() { return { success: true }; } } };
   const requestUrl = 'https://worker.test/catalog?category=Action&limit=24';
   try {
-    const first = await (await import('./archive-movie-proxy.js')).default.fetch(new Request(requestUrl), {}, ctx);
+    const first = await (await import('./archive-movie-proxy.js')).default.fetch(new Request(requestUrl), env, ctx);
     assert.equal(first.status, 200);
     assert.equal(first.headers.get('X-Cache'), 'EDGE-MISS');
     await Promise.all(waits.splice(0));
@@ -162,17 +163,17 @@ test('a failed origin refresh keeps the previous good catalogue visible until th
     cache.entries.delete(freshPointer.url); // simulate the 15-second pointer expiry
     version = '101';
     originFails = true;
-    const duringOutage = await (await import('./archive-movie-proxy.js')).default.fetch(new Request(requestUrl), {}, ctx);
+    const duringOutage = await (await import('./archive-movie-proxy.js')).default.fetch(new Request(requestUrl), env, ctx);
     assert.equal(duringOutage.status, 200);
     assert.equal(duringOutage.headers.get('X-Cache'), 'EDGE-LAST-GOOD');
     assert.equal((await duringOutage.json()).movies[0].id, '100');
 
     originFails = false;
-    const warmed = await (await import('./archive-movie-proxy.js')).default.fetch(new Request(requestUrl), {}, ctx);
+    const warmed = await (await import('./archive-movie-proxy.js')).default.fetch(new Request(requestUrl), env, ctx);
     assert.equal(warmed.headers.get('X-Cache'), 'EDGE-MISS');
     assert.equal((await warmed.json()).movies[0].id, '101');
     await Promise.all(waits.splice(0));
-    const hit = await (await import('./archive-movie-proxy.js')).default.fetch(new Request(requestUrl), {}, ctx);
+    const hit = await (await import('./archive-movie-proxy.js')).default.fetch(new Request(requestUrl), env, ctx);
     assert.equal(hit.headers.get('X-Cache'), 'EDGE-HIT');
     assert.equal((await hit.json()).movies[0].id, '101');
     assert.equal(originCalls, 3);

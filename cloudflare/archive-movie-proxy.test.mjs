@@ -64,7 +64,12 @@ function setup({ ignoreRange = false, failFirstBlock = false, failCachePutStart 
   const ctx = { waitUntil(promise) { cacheWrites.push(promise); } };
   async function request(range, method = 'GET') {
     const headers = range ? { Range: range } : {};
-    return worker.fetch(new Request(PROXY_URL, { method, headers }), {}, ctx);
+    const allow = { async limit() { return { success: true }; } };
+    return worker.fetch(new Request(PROXY_URL, { method, headers }), {
+      STREAM_LIMITER: allow,
+      HLS_LIMITER: allow,
+      CATALOG_LIMITER: allow
+    }, ctx);
   }
   async function flushCache() { await Promise.all(cacheWrites); }
   function restore() { globalThis.fetch = originalFetch; delete globalThis.caches; }

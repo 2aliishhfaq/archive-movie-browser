@@ -20,5 +20,6 @@ jobs:
       - run: npm ci # npm test installs the separately managed MCP dependencies via pretest
       - run: npm run lint
       - run: npm test
+      - run: npm run test:stream
       - run: npm test --prefix mcp
       - run: npm run build

@@ -6,6 +6,44 @@ const cors = {
 };
 const allowed = host => host === "archive.org" || host.endsWith(".archive.org");
 const jsonHeaders = { ...cors, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
+
+
+// Anonymous public routes are rate-limited by trusted client IP. Cloudflare's binding
+// is approximate and local to each edge location; it protects against bursts and abuse.
+const RATE_LIMITS = {
+  stream: { binding: "STREAM_LIMITER", limit: 300 },
+  hls: { binding: "HLS_LIMITER", limit: 600 },
+  catalog: { binding: "CATALOG_LIMITER", limit: 30 }
+};
+
+async function enforceRateLimit(request, env, scope) {
+  const config = RATE_LIMITS[scope];
+  const limiter = env?.[config.binding];
+  if (!limiter || typeof limiter.limit !== "function") {
+    return Response.json({ error: "Rate protection is temporarily unavailable" }, {
+      status: 503,
+      headers: { ...jsonHeaders, "Retry-After": "30", "X-RateLimit-Status": "unavailable" }
+    });
+  }
+  const ip = request.headers.get("CF-Connecting-IP") || "unknown";
+  const url = new URL(request.url);
+  const delta = scope === "catalog" && (url.searchParams.get("q") || "").trim() ? 5 : 1;
+  try {
+    const { success } = await limiter.limit({ key: ip, delta });
+    if (!success) {
+      return Response.json({ error: "Too many requests. Please wait before trying again." }, {
+        status: 429,
+        headers: { ...jsonHeaders, "Retry-After": "60", "X-RateLimit-Limit": String(config.limit), "X-RateLimit-Status": "limited" }
+      });
+    }
+    return null;
+  } catch {
+    return Response.json({ error: "Rate protection is temporarily unavailable" }, {
+      status: 503,
+      headers: { ...jsonHeaders, "Retry-After": "30", "X-RateLimit-Status": "unavailable" }
+    });
+  }
+}
 const CATALOG_ORIGIN = "https://reelboxe.vercel.app/api/movies";
 // A manual sync advances the catalogue version. Cache the tiny version pointer at the edge
 // for 15 seconds so routine catalogue requests do not hit Redis on every page view.
@@ -238,6 +276,38 @@ export async function resolveCachedCatalogVersion(requestUrl, cache, ctx) {
   return null;
 }
 
+// Collapse simultaneous catalogue cache misses into one Vercel request per Worker isolate.
+export function createCatalogOriginLoader(fetchImpl = (...args) => fetch(...args)) {
+  const inFlight = new Map();
+  return async function loadCatalogOrigin(originKey) {
+    let pending = inFlight.get(originKey);
+    if (!pending) {
+      pending = (async () => {
+        try {
+          const origin = await fetchImpl(originKey, {
+            headers: { Accept: "application/json", "Cache-Control": "no-cache", Pragma: "no-cache" },
+            signal: AbortSignal.timeout(7000)
+          });
+          if (!origin.ok) return null;
+          const body = await origin.text();
+          let parsed;
+          try { parsed = JSON.parse(body); } catch { parsed = null; }
+          if (!parsed || typeof parsed !== "object") return null;
+          return { body: JSON.stringify(parsed), originCache: origin.headers.get("X-Cache") };
+        } catch {
+          return null;
+        }
+      })();
+      inFlight.set(originKey, pending);
+      pending.finally(() => {
+        if (inFlight.get(originKey) === pending) inFlight.delete(originKey);
+      }).catch(() => {});
+    }
+    return pending;
+  };
+}
+const loadCatalogOrigin = createCatalogOriginLoader();
+
 async function handleCatalog(request, ctx) {
   if (request.method !== "GET") {
     return Response.json({ error: "Method not allowed" }, { status: 405, headers: { ...jsonHeaders, Allow: "GET, OPTIONS" } });
@@ -267,28 +337,17 @@ async function handleCatalog(request, ctx) {
 
   const originUrl = new URL(CATALOG_ORIGIN);
   originUrl.search = url.search;
-  try {
-    const origin = await fetch(originUrl.toString(), {
-      headers: { Accept: "application/json", "Cache-Control": "no-cache", Pragma: "no-cache" },
-      signal: AbortSignal.timeout(7000)
-    });
-    if (origin.ok) {
-      const body = await origin.text();
-      let parsed;
-      try { parsed = JSON.parse(body); } catch { parsed = null; }
-      if (parsed && typeof parsed === "object") {
-        const source = "database";
-        const response = cacheEnabled
-          ? await cacheCatalogResponse(cache, freshKey, staleKey, lastGoodKey, JSON.stringify(parsed), source, cacheTtl, ctx)
-          : withHeaders(new Response(JSON.stringify(parsed), { status: 200, headers: { ...cors, "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" } }), { "X-Cache": "BYPASS-NO-VERSION" });
-        const headers = new Headers(response.headers);
-        const originCache = origin.headers.get("X-Cache");
-        if (originCache) headers.set("X-Origin-Cache", originCache);
-        if (version) headers.set("X-Movies-Cache-Version", version);
-        return new Response(response.body, { status: response.status, headers });
-      }
-    }
-  } catch { /* Vercel/Neon/Redis quota, rate-limit, or network failure. */ }
+  const originResult = await loadCatalogOrigin(originUrl.toString());
+  if (originResult) {
+    const source = "database";
+    const response = cacheEnabled
+      ? await cacheCatalogResponse(cache, freshKey, staleKey, lastGoodKey, originResult.body, source, cacheTtl, ctx)
+      : withHeaders(new Response(originResult.body, { status: 200, headers: { ...cors, "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" } }), { "X-Cache": "BYPASS-NO-VERSION" });
+    const headers = new Headers(response.headers);
+    if (originResult.originCache) headers.set("X-Origin-Cache", originResult.originCache);
+    if (version) headers.set("X-Movies-Cache-Version", version);
+    return new Response(response.body, { status: response.status, headers });
+  }
 
   if (stale) return withHeaders(stale, { "X-Cache": "EDGE-STALE", "Warning": '110 - "Response is stale"', "Cache-Control": "no-store" });
 
@@ -397,9 +456,20 @@ function isAllowedArchiveUrl(value) {
 
 async function fetchArchiveResource(target, init = {}) {
   let current = target instanceof URL ? new URL(target.toString()) : new URL(target);
+  // Keep an immutable snapshot: Workers fetch implementations may mutate a Headers
+  // object while following/processing a redirect. Recreate headers for every hop so
+  // MP4 Range and conditional request headers reach the final Archive storage node.
+  const stableHeaders = new Headers(init.headers || {});
   for (let redirect = 0; redirect <= MAX_REDIRECTS; redirect += 1) {
     if (!isAllowedArchiveUrl(current)) throw new Error("Archive URL or redirect is not allowed");
-    const response = await fetch(current.toString(), { ...init, redirect: "manual" });
+    const requestHeaders = new Headers(stableHeaders);
+    if (stableHeaders.has("Range")) requestHeaders.set("Range", stableHeaders.get("Range"));
+    const response = await fetch(current.toString(), {
+      ...init,
+      headers: requestHeaders,
+      redirect: "manual",
+      cache: "no-store"
+    });
     if (![301, 302, 303, 307, 308].includes(response.status)) {
       return { response, finalUrl: current.toString() };
     }
@@ -937,9 +1007,27 @@ export default {
         rangeStreaming: true, fmp4RangeCache: true, rangeChunkBytes: FMP4_RANGE_CHUNK_BYTES, hlsProxy: true, secureArchiveAllowlist: true
       }, { headers: jsonHeaders });
     }
-    if (url.pathname === "/catalog") return handleCatalog(request, ctx);
-    if (url.pathname === "/hls") return handleHls(request, ctx);
-    if (url.pathname === "/stream" || url.pathname === "/") return handleStreamProxy(request, ctx);
+    if (url.pathname === "/catalog") {
+      if (request.method === "GET") {
+        const limited = await enforceRateLimit(request, env, "catalog");
+        if (limited) return limited;
+      }
+      return handleCatalog(request, ctx);
+    }
+    if (url.pathname === "/hls") {
+      if (["GET", "HEAD"].includes(request.method)) {
+        const limited = await enforceRateLimit(request, env, "hls");
+        if (limited) return limited;
+      }
+      return handleHls(request, ctx);
+    }
+    if (url.pathname === "/stream" || url.pathname === "/") {
+      if (["GET", "HEAD"].includes(request.method)) {
+        const limited = await enforceRateLimit(request, env, "stream");
+        if (limited) return limited;
+      }
+      return handleStreamProxy(request, ctx);
+    }
 
     return Response.json({ error: "Not found" }, { status: 404, headers: jsonHeaders });
   }

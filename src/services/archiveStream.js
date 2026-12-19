@@ -5,17 +5,19 @@ const ARCHIVE_HOST = host => host === 'archive.org' || host.endsWith('.archive.o
 const FMP4_EXTENSION = /\.(?:mp4|m4v|mpeg4)$/i;
 
 /**
- * Route public Internet Archive MP4 files through the range-aware edge proxy.
- * Keep non-Archive URLs untouched; the Worker intentionally only allows archive.org.
+ * Keep MP4 media traffic on Internet Archive's CDN.
+ *
+ * A browser issues many Range requests during playback and seeking. Sending every
+ * Range request through a Worker consumes a Worker invocation each time, even when
+ * the Worker serves bytes from its edge cache. Direct media URLs remove that
+ * per-segment Worker cost; the Worker remains available for catalogue/API work.
  */
 export function getArchiveStreamUrl(source) {
   try {
     const target = new URL(source);
     if (target.protocol !== 'https:' || !ARCHIVE_HOST(target.hostname.toLowerCase())) return source;
     if (!FMP4_EXTENSION.test(target.pathname)) return source;
-    const proxy = new URL('/stream', ARCHIVE_STREAM_PROXY);
-    proxy.searchParams.set('url', target.toString());
-    return proxy.toString();
+    return target.toString();
   } catch {
     return source;
   }

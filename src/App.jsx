@@ -29,7 +29,7 @@ function requestSignal(signal, timeoutMs) {
   return AbortSignal.any([signal, timeoutSignal]);
 }
 
-function getDownloadUrl(source, movieTitle, directArchive = false) {
+function getDownloadUrl(source) {
   if (typeof source !== 'string' || !source.trim()) return '';
   try {
     const url = new URL(source);
@@ -37,17 +37,10 @@ function getDownloadUrl(source, movieTitle, directArchive = false) {
     if (host === 'archive.org' || host.endsWith('.archive.org')) {
       const parts = url.pathname.split('/').filter(Boolean);
       if (parts[0] === 'download' && parts[1]) {
-        if (directArchive) {
-          url.searchParams.set('download', '1');
-          return url.toString();
-        }
-        const proxy = new URL('https://archive-movie-proxy.2aliishhfaq.workers.dev/');
-        proxy.searchParams.set('url', url.toString());
-        proxy.searchParams.set('download', '1');
-        proxy.searchParams.set('filename', movieTitle || 'Reelbox Movie');
-        return proxy.toString();
+        // Downloads go straight to Archive.org. Proxying a large file would spend
+        // Worker requests and bandwidth without improving the source download.
+        url.searchParams.set('download', '1');
       }
-      if (parts[0] === 'details' && parts[1]) return url.toString();
     }
     return url.toString();
   } catch { return typeof source === 'string' ? source : ''; }
@@ -389,7 +382,7 @@ async function fetchArchiveCatalog(searchParams, signal) {
       const identifier = String(doc.identifier || '').trim();
       if (!/^[a-zA-Z0-9._-]{1,200}$/.test(identifier)) return null;
       let movieLink = 'https://archive.org/details/' + encodeURIComponent(identifier);
-      if (index + batchIndex < 4) {
+      if (index + batchIndex < 2) {
         try {
           const metadataResponse = await fetch('https://archive.org/metadata/' + encodeURIComponent(identifier), {
             headers: { Accept: 'application/json' },
@@ -583,9 +576,6 @@ function MoviePlayerModal({
   const selectedVideoLink = videoLinks[selectedEpisodeIndex]?.url || selected?.movie_link || '';
   const archivePlayerUrl = getArchiveEmbedUrl(selectedVideoLink);
   const downloadUrl = getDownloadUrl(selectedVideoLink, selected?.movie_name, selected?.direct_archive);
-  const downloadTarget = typeof downloadUrl === 'string' && downloadUrl.startsWith('https://archive-movie-proxy.2aliishhfaq.workers.dev/')
-    ? 'reelbox-download-target'
-    : undefined;
   const sources = Array.isArray(playback?.sources) ? playback.sources : [];
   const activeVideoSource = sources[playback?.index] || null;
   const seasons = Array.isArray(archiveMedia?.seasons) ? archiveMedia.seasons : [];
@@ -645,7 +635,7 @@ function MoviePlayerModal({
       </label>
     </div>}
     <iframe name="reelbox-download-target" title="Reelbox download" className="download-target" aria-hidden="true" tabIndex={-1} />
-    <div className="player-info"><div><h2>{selected.movie_name}</h2></div><span className="download-caption">Keep a copy to watch offline</span><a className="download-button" href={downloadUrl} target={downloadTarget} aria-label={'Download ' + selected.movie_name} download>DOWNLOAD VIDEO ↓</a></div>
+    <div className="player-info"><div><h2>{selected.movie_name}</h2></div><span className="download-caption">Keep a copy to watch offline</span><a className="download-button" href={downloadUrl} aria-label={'Download ' + selected.movie_name} download>DOWNLOAD VIDEO ↓</a></div>
   </section>;
 }
 
@@ -656,7 +646,7 @@ function MovieBrowser() {
     window.navigator?.connection?.saveData === true ||
     /(?:slow-2g|2g|3g)/.test(window.navigator?.connection?.effectiveType || '')
   );
-  const eagerPosterCount = typeof window !== 'undefined' && window.innerWidth <= 620 ? 2 : 4;
+  const eagerPosterCount = typeof window !== 'undefined' && window.innerWidth <= 620 ? 1 : 2;
   const [homeShelves, setHomeShelves] = useState(() => initialCatalog?.shelves || []);
   const [movies, setMovies] = useState([]);
   const [category, setCategory] = useState('');
@@ -693,7 +683,7 @@ function MovieBrowser() {
     setPlayback({ status: 'resolving', sources: [], index: 0 });
   }
 
-  const pageSize = 24;
+  const pageSize = 18;
   const params = useMemo(() => {
     const p = new URLSearchParams({ limit: String(pageSize), offset: String(page * pageSize) });
     if (debouncedQuery) p.set('q', debouncedQuery);
