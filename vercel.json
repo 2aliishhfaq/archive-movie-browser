@@ -47,7 +47,7 @@
       "headers": [
         {
           "key": "Content-Security-Policy",
-          "value": "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self' 'sha256-Sc8DQmSXMBoNnBvAz3/Hgej+zcx7AuILlKHWBQckxx8=' https://cdn.jsdelivr.net https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data: https:; connect-src 'self' https://archive.org https://*.archive.org https://archive-movie-proxy.2aliishhfaq.workers.dev https://challenges.cloudflare.com; media-src 'self' blob: https://archive.org https://*.archive.org https://archive-movie-proxy.2aliishhfaq.workers.dev; frame-src https://archive.org https://*.archive.org https://challenges.cloudflare.com; worker-src 'self' blob:; manifest-src 'self'; upgrade-insecure-requests"
+          "value": "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self' 'sha256-Sc8DQmSXMBoNnBvAz3/Hgej+zcx7AuILlKHWBQckxx8=' https://cdn.jsdelivr.net https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data: blob: https:; font-src 'self' data: https://fonts.gstatic.com; connect-src 'self' https://archive.org https://*.archive.org https://archive-movie-proxy.2aliishhfaq.workers.dev https://challenges.cloudflare.com; media-src 'self' blob: https://archive.org https://*.archive.org https://archive-movie-proxy.2aliishhfaq.workers.dev; frame-src https://archive.org https://*.archive.org https://challenges.cloudflare.com; worker-src 'self' blob:; manifest-src 'self'; upgrade-insecure-requests"
         },
         {
           "key": "Strict-Transport-Security",
