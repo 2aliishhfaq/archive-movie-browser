@@ -3,4 +3,3 @@
 /api/* /api-unavailable.json 410
 /admin / 200
 /admin/ / 200
-/admin/* / 200
