@@ -268,32 +268,7 @@ async function handleCatalog(request, ctx) {
   const originUrl = new URL(CATALOG_ORIGIN);
   originUrl.search = url.search;
   const originKey = originUrl.toString();
-  let originPending = inFlightCatalogOrigin.get(originKey);
-  if (!originPending) {
-    originPending = (async () => {
-      try {
-        const origin = await fetch(originKey, {
-          headers: { Accept: "application/json", "Cache-Control": "no-cache", Pragma: "no-cache" },
-          signal: AbortSignal.timeout(7000)
-        });
-        if (!origin.ok) return null;
-        const body = await origin.text();
-        let parsed;
-        try { parsed = JSON.parse(body); } catch { parsed = null; }
-        if (!parsed || typeof parsed !== "object") return null;
-        return { body: JSON.stringify(parsed), originCache: origin.headers.get("X-Cache") };
-      } catch {
-        return null;
-      } finally {
-        // The promise is removed after settlement below, allowing later retries.
-      }
-    })();
-    inFlightCatalogOrigin.set(originKey, originPending);
-    originPending.finally(() => {
-      if (inFlightCatalogOrigin.get(originKey) === originPending) inFlightCatalogOrigin.delete(originKey);
-    }).catch(() => {});
-  }
-  const originResult = await originPending;
+  const originResult = await loadCatalogOrigin(originKey);
   if (originResult) {
     const source = "database";
     const response = cacheEnabled
@@ -397,7 +372,36 @@ const FMP4_RANGE_CHUNK_BYTES = 8 * 1024 * 1024;
 const FMP4_RANGE_CACHE_TTL = 3600;
 const FMP4_MAX_CACHEABLE_RANGE_BYTES = 32 * 1024 * 1024;
 // Collapse simultaneous catalogue cache misses into one Vercel request per Worker isolate.
-const inFlightCatalogOrigin = new Map();
+export function createCatalogOriginLoader(fetchImpl = (...args) => fetch(...args)) {
+  const inFlight = new Map();
+  return async function loadCatalogOrigin(originKey) {
+    let pending = inFlight.get(originKey);
+    if (!pending) {
+      pending = (async () => {
+        try {
+          const origin = await fetchImpl(originKey, {
+            headers: { Accept: "application/json", "Cache-Control": "no-cache", Pragma: "no-cache" },
+            signal: AbortSignal.timeout(7000)
+          });
+          if (!origin.ok) return null;
+          const body = await origin.text();
+          let parsed;
+          try { parsed = JSON.parse(body); } catch { parsed = null; }
+          if (!parsed || typeof parsed !== "object") return null;
+          return { body: JSON.stringify(parsed), originCache: origin.headers.get("X-Cache") };
+        } catch {
+          return null;
+        }
+      })();
+      inFlight.set(originKey, pending);
+      pending.finally(() => {
+        if (inFlight.get(originKey) === pending) inFlight.delete(originKey);
+      }).catch(() => {});
+    }
+    return pending;
+  };
+}
+const loadCatalogOrigin = createCatalogOriginLoader();
 // Cache API handles cross-request persistence; this short-lived map collapses simultaneous
 // misses inside one Worker isolate so a burst for the same movie/block makes one subrequest.
 const inFlightFmp4Blocks = new Map();
