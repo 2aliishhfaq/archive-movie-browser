@@ -2,7 +2,7 @@ export const ARCHIVE_STREAM_PROXY = 'https://archive-movie-proxy.2aliishhfaq.wor
 export const FMP4_RANGE_CHUNK_BYTES = 8 * 1024 * 1024;
 
 const ARCHIVE_HOST = host => host === 'archive.org' || host.endsWith('.archive.org');
-const FMP4_EXTENSION = /\\.(?:mp4|m4v|mpeg4)$/i;
+const FMP4_EXTENSION = /\.(?:mp4|m4v|mpeg4)$/i;
 
 /**
  * Keep MP4 media traffic on Internet Archive's CDN.
