@@ -566,7 +566,469 @@ function isCacheableHlsSegment(target) {
 }
 
 async function handleHls(request, ctx) {
-  if (!["GET", "HEAD"].includes(req
+  if (!["GET", "HEAD"].includes(request.method)) {
+    return Response.json({ error: "Method not allowed" }, {
+      status: 405, headers: { ...jsonHeaders, Allow: "GET, HEAD, OPTIONS" }
+    });
+  }
+  const url = new URL(request.url);
+  const raw = url.searchParams.get("url");
+  if (!raw || raw.length > 8192) {
+    return Response.json({ error: "Provide a valid ?url=https://archive.org/... address" }, {
+      status: 400, headers: jsonHeaders
+    });
+  }
+  let target;
+  try { target = new URL(raw); } catch {
+    return Response.json({ error: "Invalid upstream URL" }, { status: 400, headers: jsonHeaders });
+  }
+  if (!isAllowedArchiveUrl(target)) {
+    return Response.json({ error: "Only HTTPS Internet Archive hosts are allowed" }, {
+      status: 403, headers: jsonHeaders
+    });
+  }
 
---- TRUNCATED ---
-Response was ~11,164 tokens (limit: 6,000). Use more specific queries to reduce response size.
+  const hasRange = request.headers.has("Range");
+  const cache = caches.default;
+  const cacheKey = new Request(request.url, { method: "GET" });
+  const cacheableCandidate = request.method === "GET" && !hasRange;
+  if (cacheableCandidate) {
+    try {
+      const cached = await cache.match(cacheKey);
+      if (cached) return withHeaders(cached, { "X-Cache": "HLS-HIT" });
+    } catch {}
+  }
+
+  const upstreamHeaders = new Headers();
+  for (const name of ["Range", "If-Range", "If-None-Match", "If-Modified-Since"]) {
+    const value = request.headers.get(name);
+    if (value) upstreamHeaders.set(name, value);
+  }
+  let fetched;
+  try {
+    fetched = await fetchArchiveResource(target, { method: request.method, headers: upstreamHeaders });
+  } catch {
+    return Response.json({ error: "Archive stream could not be reached safely" }, {
+      status: 502, headers: { ...jsonHeaders, "X-Stream-Error": "upstream" }
+    });
+  }
+
+  const upstream = fetched.response;
+  const finalUrl = new URL(fetched.finalUrl);
+  const contentType = upstream.headers.get("Content-Type") || "";
+  if (request.method === "HEAD" || !upstream.ok || !isHlsPlaylist(finalUrl, contentType)) {
+    const headers = streamingHeaders(upstream, request);
+    if (cacheableCandidate && request.method === "GET" && upstream.status === 200 &&
+        isCacheableHlsSegment(finalUrl) &&
+        Number(upstream.headers.get("Content-Length") || 0) > 0 &&
+        Number(upstream.headers.get("Content-Length")) <= 32 * 1024 * 1024 &&
+        !upstream.headers.has("Set-Cookie")) {
+      headers.set("Cache-Control", "public, max-age=" + HLS_SEGMENT_TTL);
+      const response = new Response(upstream.body, { status: upstream.status, headers });
+      try {
+        const clone = response.clone();
+        ctx.waitUntil(cache.put(cacheKey, clone).catch(() => {}));
+      } catch {}
+      return withHeaders(response, { "X-Cache": "HLS-MISS" });
+    }
+    return new Response(request.method === "HEAD" ? null : upstream.body, {
+      status: upstream.status, statusText: upstream.statusText, headers
+    });
+  }
+
+  const length = Number(upstream.headers.get("Content-Length") || 0);
+  if (length > MAX_HLS_PLAYLIST_BYTES) {
+    try { await upstream.body?.cancel(); } catch {}
+    return Response.json({ error: "HLS playlist exceeds the size limit" }, {
+      status: 502, headers: jsonHeaders
+    });
+  }
+  let playlist;
+  try { playlist = await readBoundedText(upstream, MAX_HLS_PLAYLIST_BYTES); } catch {
+    return Response.json({ error: "Could not read HLS playlist" }, { status: 502, headers: jsonHeaders });
+  }
+  const rewritten = rewriteHlsPlaylist(playlist, finalUrl, url);
+  const isVod = /#EXT-X-ENDLIST(?:\r?\n|$)/.test(rewritten);
+  const headers = new Headers({
+    ...cors,
+    "Content-Type": "application/vnd.apple.mpegurl; charset=utf-8",
+    "X-Content-Type-Options": "nosniff",
+    "X-Stream-Proxy": "archive-hls",
+    "X-Cache": isVod ? "HLS-VOD-MISS" : "HLS-LIVE-BYPASS",
+    "Cache-Control": isVod ? "public, max-age=" + HLS_PLAYLIST_TTL : "no-store"
+  });
+  const response = new Response(rewritten, { status: upstream.status, headers });
+  if (cacheableCandidate && isVod) {
+    try {
+      const clone = response.clone();
+      ctx.waitUntil(cache.put(cacheKey, clone).catch(() => {}));
+    } catch {}
+  }
+  return response;
+}
+
+
+function parseExplicitByteRange(value) {
+  const match = /^bytes=(\d+)-(\d*)$/i.exec(String(value || "").trim());
+  if (!match) return null;
+  const start = Number(match[1]);
+  const end = match[2] === "" ? null : Number(match[2]);
+  if (!Number.isSafeInteger(start) || start < 0 || (end !== null && (!Number.isSafeInteger(end) || end < start))) return null;
+  if (end !== null && end - start + 1 > FMP4_MAX_CACHEABLE_RANGE_BYTES) return null;
+  return { start, end };
+}
+
+function parseContentRange(value) {
+  const match = /^bytes\s+(\d+)-(\d+)\/(\d+)$/i.exec(String(value || "").trim());
+  if (!match) return null;
+  const start = Number(match[1]);
+  const end = Number(match[2]);
+  const total = Number(match[3]);
+  if (![start, end, total].every(Number.isSafeInteger) || start < 0 || end < start || total <= end) return null;
+  return { start, end, total };
+}
+
+/* global FixedLengthStream */
+// Identity stream: declares an exact HTTP byte length without buffering or changing the bytes.
+function withFixedLengthStream(body, length) {
+  const FixedLength = typeof FixedLengthStream === "function" ? FixedLengthStream : null;
+  if (!body || !FixedLength || !Number.isSafeInteger(length) || length < 0) return body;
+  const fixed = new FixedLength(length);
+  body.pipeTo(fixed.writable).catch(() => {});
+  return fixed.readable;
+}
+
+export async function createFmp4CacheBlock(request) {
+  if (request.method !== "GET") return new Response(null, { status: 405, headers: { Allow: "GET" } });
+  const url = new URL(request.url);
+  const raw = url.searchParams.get("url");
+  if (!raw || raw.length > 8192) return new Response("Invalid Archive source", { status: 400, headers: { "Cache-Control": "no-store" } });
+  let target;
+  try { target = new URL(raw); } catch { return new Response("Invalid Archive source", { status: 400, headers: { "Cache-Control": "no-store" } }); }
+  if (!isAllowedArchiveUrl(target)) return new Response("Archive host is not allowed", { status: 403, headers: { "Cache-Control": "no-store" } });
+  const chunkStart = Number(url.searchParams.get("start"));
+  if (!Number.isSafeInteger(chunkStart) || chunkStart < 0 ||
+      (chunkStart !== 0 && (chunkStart < FMP4_FIRST_CHUNK_BYTES ||
+        (chunkStart - FMP4_FIRST_CHUNK_BYTES) % FMP4_RANGE_CHUNK_BYTES !== 0))) {
+    return new Response("Invalid aligned byte block", { status: 400, headers: { "Cache-Control": "no-store" } });
+  }
+  const chunkBytes = chunkStart === 0 ? FMP4_FIRST_CHUNK_BYTES : FMP4_RANGE_CHUNK_BYTES;
+  const chunkEnd = chunkStart + chunkBytes - 1;
+  const upstreamHeaders = new Headers({ Range: "bytes=" + chunkStart + "-" + chunkEnd, "Accept-Encoding": "identity" });
+  let fetched;
+  try { fetched = await fetchArchiveResource(target, { method: "GET", headers: upstreamHeaders }); } catch {
+    return new Response("Archive byte block unavailable", { status: 502, headers: { "Cache-Control": "no-store" } });
+  }
+  const upstream = fetched.response;
+  const range = parseContentRange(upstream.headers.get("Content-Range"));
+  const expectedEnd = range ? Math.min(chunkEnd, range.total - 1) : -1;
+  const rawType = (upstream.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase();
+  const pathIsMp4 = /\.(?:mp4|m4v|mpeg4)$/i.test(target.pathname);
+  const isMp4 = rawType === "video/mp4" || (rawType === "application/octet-stream" && pathIsMp4);
+  if (upstream.status !== 206 || !range || range.start !== chunkStart || range.end !== expectedEnd || !isMp4 || upstream.headers.has("Set-Cookie")) {
+    try { await upstream.body?.cancel(); } catch {}
+    return new Response("Archive origin did not honour the aligned MP4 byte range", { status: 502, headers: { "Cache-Control": "no-store" } });
+  }
+  const headers = new Headers({
+    "Content-Type": "video/mp4",
+    "Content-Length": String(range.end - range.start + 1),
+    "Cache-Control": "public, max-age=" + FMP4_RANGE_CACHE_TTL,
+    "X-Range-Chunk-Start": String(chunkStart),
+    "X-Range-Chunk-Length": String(range.end - range.start + 1),
+    "X-Range-Total": String(range.total)
+  });
+  const etag = upstream.headers.get("ETag");
+  const lastModified = upstream.headers.get("Last-Modified");
+  if (etag) headers.set("ETag", etag);
+  if (lastModified) headers.set("Last-Modified", lastModified);
+  return new Response(upstream.body, { status: 200, headers });
+}
+
+async function fetchFmp4RangeBlock(request, target, ctx, chunkStart) {
+  const blockUrl = new URL("/__fmp4_cache_block_v4", request.url);
+  blockUrl.searchParams.set("url", target.toString());
+  blockUrl.searchParams.set("start", String(chunkStart));
+  const blockRequest = new Request(blockUrl.toString(), { method: "GET" });
+  const maxLength = chunkStart === 0 ? FMP4_FIRST_CHUNK_BYTES : FMP4_RANGE_CHUNK_BYTES;
+  const cache = globalThis.caches?.default;
+
+  const readBlock = async (response, cacheStatus) => {
+    if (response.status !== 200) return null;
+    const total = Number(response.headers.get("X-Range-Total"));
+    const length = Number(response.headers.get("X-Range-Chunk-Length") || response.headers.get("Content-Length"));
+    if (!Number.isSafeInteger(total) || total <= chunkStart || !Number.isSafeInteger(length) || length < 1 || length > maxLength) {
+      try { await response.body?.cancel(); } catch {}
+      return null;
+    }
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    if (bytes.byteLength !== length) return null;
+    return {
+      bytes, total, chunkStart,
+      contentType: response.headers.get("Content-Type") || "video/mp4",
+      etag: response.headers.get("ETag"),
+      lastModified: response.headers.get("Last-Modified"),
+      cacheStatus
+    };
+  };
+
+  // Cache in the main Worker isolate: Cache API storage on the exported WorkerEntrypoint
+  // did not persist reliably on workers.dev. This path is shared with the proven catalogue cache.
+  if (cache) {
+    try {
+      const cached = await cache.match(blockRequest);
+      if (cached) {
+        const block = await readBlock(cached, "HIT");
+        if (block) return block;
+        try { await cache.delete(blockRequest); } catch {}
+      }
+    } catch { /* Cache is an optimization; fetch a fresh block below. */ }
+  }
+
+  // Retry one transient cache-block/network/5xx failure without unbounded origin traffic.
+  // In-flight coalescing still makes concurrent viewers share this bounded retry.
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    let response;
+    try {
+      response = await createFmp4CacheBlock(blockRequest.clone());
+    } catch {
+      if (attempt === 0) continue;
+      return null;
+    }
+
+    if (response.status !== 200) {
+      const retryable = response.status >= 500 && response.status <= 599;
+      try { await response.body?.cancel(); } catch {}
+      if (retryable && attempt === 0) continue;
+      return null;
+    }
+
+    try {
+      const block = await readBlock(response, "MISS");
+      if (!block) {
+        if (attempt === 0) continue;
+        return null;
+      }
+      if (cache) {
+        // Cache storage is optional: a synchronous Cache API/ExecutionContext error must
+        // never discard bytes that were already fetched successfully from Archive.org.
+        try {
+          const cacheResponse = new Response(block.bytes, { status: 200, headers: response.headers });
+          const write = Promise.resolve(cache.put(blockRequest, cacheResponse)).catch(() => {});
+          if (ctx?.waitUntil) {
+            try { ctx.waitUntil(write); } catch { /* Keep the verified block for this response. */ }
+          } else {
+            await write;
+          }
+        } catch { /* Cache write failure is a miss, not a playback failure. */ }
+      }
+      return block;
+    } catch {
+      try { await response.body?.cancel(); } catch {}
+      if (attempt === 0) continue;
+      return null;
+    }
+  }
+  return null;
+}
+
+async function loadFmp4RangeBlock(request, target, ctx, chunkStart) {
+  const key = target.toString() + "|" + chunkStart;
+  const existing = inFlightFmp4Blocks.get(key);
+  if (existing) return existing;
+
+  const pending = fetchFmp4RangeBlock(request, target, ctx, chunkStart);
+  inFlightFmp4Blocks.set(key, pending);
+  try {
+    return await pending;
+  } finally {
+    if (inFlightFmp4Blocks.get(key) === pending) inFlightFmp4Blocks.delete(key);
+  }
+}
+
+function fmp4RangeBody(request, target, ctx, firstBlock, start, end) {
+  let cursor = start;
+  let nextBlock = firstBlock;
+  return new ReadableStream({
+    async pull(controller) {
+      try {
+        if (cursor > end) { controller.close(); return; }
+        const chunkStart = cursor < FMP4_FIRST_CHUNK_BYTES
+          ? 0
+          : FMP4_FIRST_CHUNK_BYTES + Math.floor((cursor - FMP4_FIRST_CHUNK_BYTES) / FMP4_RANGE_CHUNK_BYTES) * FMP4_RANGE_CHUNK_BYTES;
+        const block = nextBlock && nextBlock.chunkStart === chunkStart
+          ? nextBlock
+          : await loadFmp4RangeBlock(request, target, ctx, chunkStart);
+        nextBlock = null;
+        if (!block || !block.bytes) throw new Error("Archive.org could not provide a complete aligned fMP4 byte block");
+        const offset = cursor - chunkStart;
+        if (offset < 0 || offset >= block.bytes.byteLength) throw new Error("fMP4 chunk offset is outside the cached block");
+        const count = Math.min(end - cursor + 1, block.bytes.byteLength - offset);
+        if (count < 1) throw new Error("fMP4 chunk returned no requested bytes");
+        controller.enqueue(block.bytes.subarray(offset, offset + count));
+        cursor += count;
+        if (cursor > end) controller.close();
+      } catch (error) { controller.error(error); }
+    }
+  });
+}
+
+async function handleFmp4Range(request, target, ctx) {
+  if (request.method !== "GET" || request.headers.has("If-Range") ||
+      request.headers.has("If-None-Match") || request.headers.has("If-Modified-Since")) return null;
+
+  const requested = parseExplicitByteRange(request.headers.get("Range"));
+  if (!requested || new URL(request.url).searchParams.get("download") === "1") return null;
+
+  const firstChunkStart = requested.start < FMP4_FIRST_CHUNK_BYTES
+    ? 0
+    : FMP4_FIRST_CHUNK_BYTES + Math.floor((requested.start - FMP4_FIRST_CHUNK_BYTES) / FMP4_RANGE_CHUNK_BYTES) * FMP4_RANGE_CHUNK_BYTES;
+  const firstBlock = await loadFmp4RangeBlock(request, target, ctx, firstChunkStart);
+  if (!firstBlock) return null;
+
+  if (firstBlock.passthrough) {
+    const upstream = firstBlock.passthrough;
+    const headers = streamingHeaders(upstream, request);
+    return new Response(upstream.body, { status: upstream.status, statusText: upstream.statusText, headers });
+  }
+
+  const total = firstBlock.total;
+  if (requested.start >= total) {
+    return new Response(null, {
+      status: 416,
+      headers: {
+        ...cors,
+        "Accept-Ranges": "bytes",
+        "Content-Range": "bytes */" + total,
+        "Content-Length": "0",
+        "Cache-Control": "private, no-store",
+        "X-Stream-Proxy": "fmp4-range-cache"
+      }
+    });
+  }
+
+  // For open-ended browser ranges, advertise the full remaining representation.
+  // The response body still pulls aligned 8 MiB blocks on demand and streams them.
+  const end = requested.end === null ? total - 1 : Math.min(requested.end, total - 1);
+  const responseHeaders = new Headers({
+    ...cors,
+    "Content-Type": "video/mp4",
+    "Content-Length": String(end - requested.start + 1),
+    "Content-Range": "bytes " + requested.start + "-" + end + "/" + total,
+    "Accept-Ranges": "bytes",
+    "Cache-Control": "private, no-store",
+    "X-Stream-Proxy": "fmp4-range-cache",
+    "X-Range-Cache": firstBlock.cacheStatus || "HIT",
+    "X-Range-Chunk-Bytes": String(FMP4_RANGE_CHUNK_BYTES),
+    "X-Range-First-Chunk-Bytes": String(FMP4_FIRST_CHUNK_BYTES)
+  });
+  if (firstBlock.etag) responseHeaders.set("ETag", firstBlock.etag);
+  if (firstBlock.lastModified) responseHeaders.set("Last-Modified", firstBlock.lastModified);
+
+  const responseLength = end - requested.start + 1;
+  const body = fmp4RangeBody(request, target, ctx, firstBlock, requested.start, end);
+  // Keep FixedLengthStream for bounded ranges only. Large open-ended browser requests
+  // can span multi-gigabyte files; a plain backpressure-aware stream with Content-Range
+  // avoids imposing a giant fixed-length transform on the entire playback session.
+  // HTTP/2 carries the stream length naturally, while Content-Range remains authoritative.
+  const responseBody = responseLength <= FMP4_MAX_CACHEABLE_RANGE_BYTES
+    ? withFixedLengthStream(body, responseLength)
+    : body;
+  if (responseLength > FMP4_MAX_CACHEABLE_RANGE_BYTES) responseHeaders.delete("Content-Length");
+  return new Response(responseBody, {
+    status: 206,
+    headers: responseHeaders
+  });
+}
+
+async function handleStreamProxy(request, ctx) {
+  if (!["GET", "HEAD"].includes(request.method)) {
+    return Response.json({ error: "Method not allowed" }, {
+      status: 405, headers: { ...jsonHeaders, Allow: "GET, HEAD, OPTIONS" }
+    });
+  }
+  const url = new URL(request.url);
+  const raw = url.searchParams.get("url");
+  if (!raw || raw.length > 8192) {
+    return Response.json({ error: "Provide ?url=https://archive.org/download/..." }, {
+      status: 400, headers: jsonHeaders
+    });
+  }
+  let target;
+  try { target = new URL(raw); } catch {
+    return Response.json({ error: "Invalid URL" }, { status: 400, headers: jsonHeaders });
+  }
+  if (!isAllowedArchiveUrl(target)) {
+    return Response.json({ error: "Only HTTPS Internet Archive hosts are allowed" }, {
+      status: 403, headers: jsonHeaders
+    });
+  }
+  // Exact client ranges are served from a 1 MiB startup block, then aligned 8 MiB edge-cache blocks.
+  try {
+    const cachedRange = await handleFmp4Range(request, target, ctx);
+    if (cachedRange) return cachedRange;
+  } catch { /* Cache optimization must not block direct Range passthrough. */ }
+  const headers = new Headers();
+  for (const name of ["Range", "If-Range", "If-None-Match", "If-Modified-Since"]) {
+    const value = request.headers.get(name);
+    if (value) headers.set(name, value);
+  }
+  let fetched;
+  try {
+    fetched = await fetchArchiveResource(target, { method: request.method, headers });
+  } catch {
+    return Response.json({ error: "Archive stream could not be reached safely" }, {
+      status: 502, headers: { ...jsonHeaders, "X-Stream-Error": "upstream" }
+    });
+  }
+  const upstream = fetched.response;
+  const responseHeaders = streamingHeaders(upstream, request);
+  if (url.searchParams.get("download") === "1" && upstream.ok) {
+    responseHeaders.set("Content-Disposition", safeDownloadName(
+      url.searchParams.get("filename"), fetched.finalUrl, responseHeaders.get("Content-Type")
+    ));
+    responseHeaders.set("Cache-Control", "private, no-store");
+  } else if (!request.headers.has("Range") && upstream.status === 200) {
+    responseHeaders.set("Cache-Control", upstream.headers.get("Cache-Control") || "public, max-age=300");
+  }
+  return new Response(request.method === "HEAD" ? null : upstream.body, {
+    status: upstream.status, statusText: upstream.statusText, headers: responseHeaders
+  });
+}
+
+export default {
+  async fetch(request, env, ctx) {
+    const url = new URL(request.url);
+    if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
+
+    if (url.pathname === "/health" && request.method === "GET") {
+      return Response.json({
+        ok: true, service: "archive-movie-proxy", status: "ready",
+        catalogueCache: true, archiveFallback: true,
+        rangeStreaming: true, fmp4RangeCache: true, rangeChunkBytes: FMP4_RANGE_CHUNK_BYTES, hlsProxy: true, secureArchiveAllowlist: true
+      }, { headers: jsonHeaders });
+    }
+    if (url.pathname === "/catalog") {
+      if (request.method === "GET") {
+        const limited = await enforceRateLimit(request, env, "catalog");
+        if (limited) return limited;
+      }
+      return handleCatalog(request, ctx);
+    }
+    if (url.pathname === "/hls") {
+      if (["GET", "HEAD"].includes(request.method)) {
+        const limited = await enforceRateLimit(request, env, "hls");
+        if (limited) return limited;
+      }
+      return handleHls(request, ctx);
+    }
+    if (url.pathname === "/stream" || url.pathname === "/") {
+      if (["GET", "HEAD"].includes(request.method)) {
+        const limited = await enforceRateLimit(request, env, "stream");
+        if (limited) return limited;
+      }
+      return handleStreamProxy(request, ctx);
+    }
+
+    return Response.json({ error: "Not found" }, { status: 404, headers: jsonHeaders });
+  }
+};
