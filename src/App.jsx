@@ -1,5 +1,6 @@
 import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { getArchiveStreamUrl } from './services/archiveStream.js';
+import { isAdminPath } from './services/appRoutes.js';
 import { normalizeSelectedMovie } from './services/movieSelection.js';
 import { normalizeMovieLinks } from './services/movieLinks.js';
 import ErrorBoundary from './components/ErrorBoundary.jsx';
@@ -1155,7 +1156,7 @@ export default function App() {
     }, 30_000);
     return () => window.clearTimeout(stableTimer);
   }, []);
-  return window.location.pathname === '/admin'
+  return isAdminPath(window.location.pathname)
     ? <Suspense fallback={<main className="admin-shell" aria-busy="true"><p className="eyebrow">LOADING ADMIN…</p></main>}><AdminPanel /></Suspense>
     : <PublicMaintenanceGate />;
 }
