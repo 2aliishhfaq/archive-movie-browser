@@ -382,7 +382,7 @@ async function fetchArchiveCatalog(searchParams, signal) {
       const identifier = String(doc.identifier || '').trim();
       if (!/^[a-zA-Z0-9._-]{1,200}$/.test(identifier)) return null;
       let movieLink = 'https://archive.org/details/' + encodeURIComponent(identifier);
-      if (index + batchIndex < 4) {
+      if (index + batchIndex < 2) {
         try {
           const metadataResponse = await fetch('https://archive.org/metadata/' + encodeURIComponent(identifier), {
             headers: { Accept: 'application/json' },
@@ -649,7 +649,7 @@ function MovieBrowser() {
     window.navigator?.connection?.saveData === true ||
     /(?:slow-2g|2g|3g)/.test(window.navigator?.connection?.effectiveType || '')
   );
-  const eagerPosterCount = typeof window !== 'undefined' && window.innerWidth <= 620 ? 2 : 4;
+  const eagerPosterCount = typeof window !== 'undefined' && window.innerWidth <= 620 ? 1 : 2;
   const [homeShelves, setHomeShelves] = useState(() => initialCatalog?.shelves || []);
   const [movies, setMovies] = useState([]);
   const [category, setCategory] = useState('');
@@ -686,7 +686,7 @@ function MovieBrowser() {
     setPlayback({ status: 'resolving', sources: [], index: 0 });
   }
 
-  const pageSize = 24;
+  const pageSize = 18;
   const params = useMemo(() => {
     const p = new URLSearchParams({ limit: String(pageSize), offset: String(page * pageSize) });
     if (debouncedQuery) p.set('q', debouncedQuery);
