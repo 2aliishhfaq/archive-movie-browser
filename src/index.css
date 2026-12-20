@@ -892,8 +892,7 @@
    Normal inline playback remains contain; fullscreen uses cover so ultrawide
    displays and TV/mobile fullscreen do not show side pillarboxes. */
 .video-frame video:fullscreen,
-.video-frame video:-webkit-full-screen,
-.video-frame video:full-screen {
+.video-frame video:-webkit-full-screen {
   position:fixed !important;
   inset:0 !important;
   width:100vw !important;
