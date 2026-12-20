@@ -916,3 +916,18 @@
   object-fit:cover !important;
   object-position:center center !important;
 }
+
+
+/* Native video elements are themselves fullscreen on mobile/TV browsers.
+   Universal fullscreen selectors intentionally cover the video element even
+   when the .video-frame wrapper is not the fullscreen element. */
+:fullscreen {
+  object-fit:cover !important;
+  object-position:center center !important;
+  background:#000;
+}
+:-webkit-full-screen {
+  object-fit:cover !important;
+  object-position:center center !important;
+  background:#000;
+}
