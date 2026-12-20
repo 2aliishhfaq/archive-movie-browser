@@ -886,3 +886,34 @@
 .maintenance-actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:16px}
 .maintenance-actions .admin-submit{flex:1 1 220px;margin:0}
 .maintenance-actions .admin-clear{margin:0}
+
+
+/* Fullscreen native video: fill the device viewport edge-to-edge.
+   Normal inline playback remains contain; fullscreen uses cover so ultrawide
+   displays and TV/mobile fullscreen do not show side pillarboxes. */
+.video-frame video:fullscreen,
+.video-frame video:-webkit-full-screen,
+.video-frame video:full-screen {
+  position:fixed !important;
+  inset:0 !important;
+  width:100vw !important;
+  height:100vh !important;
+  min-width:100vw !important;
+  min-height:100vh !important;
+  max-width:none !important;
+  max-height:none !important;
+  object-fit:cover !important;
+  object-position:center center !important;
+  background:#000;
+}
+.video-frame:fullscreen video,
+.video-frame:-webkit-full-screen video {
+  position:absolute !important;
+  inset:0 !important;
+  width:100% !important;
+  height:100% !important;
+  max-width:none !important;
+  max-height:none !important;
+  object-fit:cover !important;
+  object-position:center center !important;
+}
