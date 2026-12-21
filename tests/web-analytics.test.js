@@ -9,8 +9,8 @@ const headers = config.headers?.find(entry => entry.source === '/(.*)')?.headers
 const csp = headers.find(entry => entry.key.toLowerCase() === 'content-security-policy')?.value ?? '';
 
 test('Cloudflare Web Analytics beacon is installed on the app shell', () => {
-  assert.match(html, /src="\\/reelbox-analytics\\.js"/);
-  assert.match(loader, /static\\.cloudflareinsights\\.com\\/beacon\\.min\\.js/);
+  assert.ok(html.includes('src="/reelbox-analytics.js"'));
+  assert.ok(loader.includes('static.cloudflareinsights.com/beacon.min.js'));
   assert.match(loader, /b9cdc7c01e114de0bebb1d594e62f630/);
 });
 
