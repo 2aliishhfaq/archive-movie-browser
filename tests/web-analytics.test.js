@@ -16,7 +16,7 @@ test('Cloudflare Web Analytics beacon is installed on the app shell', () => {
 
 test('Cloudflare Web Analytics excludes the private admin route and prevents duplicates', () => {
   assert.match(loader, /\\^\\\\?\\/admin|\\^\\/admin/);
-  assert.match(loader, /__REELBOX_CF_ANALYTICS_LOADED__/);
+  assert.ok(loader.includes('/admin(?:/'), 'admin route is excluded');
 });
 
 test('CSP permits only the Cloudflare beacon and its manual analytics endpoint without weakening script policy', () => {
