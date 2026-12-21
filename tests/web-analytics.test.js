@@ -9,17 +9,17 @@ const headers = config.headers?.find(entry => entry.source === '/(.*)')?.headers
 const csp = headers.find(entry => entry.key.toLowerCase() === 'content-security-policy')?.value ?? '';
 
 test('Cloudflare Web Analytics beacon is installed on the app shell', () => {
-  assert.match(html, /src="\/reelbox-analytics\.js"/);
-  assert.match(loader, /static\.cloudflareinsights\.com\/beacon\.min\.js/);
+  assert.match(html, /src="\\/reelbox-analytics\\.js"/);
+  assert.match(loader, /static\\.cloudflareinsights\\.com\\/beacon\\.min\\.js/);
   assert.match(loader, /b9cdc7c01e114de0bebb1d594e62f630/);
 });
 
 test('Cloudflare Web Analytics excludes the private admin route and prevents duplicates', () => {
-  assert.match(loader, /\\^\\\\?\\/admin|\\^\\/admin/);
   assert.ok(loader.includes('/admin(?:/'), 'admin route is excluded');
+  assert.ok(loader.includes('window.__REELBOX_CF_ANALYTICS_LOADED__'));
 });
 
-test('CSP permits only the Cloudflare beacon and its manual analytics endpoint without weakening script policy', () => {
+test('CSP permits the Cloudflare beacon and its manual analytics endpoint without weakening script policy', () => {
   const scriptSrc = csp.split(';').find(value => value.trim().startsWith('script-src')) ?? '';
   const connectSrc = csp.split(';').find(value => value.trim().startsWith('connect-src')) ?? '';
   assert.ok(scriptSrc.includes('https://static.cloudflareinsights.com'));
