@@ -51,10 +51,24 @@ function setup({ ignoreRange = false, failFirstBlock = false, failCachePutStart 
     const start = Number(match[1]);
     const end = Math.min(match[2] === '' ? totalBytes - 1 : Number(match[2]), totalBytes - 1);
     if (start >= totalBytes) return new Response(null, { status: 416, headers: { 'Content-Range': 'bytes */' + totalBytes } });
-    const bytes = makeBytes(start, end - start + 1);
-    return new Response(bytes, { status: 206, headers: {
+    const length = end - start + 1;
+    let body;
+    if (rangeHeader?.endsWith('-') && totalBytes > 64 * 1024 * 1024) {
+      let cursor = start;
+      body = new ReadableStream({
+        pull(controller) {
+          if (cursor > end) { controller.close(); return; }
+          const count = Math.min(64 * 1024, end - cursor + 1);
+          controller.enqueue(makeBytes(cursor, count));
+          cursor += count;
+        }
+      });
+    } else {
+      body = makeBytes(start, length);
+    }
+    return new Response(body, { status: 206, headers: {
       'Content-Type': 'video/mp4',
-      'Content-Length': String(bytes.byteLength),
+      'Content-Length': String(length),
       'Content-Range': 'bytes ' + start + '-' + end + '/' + totalBytes,
       'Accept-Ranges': 'bytes',
       ETag: '"fmp4-test-v1"'
@@ -170,48 +184,24 @@ test('streams a range crossing the startup boundary into the first 8 MiB chunk',
   } finally { env.restore(); }
 });
 
-test('streams an open-ended browser range as a truthful full 206 while fetching only aligned 8 MiB blocks', async () => {
-  const originalFixedLengthStream = globalThis.FixedLengthStream;
-  globalThis.FixedLengthStream = class extends TransformStream {
-    constructor(expectedBytes) {
-      let actualBytes = 0;
-      super({
-        transform(chunk, controller) {
-          actualBytes += chunk.byteLength;
-          if (actualBytes > expectedBytes) throw new RangeError('FixedLengthStream received too many bytes');
-          controller.enqueue(chunk);
-        },
-        flush() {
-          if (actualBytes !== expectedBytes) throw new RangeError('FixedLengthStream received too few bytes');
-        }
-      });
-    }
-  };
+test('passes open-ended MP4 playback ranges straight through without buffering the 1 MiB cache block', async () => {
   const env = setup();
   try {
     const response = await env.request('bytes=0-');
     assert.equal(response.status, 206);
     assert.equal(response.headers.get('Content-Range'), 'bytes 0-' + (TOTAL - 1) + '/' + TOTAL);
     assert.equal(response.headers.get('Content-Length'), String(TOTAL));
+    assert.equal(response.headers.get('Accept-Ranges'), 'bytes');
+    assert.equal(response.headers.get('X-Stream-Proxy'), 'archive-range');
     const body = new Uint8Array(await response.arrayBuffer());
     assert.equal(body.byteLength, TOTAL);
     assert.deepEqual(body.slice(0, 32), makeBytes(0, 32));
-    assert.deepEqual(body.slice(FIRST_CHUNK - 16, FIRST_CHUNK + 16), makeBytes(FIRST_CHUNK - 16, 32));
     assert.deepEqual(body.slice(-32), makeBytes(TOTAL - 32, 32));
+    assert.deepEqual(env.upstreamCalls.map(call => call.range), ['bytes=0-']);
     await env.flushCache();
-    assert.deepEqual(env.upstreamCalls.map(call => call.range), [
-      'bytes=0-' + (FIRST_CHUNK - 1),
-      'bytes=' + FIRST_CHUNK + '-' + (FIRST_CHUNK + CHUNK - 1),
-      'bytes=' + (FIRST_CHUNK + CHUNK) + '-' + (FIRST_CHUNK + CHUNK * 2 - 1),
-      'bytes=' + (FIRST_CHUNK + CHUNK * 2) + '-' + (FIRST_CHUNK + CHUNK * 3 - 1)
-    ]);
-  } finally {
-    env.restore();
-    if (originalFixedLengthStream === undefined) delete globalThis.FixedLengthStream;
-    else globalThis.FixedLengthStream = originalFixedLengthStream;
-  }
+    assert.equal(env.entries.size, 0, 'open-ended media streams bypass whole-block prefetch/cache');
+  } finally { env.restore(); }
 });
-
 
 test('keeps streaming verified bytes when a later edge-cache write throws synchronously', async () => {
   const originalFixedLengthStream = globalThis.FixedLengthStream;
@@ -254,41 +244,25 @@ test('keeps streaming verified bytes when a later edge-cache write throws synchr
 });
 
 
-test('streams multi-gigabyte open-ended ranges without a giant FixedLengthStream', async () => {
-  const originalFixedLengthStream = globalThis.FixedLengthStream;
+test('streams multi-gigabyte open-ended ranges directly with backpressure and one upstream Range request', async () => {
   const LARGE_TOTAL = 3 * 1024 * 1024 * 1024 + 123;
-  globalThis.FixedLengthStream = class extends TransformStream {
-    constructor(expectedBytes) {
-      if (expectedBytes > 32 * 1024 * 1024) throw new RangeError('simulated oversized FixedLengthStream');
-      super();
-    }
-  };
   const env = setup({ totalBytes: LARGE_TOTAL });
   try {
     const response = await env.request('bytes=0-');
     assert.equal(response.status, 206);
     assert.equal(response.headers.get('Content-Range'), 'bytes 0-' + (LARGE_TOTAL - 1) + '/' + LARGE_TOTAL);
-    assert.equal(response.headers.get('Content-Length'), null, 'large streams should not declare a giant fixed length');
+    assert.equal(response.headers.get('Content-Length'), String(LARGE_TOTAL));
     const reader = response.body.getReader();
     let received = 0;
-    while (received < 18 * 1024 * 1024) {
+    while (received < 2 * 1024 * 1024) {
       const chunk = await reader.read();
       assert.equal(chunk.done, false);
       received += chunk.value.byteLength;
     }
-    assert.ok(received >= 18 * 1024 * 1024);
+    assert.ok(received >= 2 * 1024 * 1024);
     await reader.cancel();
-    await env.flushCache();
-    assert.deepEqual(env.upstreamCalls.slice(0, 3).map(call => call.range), [
-      'bytes=0-' + (FIRST_CHUNK - 1),
-      'bytes=' + FIRST_CHUNK + '-' + (FIRST_CHUNK + CHUNK - 1),
-      'bytes=' + (FIRST_CHUNK + CHUNK) + '-' + (FIRST_CHUNK + CHUNK * 2 - 1)
-    ]);
-  } finally {
-    env.restore();
-    if (originalFixedLengthStream === undefined) delete globalThis.FixedLengthStream;
-    else globalThis.FixedLengthStream = originalFixedLengthStream;
-  }
+    assert.deepEqual(env.upstreamCalls.map(call => call.range), ['bytes=0-']);
+  } finally { env.restore(); }
 });
 
 test('passes through a full 200 when an upstream ignores Range rather than mislabelling it 206', async () => {
@@ -311,4 +285,59 @@ test('keeps multi-range requests on transparent upstream passthrough', async () 
     assert.equal(env.upstreamCalls.length, 1);
     assert.equal(env.upstreamCalls[0].range, 'bytes=0-10,20-30');
   } finally { env.restore(); }
+});
+
+
+test('retries a response-header timeout once but leaves the returned media body unbounded', async () => {
+  const originalFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async (_url, init = {}) => {
+    calls += 1;
+    if (calls === 1) {
+      return new Promise((_resolve, reject) => {
+        init.signal.addEventListener('abort', () => reject(init.signal.reason || new Error('aborted')), { once: true });
+      });
+    }
+    return new Response(new ReadableStream({
+      start(controller) {
+        setTimeout(() => { controller.enqueue(new Uint8Array([1, 2, 3])); controller.close(); }, 25);
+      }
+    }), { status: 206, headers: {
+      'Content-Type': 'video/mp4',
+      'Content-Length': '3',
+      'Content-Range': 'bytes 0-2/10',
+      'Accept-Ranges': 'bytes'
+    } });
+  };
+  try {
+    const { fetchArchiveResource } = await import('./archive-movie-proxy.js');
+    const fetched = await fetchArchiveResource(ARCHIVE_URL, {
+      method: 'GET',
+      headers: { Range: 'bytes=0-' }
+    }, { headerTimeoutMs: 5 });
+    assert.equal(calls, 2, 'a stalled header response gets one bounded retry');
+    assert.equal(fetched.response.status, 206);
+    await new Promise(resolve => setTimeout(resolve, 35));
+    assert.deepEqual(new Uint8Array(await fetched.response.arrayBuffer()), new Uint8Array([1, 2, 3]));
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test('forwards identity encoding and exact Range headers to Archive storage', async () => {
+  const originalFetch = globalThis.fetch;
+  let receivedHeaders;
+  globalThis.fetch = async (_url, init = {}) => {
+    receivedHeaders = new Headers(init.headers);
+    return new Response(new Uint8Array([1]), { status: 206, headers: {
+      'Content-Type': 'video/mp4',
+      'Content-Length': '1',
+      'Content-Range': 'bytes 20-20/100',
+      'Accept-Ranges': 'bytes'
+    } });
+  };
+  try {
+    const { fetchArchiveResource } = await import('./archive-movie-proxy.js');
+    await fetchArchiveResource(ARCHIVE_URL, { headers: { Range: 'bytes=20-' } });
+    assert.equal(receivedHeaders.get('Range'), 'bytes=20-');
+    assert.equal(receivedHeaders.get('Accept-Encoding'), 'identity');
+  } finally { globalThis.fetch = originalFetch; }
 });
