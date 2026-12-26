@@ -117,3 +117,23 @@ test('uses the smallest matching 512kb rendition when Archive stores duplicates'
   ];
   assert.equal(getLowBandwidthArchiveVideoCandidate(files, 'film.mp4')?.name, 'film_512kb.mp4');
 });
+
+
+test('advances only the currently active MP4 source and preserves its playhead', async () => {
+  const { advanceArchivePlaybackSource } = await import('./archivePlayback.js');
+  const state = { status: 'ready', index: 0, sources: [{ url: 'edge.mp4' }, { url: 'direct.mp4' }] };
+  assert.deepEqual(
+    advanceArchivePlaybackSource(state, 'edge.mp4', 125, 600),
+    { ...state, index: 1, resumeAt: 125 }
+  );
+  assert.equal(advanceArchivePlaybackSource(state, 'stale.mp4', 125, 600), state);
+});
+
+test('exhausting MP4 alternatives switches to the Archive embed fallback', async () => {
+  const { advanceArchivePlaybackSource } = await import('./archivePlayback.js');
+  const state = { status: 'ready', index: 1, sources: [{ url: 'edge.mp4' }, { url: 'direct.mp4' }], resumeAt: 40 };
+  assert.deepEqual(
+    advanceArchivePlaybackSource(state, 'direct.mp4', 125, 100),
+    { status: 'fallback', index: 0, sources: [], resumeAt: 0 }
+  );
+});
