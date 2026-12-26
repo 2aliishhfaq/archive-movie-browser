@@ -90,3 +90,30 @@ test('prefers the best derivative when Archive has duplicate files for one episo
   ]);
   assert.equal(seasons[0].episodes[0].file, 'S01E01.ia.mp4');
 });
+
+
+test('finds the smaller 512kb H.264 copy belonging to the exact same Archive file path', async () => {
+  const { getLowBandwidthArchiveVideoCandidate } = await import('./archivePlayback.js');
+  const files = [
+    { name: 'Season 1/Film.mp4', format: 'MPEG4', size: '900000000' },
+    { name: 'Season 1/Film_512kb.mp4', format: '512Kb MPEG4', size: '90000000' },
+    { name: 'Season 1/Film.ia.mp4', format: 'h.264 IA', size: '800000000' },
+    { name: 'Season 2/Film_512kb.mp4', format: '512Kb MPEG4', size: '80000000' },
+    { name: 'Season 1/Other_512kb.mp4', format: '512Kb MPEG4', size: '70000000' },
+  ];
+  assert.equal(
+    getLowBandwidthArchiveVideoCandidate(files, 'Season 1/Film.ia.mp4')?.name,
+    'Season 1/Film_512kb.mp4'
+  );
+  assert.equal(getLowBandwidthArchiveVideoCandidate(files, 'Season 1/Other.mp4'), null);
+  assert.equal(getLowBandwidthArchiveVideoCandidate(files, ''), null);
+});
+
+test('uses the smallest matching 512kb rendition when Archive stores duplicates', async () => {
+  const { getLowBandwidthArchiveVideoCandidate } = await import('./archivePlayback.js');
+  const files = [
+    { name: 'film_512kb.mp4', format: 'MPEG4', size: '100000000' },
+    { name: 'film_low.mp4', format: '512Kb MPEG4', size: '70000000' },
+  ];
+  assert.equal(getLowBandwidthArchiveVideoCandidate(files, 'film.mp4')?.name, 'film_low.mp4');
+});
