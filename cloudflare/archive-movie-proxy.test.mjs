@@ -341,3 +341,38 @@ test('forwards identity encoding and exact Range headers to Archive storage', as
     assert.equal(receivedHeaders.get('Accept-Encoding'), 'identity');
   } finally { globalThis.fetch = originalFetch; }
 });
+
+
+test('retries one transient Archive 503 for a normal streaming Range request', async () => {
+  const originalFetch = globalThis.fetch;
+  let calls = 0;
+  let receivedRange = '';
+  globalThis.fetch = async (_url, init = {}) => {
+    calls += 1;
+    receivedRange = new Headers(init.headers).get('Range');
+    if (calls === 1) return new Response('origin temporarily unavailable', { status: 503 });
+    return new Response(new Uint8Array([7, 8, 9]), { status: 206, headers: {
+      'Content-Type': 'video/mp4',
+      'Content-Length': '3',
+      'Content-Range': 'bytes 12-14/100',
+      'Accept-Ranges': 'bytes'
+    } });
+  };
+  try {
+    const { fetchArchiveResource } = await import('./archive-movie-proxy.js');
+    const fetched = await fetchArchiveResource(ARCHIVE_URL, { headers: { Range: 'bytes=12-' } });
+    assert.equal(calls, 2);
+    assert.equal(receivedRange, 'bytes=12-');
+    assert.equal(fetched.response.status, 206);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test('forwards an unsatisfiable Range as 416 with Archive Content-Range intact', async () => {
+  const env = setup();
+  try {
+    const response = await env.request('bytes=' + (TOTAL + 10) + '-');
+    assert.equal(response.status, 416);
+    assert.equal(response.headers.get('Content-Range'), 'bytes */' + TOTAL);
+    assert.equal(response.headers.get('Accept-Ranges'), 'bytes');
+  } finally { env.restore(); }
+});
