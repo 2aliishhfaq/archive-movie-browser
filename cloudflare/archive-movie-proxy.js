@@ -959,9 +959,10 @@ async function handleFmp4Range(request, target, ctx) {
     });
   }
 
-  // For open-ended browser ranges, advertise the full remaining representation.
-  // The response body still pulls aligned 8 MiB blocks on demand and streams them.
-  const end = requested.end === null ? total - 1 : Math.min(requested.end, total - 1);
+  // This cache path is reserved for bounded ranges only. Open-ended playback is
+  // returned by the transparent origin passthrough so headers and first bytes are
+  // available without waiting for an entire aligned cache block.
+  const end = Math.min(requested.end, total - 1);
   const responseHeaders = new Headers({
     ...cors,
     "Content-Type": "video/mp4",
@@ -979,14 +980,8 @@ async function handleFmp4Range(request, target, ctx) {
 
   const responseLength = end - requested.start + 1;
   const body = fmp4RangeBody(request, target, ctx, firstBlock, requested.start, end);
-  // Keep FixedLengthStream for bounded ranges only. Large open-ended browser requests
-  // can span multi-gigabyte files; a plain backpressure-aware stream with Content-Range
-  // avoids imposing a giant fixed-length transform on the entire playback session.
-  // HTTP/2 carries the stream length naturally, while Content-Range remains authoritative.
-  const responseBody = responseLength <= FMP4_MAX_CACHEABLE_RANGE_BYTES
-    ? withFixedLengthStream(body, responseLength)
-    : body;
-  if (responseLength > FMP4_MAX_CACHEABLE_RANGE_BYTES) responseHeaders.delete("Content-Length");
+  // parseExplicitByteRange only admits bounded cacheable ranges (at most 32 MiB).
+  const responseBody = withFixedLengthStream(body, responseLength);
   return new Response(responseBody, {
     status: 206,
     headers: responseHeaders
