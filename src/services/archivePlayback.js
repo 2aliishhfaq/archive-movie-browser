@@ -203,3 +203,13 @@ export function groupArchiveSeasons(files = []) {
       episodes: seasonEpisodes.sort((left, right) => left.episode - right.episode || left.file.localeCompare(right.file)),
     }));
 }
+
+
+/** Advance a failed/stalled MP4 source without losing the current playback position. */
+export function advanceArchivePlaybackSource(state, sourceUrl, time, duration) {
+  if (!state || state.sources?.[state.index]?.url !== sourceUrl) return state;
+  const resumeAt = getFailoverResumeTime(time, duration);
+  return state.index + 1 < state.sources.length
+    ? { ...state, index: state.index + 1, resumeAt }
+    : { ...state, status: 'fallback', sources: [], index: 0, resumeAt: 0 };
+}
