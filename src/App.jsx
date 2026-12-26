@@ -1,4 +1,4 @@
-import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { addArchiveStreamProxyFallbacks, getArchiveStreamUrl, prefersEdgeStreamProxy } from './services/archiveStream.js';
 import { isAdminPath } from './services/appRoutes.js';
 import { normalizeSelectedMovie } from './services/movieSelection.js';
@@ -589,13 +589,13 @@ function MoviePlayerModal({
   const videoRef = useRef(null);
   const startupRecoveryTimerRef = useRef(null);
   const stallRecoveryTimerRef = useRef(null);
-  const clearRecoveryTimers = () => {
+  const clearRecoveryTimers = useCallback(() => {
     if (startupRecoveryTimerRef.current !== null) window.clearTimeout(startupRecoveryTimerRef.current);
     if (stallRecoveryTimerRef.current !== null) window.clearTimeout(stallRecoveryTimerRef.current);
     startupRecoveryTimerRef.current = null;
     stallRecoveryTimerRef.current = null;
-  };
-  const advanceStreamSource = sourceUrl => {
+  }, []);
+  const advanceStreamSource = useCallback(sourceUrl => {
     clearRecoveryTimers();
     const video = videoRef.current;
     setPlayback(current => {
@@ -605,17 +605,29 @@ function MoviePlayerModal({
         ? { ...current, index: current.index + 1, resumeAt }
         : { ...current, status: 'fallback', sources: [], index: 0, resumeAt: 0 };
     });
-  };
-  const scheduleStallRecovery = video => {
-    if (!video || video.paused || video.ended || !activeVideoSource?.url) return;
+  }, [clearRecoveryTimers, setPlayback]);
+
+  const scheduleStallRecovery = useCallback((video, sourceUrl) => {
+    if (!video || video.paused || video.ended || !sourceUrl) return;
     if (stallRecoveryTimerRef.current !== null) window.clearTimeout(stallRecoveryTimerRef.current);
-    const sourceUrl = activeVideoSource.url;
     stallRecoveryTimerRef.current = window.setTimeout(() => advanceStreamSource(sourceUrl), 25_000);
-  };
+  }, [advanceStreamSource]);
 
   // Metadata preload starts the MP4 request without pulling a large initial buffer.
   // If the first frame never arrives, try the next route/quality; later stalls get
   // a separate 25-second recovery budget so slow links are not switched too eagerly.
+
+  // Keep every movie-specific calculation inside the player boundary. A malformed
+  // legacy item or an unexpected player state must not crash the catalogue screen.
+  const selectedVideoLink = videoLinks[selectedEpisodeIndex]?.url || selected?.movie_link || '';
+  const archivePlayerUrl = getArchiveEmbedUrl(selectedVideoLink);
+  const downloadUrl = getDownloadUrl(selectedVideoLink, selected?.movie_name, selected?.direct_archive);
+  const activeVideoSource = playback?.sources?.[playback?.index] || null;
+  const seasons = Array.isArray(archiveMedia?.seasons) ? archiveMedia.seasons : [];
+  const activeSeason = seasons.find(item => String(item.season) === archiveMedia.selectedSeason) || null;
+  const selectedPoster = getOptimizedPosterUrl(selected?.poster, { compact: compactPosters }) || selected?.poster || undefined;
+
+  const scheduleCurrentStallRecovery = video => scheduleStallRecovery(video, activeVideoSource?.url);
   useEffect(() => {
     clearRecoveryTimers();
     if (!activeVideoSource || isHlsSource(activeVideoSource.url)) return undefined;
@@ -626,18 +638,7 @@ function MoviePlayerModal({
       advanceStreamSource(sourceUrl);
     }, 35_000);
     return clearRecoveryTimers;
-  }, [activeVideoSource?.url]);
-
-  // Keep every movie-specific calculation inside the player boundary. A malformed
-  // legacy item or an unexpected player state must not crash the catalogue screen.
-  const selectedVideoLink = videoLinks[selectedEpisodeIndex]?.url || selected?.movie_link || '';
-  const archivePlayerUrl = getArchiveEmbedUrl(selectedVideoLink);
-  const downloadUrl = getDownloadUrl(selectedVideoLink, selected?.movie_name, selected?.direct_archive);
-  const sources = Array.isArray(playback?.sources) ? playback.sources : [];
-  const activeVideoSource = sources[playback?.index] || null;
-  const seasons = Array.isArray(archiveMedia?.seasons) ? archiveMedia.seasons : [];
-  const activeSeason = seasons.find(item => String(item.season) === archiveMedia.selectedSeason) || null;
-  const selectedPoster = getOptimizedPosterUrl(selected?.poster, { compact: compactPosters }) || selected?.poster || undefined;
+  }, [activeVideoSource?.url, advanceStreamSource, clearRecoveryTimers]);
 
   return <section className="player-modal" role="dialog" aria-modal="true" aria-label={selected.movie_name} onClick={event => event.stopPropagation()}>
     <div className="player-modal-top player-modal-top-clean">
@@ -670,8 +671,8 @@ function MoviePlayerModal({
                 onLoadedData={() => { clearRecoveryTimers(); onPlaybackReady?.(); }}
                 onCanPlay={clearRecoveryTimers}
                 onPlaying={clearRecoveryTimers}
-                onWaiting={event => scheduleStallRecovery(event.currentTarget)}
-                onStalled={event => scheduleStallRecovery(event.currentTarget)}
+                onWaiting={event => scheduleCurrentStallRecovery(event.currentTarget)}
+                onStalled={event => scheduleCurrentStallRecovery(event.currentTarget)}
                 onError={() => advanceStreamSource(activeVideoSource.url)}>
                 <source src={getArchiveStreamUrl(activeVideoSource.url)} type="video/mp4" />
                 <a href={activeVideoSource.url}>Open video source</a>
