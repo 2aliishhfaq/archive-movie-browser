@@ -35,11 +35,10 @@ export function createWatchProgressId({
   const episodeFallback = 'episode-' + (Math.max(0, Number(episodeIndex) || 0) + 1);
   // Different Archive encodes (.ia.mp4 / _512kb.mp4 / .mp4) are the same episode.
   const canonicalFile = String(archiveFile || episodeFallback)
-    .replace(/\\\\/g, '/')
     .split('/')
     .map(part => part.toLowerCase())
     .join('/')
-    .replace(/(?:\\.ia)?\\.(?:mp4|m4v|mpeg4)$/i, '')
+    .replace(/(?:\.ia)?\.(?:mp4|m4v|mpeg4)$/i, '')
     .replace(/_512kb$/i, '');
   const movieKey = String(movieId || movieTitle || archiveId || source || 'movie').trim().toLowerCase();
   const mediaKey = archiveId
