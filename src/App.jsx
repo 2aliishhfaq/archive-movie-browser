@@ -11,6 +11,7 @@ import { HLS_PLAYBACK_CONFIG } from './services/hlsPlayback.js';
 import { createHlsRecoveryController, getNativeHlsRecoveryAction, HLS_RECOVERY_LIMITS } from './services/hlsRecovery.js';
 import { CATALOG_EDGE_URL, MOVIE_CHANGE_KEY } from './services/catalogClient.js';
 import { advanceArchivePlaybackSource, buildArchivePlaybackSources, getArchiveItemFileName, getArchiveItemIdentifier, getArchiveVideoCandidates, getLowBandwidthArchiveVideoCandidate, groupArchiveSeasons, getFailoverResumeTime } from './services/archivePlayback.js';
+import { clearWatchProgress, createWatchProgressId, formatWatchTime, readWatchProgress, saveWatchProgress } from './services/watchProgress.js';
 
 const imageFallback = 'https://placehold.co/480x720/171717/f5f5f5?text=No+Poster';
 const INSTALL_CHECK_INTERVAL = 24 * 60 * 60 * 1000;
@@ -589,6 +590,9 @@ function MoviePlayerModal({
   const videoRef = useRef(null);
   const startupRecoveryTimerRef = useRef(null);
   const stallRecoveryTimerRef = useRef(null);
+  const activeWatchContextRef = useRef({ progressId: '' });
+  const lastProgressWriteRef = useRef({ progressId: '', at: 0 });
+  const [resumeOffer, setResumeOffer] = useState({ progressId: '', record: null, checked: false });
   const clearRecoveryTimers = useCallback(() => {
     if (startupRecoveryTimerRef.current !== null) window.clearTimeout(startupRecoveryTimerRef.current);
     if (stallRecoveryTimerRef.current !== null) window.clearTimeout(stallRecoveryTimerRef.current);
@@ -619,14 +623,82 @@ function MoviePlayerModal({
   const archivePlayerUrl = getArchiveEmbedUrl(selectedVideoLink);
   const downloadUrl = getDownloadUrl(selectedVideoLink, selected?.movie_name, selected?.direct_archive);
   const activeVideoSource = playback?.sources?.[playback?.index] || null;
+  const watchProgressId = createWatchProgressId({
+    movieId: selected?.id,
+    movieTitle: selected?.movie_name,
+    source: selectedVideoLink,
+    fileName: activeVideoSource?.fileName,
+    episodeIndex: selectedEpisodeIndex,
+  });
+  activeWatchContextRef.current = { progressId: watchProgressId };
+  const progressChecked = resumeOffer.checked && resumeOffer.progressId === watchProgressId;
+  const savedProgress = progressChecked ? resumeOffer.record : null;
+  const showResumePrompt = Boolean(
+    activeVideoSource && !isHlsSource(activeVideoSource.url) && savedProgress?.position > 0 && playback.resumeAt <= 0
+  );
+  const showProgressLookup = Boolean(activeVideoSource && !isHlsSource(activeVideoSource.url) && !progressChecked);
   const seasons = Array.isArray(archiveMedia?.seasons) ? archiveMedia.seasons : [];
   const activeSeason = seasons.find(item => String(item.season) === archiveMedia.selectedSeason) || null;
   const selectedPoster = getOptimizedPosterUrl(selected?.poster, { compact: compactPosters }) || selected?.poster || undefined;
 
+  const persistWatchProgress = useCallback((video, force = false) => {
+    const progressId = activeWatchContextRef.current.progressId;
+    if (!video || !progressId || !Number.isFinite(video.currentTime) || !Number.isFinite(video.duration) || video.duration <= 0) return false;
+    const now = Date.now();
+    const last = lastProgressWriteRef.current;
+    if (!force && last.progressId === progressId && now - last.at < 5_000) return false;
+    lastProgressWriteRef.current = { progressId, at: now };
+    return saveWatchProgress(progressId, video.currentTime, video.duration, now);
+  }, []);
+
+  const continueWatching = () => {
+    if (!savedProgress) return;
+    lastProgressWriteRef.current = { progressId: watchProgressId, at: 0 };
+    setPlayback(current => ({ ...current, resumeAt: savedProgress.position }));
+    setResumeOffer({ progressId: watchProgressId, record: null, checked: true });
+  };
+
+  const startFromBeginning = () => {
+    clearWatchProgress(watchProgressId);
+    lastProgressWriteRef.current = { progressId: watchProgressId, at: 0 };
+    setPlayback(current => ({ ...current, resumeAt: 0 }));
+    setResumeOffer({ progressId: watchProgressId, record: null, checked: true });
+  };
+
+  const closePlayer = () => {
+    persistWatchProgress(videoRef.current, true);
+    onClose();
+  };
+
   const scheduleCurrentStallRecovery = video => scheduleStallRecovery(video, activeVideoSource?.url);
   useEffect(() => {
+    setResumeOffer({
+      progressId: watchProgressId,
+      record: readWatchProgress(watchProgressId),
+      checked: true,
+    });
+    lastProgressWriteRef.current = { progressId: watchProgressId, at: 0 };
+  }, [watchProgressId]);
+
+  useEffect(() => {
+    const saveCurrent = () => persistWatchProgress(videoRef.current, true);
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') saveCurrent();
+    };
+    window.addEventListener('reelbox:save-watch-progress', saveCurrent);
+    window.addEventListener('pagehide', saveCurrent);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      saveCurrent();
+      window.removeEventListener('reelbox:save-watch-progress', saveCurrent);
+      window.removeEventListener('pagehide', saveCurrent);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [persistWatchProgress]);
+
+  useEffect(() => {
     clearRecoveryTimers();
-    if (!activeVideoSource || isHlsSource(activeVideoSource.url)) return undefined;
+    if (showResumePrompt || showProgressLookup || !activeVideoSource || isHlsSource(activeVideoSource.url)) return undefined;
     const sourceUrl = activeVideoSource.url;
     startupRecoveryTimerRef.current = window.setTimeout(() => {
       const video = videoRef.current;
@@ -634,11 +706,11 @@ function MoviePlayerModal({
       advanceStreamSource(sourceUrl);
     }, 35_000);
     return clearRecoveryTimers;
-  }, [activeVideoSource?.url, advanceStreamSource, clearRecoveryTimers]);
+  }, [activeVideoSource?.url, advanceStreamSource, clearRecoveryTimers, showProgressLookup, showResumePrompt]);
 
   return <section className="player-modal" role="dialog" aria-modal="true" aria-label={selected.movie_name} onClick={event => event.stopPropagation()}>
     <div className="player-modal-top player-modal-top-clean">
-      <button className="close" onClick={onClose} aria-label="Close player">×</button>
+      <button className="close" onClick={closePlayer} aria-label="Close player">×</button>
     </div>
     {videoLinks.length > 1 && <div className="episode-tabs" role="tablist" aria-label="Movie episodes">
       {videoLinks.map((link, index) => <button
@@ -657,22 +729,38 @@ function MoviePlayerModal({
           ? isHlsSource(activeVideoSource.url)
             ? <HlsVideoPlayer key={activeVideoSource.url} source={activeVideoSource.url} poster={selectedPoster}
                 onPlaybackError={() => setPlayback(current => ({ ...current, status: 'fallback', sources: [], index: 0 }))} />
-            : <video ref={videoRef} key={activeVideoSource.url} controls autoPlay playsInline preload="metadata" poster={selectedPoster}
-                onLoadedMetadata={event => {
-                  if (playback.resumeAt > 0) {
-                    event.currentTarget.currentTime = getFailoverResumeTime(playback.resumeAt, event.currentTarget.duration);
-                    setPlayback(current => ({ ...current, resumeAt: 0 }));
-                  }
-                }}
-                onLoadedData={() => { clearRecoveryTimers(); onPlaybackReady?.(); }}
-                onCanPlay={clearRecoveryTimers}
-                onPlaying={clearRecoveryTimers}
-                onWaiting={event => scheduleCurrentStallRecovery(event.currentTarget)}
-                onStalled={event => scheduleCurrentStallRecovery(event.currentTarget)}
-                onError={() => advanceStreamSource(activeVideoSource.url)}>
-                <source src={getArchiveStreamUrl(activeVideoSource.url)} type="video/mp4" />
-                <a href={activeVideoSource.url}>Open video source</a>
-              </video>
+            : showProgressLookup
+              ? <div className="player-loading" role="status"><span className="player-spinner" /><strong>Checking your place…</strong><small>Loading this device's saved playback position.</small></div>
+              : showResumePrompt
+                ? <div className="watch-resume-prompt" role="group" aria-label="Resume playback">
+                    <div className="watch-resume-card">
+                      <p className="watch-resume-eyebrow">WELCOME BACK</p>
+                      <h2>Continue watching?</h2>
+                      <p className="watch-resume-copy">Your last position was <strong>{formatWatchTime(savedProgress.position)}</strong>.</p>
+                      <button className="watch-resume-continue" type="button" onClick={continueWatching}>CONTINUE WATCHING</button>
+                      <button className="watch-resume-restart" type="button" onClick={startFromBeginning}>START FROM BEGINNING</button>
+                    </div>
+                  </div>
+                : <video ref={videoRef} key={activeVideoSource.url} controls autoPlay playsInline preload="metadata" poster={selectedPoster}
+                    onLoadedMetadata={event => {
+                      if (playback.resumeAt > 0) {
+                        event.currentTarget.currentTime = getFailoverResumeTime(playback.resumeAt, event.currentTarget.duration);
+                        setPlayback(current => ({ ...current, resumeAt: 0 }));
+                      }
+                    }}
+                    onTimeUpdate={event => persistWatchProgress(event.currentTarget)}
+                    onPause={event => persistWatchProgress(event.currentTarget, true)}
+                    onSeeked={event => persistWatchProgress(event.currentTarget, true)}
+                    onEnded={() => clearWatchProgress(watchProgressId)}
+                    onLoadedData={() => { clearRecoveryTimers(); onPlaybackReady?.(); }}
+                    onCanPlay={clearRecoveryTimers}
+                    onPlaying={clearRecoveryTimers}
+                    onWaiting={event => scheduleCurrentStallRecovery(event.currentTarget)}
+                    onStalled={event => scheduleCurrentStallRecovery(event.currentTarget)}
+                    onError={() => advanceStreamSource(activeVideoSource.url)}>
+                    <source src={getArchiveStreamUrl(activeVideoSource.url)} type="video/mp4" />
+                    <a href={activeVideoSource.url}>Open video source</a>
+                  </video>
           : archivePlayerUrl
             ? <iframe key={archivePlayerUrl} title={selected.movie_name + ' — Internet Archive fallback player'} src={archivePlayerUrl} width="640" height="480" allow="autoplay; fullscreen; picture-in-picture; encrypted-media" allowFullScreen loading="eager" referrerPolicy="strict-origin-when-cross-origin" />
             : <div className="player-unavailable"><strong>This video could not start in the player.</strong><a href={selectedVideoLink} target="_blank" rel="noreferrer">Open on Internet Archive</a></div>}
@@ -724,6 +812,15 @@ function MovieBrowser() {
   const [showInstallNotice, setShowInstallNotice] = useState(false);
   const [installHelp, setInstallHelp] = useState(false);
 
+  function saveCurrentPlayerPosition() {
+    if (typeof window !== 'undefined') window.dispatchEvent(new Event('reelbox:save-watch-progress'));
+  }
+
+  function closeSelectedMovie() {
+    saveCurrentPlayerPosition();
+    setSelected(null);
+  }
+
   function selectMovie(candidate) {
     const movie = normalizeSelectedMovie(candidate);
     if (!movie) return;
@@ -735,6 +832,7 @@ function MovieBrowser() {
   }
 
   function selectMovieEpisode(index) {
+    saveCurrentPlayerPosition();
     const links = normalizeMovieLinks(selected?.movie_links, selected?.movie_link);
     if (!Number.isInteger(index) || index < 0 || index >= links.length || index === selectedEpisodeIndex) return;
     setSelectedEpisodeIndex(index);
@@ -1095,7 +1193,7 @@ function MovieBrowser() {
   }, [selected]);
 
   useEffect(() => {
-    const onKey = e => { if (e.key === 'Escape') setSelected(null); };
+    const onKey = e => { if (e.key === 'Escape') closeSelectedMovie(); };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
@@ -1149,7 +1247,7 @@ function MovieBrowser() {
         <button className="install-action" type="button" onClick={() => setInstallHelp(false)}>GOT IT</button>
       </section>
     </div>}
-    {selected && <div className="modal-backdrop" role="presentation" onClick={() => setSelected(null)}>
+    {selected && <div className="modal-backdrop" role="presentation" onClick={closeSelectedMovie}>
       <ErrorBoundary
         key={String(selected.id) + ':' + selected.movie_link}
         resetKey={String(selected.id) + ':' + selected.movie_link}
@@ -1159,14 +1257,14 @@ function MovieBrowser() {
             <p>Your ReelBox catalogue is still available. Close this panel or open the film directly.</p>
             <div className="player-error-actions">
               <a href={selected.movie_link} target="_blank" rel="noreferrer">OPEN ON INTERNET ARCHIVE</a>
-              <button type="button" onClick={() => setSelected(null)}>CLOSE PLAYER</button>
+              <button type="button" onClick={closeSelectedMovie}>CLOSE PLAYER</button>
             </div>
           </div>
         </section>}
       >
         <MoviePlayerModal
           selected={selected}
-          onClose={() => setSelected(null)}
+          onClose={closeSelectedMovie}
           playback={playback}
           setPlayback={setPlayback}
           archiveMedia={archiveMedia}
