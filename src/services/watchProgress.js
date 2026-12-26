@@ -32,10 +32,19 @@ export function createWatchProgressId({
 } = {}) {
   const archiveId = getArchiveItemIdentifier(source);
   const archiveFile = fileName || getArchiveItemFileName(source);
+  const episodeFallback = 'episode-' + (Math.max(0, Number(episodeIndex) || 0) + 1);
+  // Different Archive encodes (.ia.mp4 / _512kb.mp4 / .mp4) are the same episode.
+  const canonicalFile = String(archiveFile || episodeFallback)
+    .replace(/\\\\/g, '/')
+    .split('/')
+    .map(part => part.toLowerCase())
+    .join('/')
+    .replace(/(?:\\.ia)?\\.(?:mp4|m4v|mpeg4)$/i, '')
+    .replace(/_512kb$/i, '');
   const movieKey = String(movieId || movieTitle || archiveId || source || 'movie').trim().toLowerCase();
   const mediaKey = archiveId
-    ? archiveId.toLowerCase() + ':' + String(archiveFile || ('episode-' + (Math.max(0, Number(episodeIndex) || 0) + 1))).toLowerCase()
-    : String(archiveFile || ('episode-' + (Math.max(0, Number(episodeIndex) || 0) + 1))).toLowerCase();
+    ? archiveId.toLowerCase() + ':' + canonicalFile
+    : canonicalFile;
   return [movieKey, mediaKey].join('|').slice(0, 900);
 }
 
@@ -97,7 +106,9 @@ export function saveWatchProgress(progressId, position, duration, now = Date.now
 export function clearWatchProgress(progressId) {
   if (typeof progressId !== 'string' || !progressId) return false;
   const records = readRecords();
-  if (!Object.prototype.hasOwnProperty.call(records, progressId)) return true;
+  if (!Object.prototype.hasOwnProperty.call(records, progressId)) {
+    return Object.keys(records).length ? true : removeLocalStorage(WATCH_PROGRESS_STORAGE_KEY);
+  }
   delete records[progressId];
   if (Object.keys(records).length) return writeLocalStorage(WATCH_PROGRESS_STORAGE_KEY, JSON.stringify(records));
   return removeLocalStorage(WATCH_PROGRESS_STORAGE_KEY);
