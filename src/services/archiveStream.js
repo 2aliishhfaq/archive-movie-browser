@@ -47,3 +47,25 @@ export function getArchiveStreamProxyUrl(source) {
     return null;
   }
 }
+
+
+/** Add a Worker-path alternative beside each direct Archive MP4 source. */
+export function addArchiveStreamProxyFallbacks(sources = [], preferProxy = prefersEdgeStreamProxy()) {
+  const result = [];
+  const seen = new Set();
+  const add = source => {
+    if (!source || typeof source.url !== 'string' || seen.has(source.url)) return;
+    seen.add(source.url);
+    result.push(source);
+  };
+  for (const source of Array.isArray(sources) ? sources : []) {
+    const proxyUrl = getArchiveStreamProxyUrl(source?.url);
+    const proxySource = proxyUrl
+      ? { ...source, server: String(source.server || 'ARCHIVE') + '-EDGE', url: proxyUrl }
+      : null;
+    if (preferProxy) add(proxySource);
+    add(source);
+    if (!preferProxy) add(proxySource);
+  }
+  return result;
+}
