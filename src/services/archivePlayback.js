@@ -52,7 +52,7 @@ export function getLowBandwidthArchiveVideoCandidate(files = [], currentFileName
     .split('/')
     .map(part => part.toLowerCase())
     .join('/')
-    .replace(/(?:\\.ia)?\\.(?:mp4|m4v|mpeg4)$/i, '')
+    .replace(/(?:\.ia)?\.(?:mp4|m4v|mpeg4)$/i, '')
     .replace(/_512kb$/i, '');
   const current = normalize(currentFileName);
   if (!current) return null;
@@ -60,8 +60,8 @@ export function getLowBandwidthArchiveVideoCandidate(files = [], currentFileName
     .filter(file => {
       if (!file || typeof file.name !== 'string' || !VIDEO_FILE.test(file.name)) return false;
       if (normalize(file.name) !== current) return false;
-      return /_512kb\\.(?:mp4|m4v|mpeg4)$/i.test(file.name) ||
-        /512\\s?kb/i.test(String(file.format || ''));
+      return /_512kb\.(?:mp4|m4v|mpeg4)$/i.test(file.name) ||
+        /512\s?kb/i.test(String(file.format || ''));
     })
     .sort((left, right) => {
       const leftSize = Number(left.size) || Number.POSITIVE_INFINITY;
