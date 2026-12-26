@@ -105,7 +105,7 @@ test('finds the smaller 512kb H.264 copy belonging to the exact same Archive fil
     getLowBandwidthArchiveVideoCandidate(files, 'Season 1/Film.ia.mp4')?.name,
     'Season 1/Film_512kb.mp4'
   );
-  assert.equal(getLowBandwidthArchiveVideoCandidate(files, 'Season 1/Other.mp4'), null);
+  assert.equal(getLowBandwidthArchiveVideoCandidate(files, 'Season 1/Another.mp4'), null);
   assert.equal(getLowBandwidthArchiveVideoCandidate(files, ''), null);
 });
 
