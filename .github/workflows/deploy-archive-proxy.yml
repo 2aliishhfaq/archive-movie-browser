@@ -2,7 +2,7 @@ name: Deploy Archive video proxy
 
 on:
   push:
-    branches: [main]
+    branches: [main, feat/admin-maintenance-mode]
     paths:
       - 'cloudflare/**'
       - 'package.json'
@@ -32,6 +32,12 @@ jobs:
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Verify proxy tests
         run: npm run test:stream
+      - name: Validate the Worker bundle without changing production
+        working-directory: cloudflare
+        run: npx --no-install wrangler deploy --config wrangler.jsonc --dry-run
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       - name: Deploy the configured archive-movie-proxy Worker
         working-directory: cloudflare
         run: npx --no-install wrangler deploy --config wrangler.jsonc

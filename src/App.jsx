@@ -1,5 +1,5 @@
-import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
-import { getArchiveStreamUrl } from './services/archiveStream.js';
+import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { addArchiveStreamProxyFallbacks, getArchiveStreamUrl, prefersEdgeStreamProxy } from './services/archiveStream.js';
 import { isAdminPath } from './services/appRoutes.js';
 import { normalizeSelectedMovie } from './services/movieSelection.js';
 import { normalizeMovieLinks } from './services/movieLinks.js';
@@ -10,7 +10,7 @@ import { normalizeHomeCatalog } from './services/catalogShelves.js';
 import { HLS_PLAYBACK_CONFIG } from './services/hlsPlayback.js';
 import { createHlsRecoveryController, getNativeHlsRecoveryAction, HLS_RECOVERY_LIMITS } from './services/hlsRecovery.js';
 import { CATALOG_EDGE_URL, MOVIE_CHANGE_KEY } from './services/catalogClient.js';
-import { buildArchivePlaybackSources, getArchiveItemFileName, getArchiveItemIdentifier, getArchiveVideoCandidates, groupArchiveSeasons, getFailoverResumeTime } from './services/archivePlayback.js';
+import { advanceArchivePlaybackSource, buildArchivePlaybackSources, getArchiveItemFileName, getArchiveItemIdentifier, getArchiveVideoCandidates, getLowBandwidthArchiveVideoCandidate, groupArchiveSeasons, getFailoverResumeTime } from './services/archivePlayback.js';
 
 const imageFallback = 'https://placehold.co/480x720/171717/f5f5f5?text=No+Poster';
 const INSTALL_CHECK_INTERVAL = 24 * 60 * 60 * 1000;
@@ -287,10 +287,12 @@ async function resolveArchivePlaybackSources(source, signal) {
     const metadataPromise = fetch('https://archive.org/metadata/' + encodeURIComponent(identifier), {
       headers: { Accept: 'application/json' },
       cache: 'force-cache',
-      signal,
+      signal: requestSignal(signal, 12_000),
     }).then(response => response.ok ? response.json() : null).catch(() => null);
     return {
-      sources: [{ server: 'ARCHIVE', url: directSource, fileName }],
+      // Start immediately. On Save-Data / 2G / 3G, prefer the Worker route but
+      // retain the original Archive CDN URL as the first fallback.
+      sources: addArchiveStreamProxyFallbacks([{ server: 'ARCHIVE', url: directSource, fileName }]),
       identifier, metadata: null, metadataPromise, seasons: [], selectedEpisode: null,
     };
   }
@@ -304,7 +306,7 @@ async function resolveArchivePlaybackSources(source, signal) {
     const response = await fetch(metadataUrl, {
       headers: { Accept: 'application/json' },
       cache: 'force-cache',
-      signal,
+      signal: requestSignal(signal, 12_000),
     });
     if (!response.ok) throw new Error('Archive metadata unavailable');
     const metadata = await response.json();
@@ -313,8 +315,18 @@ async function resolveArchivePlaybackSources(source, signal) {
 
     if (seasons.length) {
       const selectedEpisode = seasons[0].episodes[0];
+      const preferredSources = addArchiveStreamProxyFallbacks(
+        buildArchivePlaybackSources(metadata, identifier, selectedEpisode.file)
+      );
+      const lowBandwidthFile = getLowBandwidthArchiveVideoCandidate(files, selectedEpisode.file);
+      const lowBandwidthSources = lowBandwidthFile
+        ? addArchiveStreamProxyFallbacks(buildArchivePlaybackSources(metadata, identifier, lowBandwidthFile.name))
+        : [];
+      const preferLowBandwidth = prefersEdgeStreamProxy() && lowBandwidthSources.length > 0;
       return {
-        sources: buildArchivePlaybackSources(metadata, identifier, selectedEpisode.file),
+        sources: (preferLowBandwidth
+          ? [...lowBandwidthSources, ...preferredSources]
+          : [...preferredSources, ...lowBandwidthSources]).slice(0, 10),
         identifier,
         metadata,
         seasons,
@@ -323,9 +335,11 @@ async function resolveArchivePlaybackSources(source, signal) {
     }
 
     const candidates = getArchiveVideoCandidates(files).slice(0, 3);
-    const sources = candidates.flatMap(file => buildArchivePlaybackSources(metadata, identifier, file.name));
+    const sources = candidates.flatMap(file => addArchiveStreamProxyFallbacks(
+      buildArchivePlaybackSources(metadata, identifier, file.name)
+    ));
     if (directSource && !sources.some(item => item.url === directSource)) {
-      sources.push({ server: 'DIRECT', url: directSource, fileName: null });
+      sources.push(...addArchiveStreamProxyFallbacks([{ server: 'DIRECT', url: directSource, fileName: null }]));
     }
     if (sources.length) {
       return {
@@ -570,17 +584,57 @@ function MoviePlayerModal({
   videoLinks,
   selectedEpisodeIndex,
   onSelectEpisode,
+  onPlaybackReady,
 }) {
+  const videoRef = useRef(null);
+  const startupRecoveryTimerRef = useRef(null);
+  const stallRecoveryTimerRef = useRef(null);
+  const clearRecoveryTimers = useCallback(() => {
+    if (startupRecoveryTimerRef.current !== null) window.clearTimeout(startupRecoveryTimerRef.current);
+    if (stallRecoveryTimerRef.current !== null) window.clearTimeout(stallRecoveryTimerRef.current);
+    startupRecoveryTimerRef.current = null;
+    stallRecoveryTimerRef.current = null;
+  }, []);
+  const advanceStreamSource = useCallback(sourceUrl => {
+    clearRecoveryTimers();
+    const video = videoRef.current;
+    setPlayback(current => advanceArchivePlaybackSource(
+      current, sourceUrl, video?.currentTime, video?.duration
+    ));
+  }, [clearRecoveryTimers, setPlayback]);
+
+  const scheduleStallRecovery = useCallback((video, sourceUrl) => {
+    if (!video || video.paused || video.ended || !sourceUrl) return;
+    if (stallRecoveryTimerRef.current !== null) window.clearTimeout(stallRecoveryTimerRef.current);
+    stallRecoveryTimerRef.current = window.setTimeout(() => advanceStreamSource(sourceUrl), 25_000);
+  }, [advanceStreamSource]);
+
+  // Metadata preload starts the MP4 request without pulling a large initial buffer.
+  // If the first frame never arrives, try the next route/quality; later stalls get
+  // a separate 25-second recovery budget so slow links are not switched too eagerly.
+
   // Keep every movie-specific calculation inside the player boundary. A malformed
   // legacy item or an unexpected player state must not crash the catalogue screen.
   const selectedVideoLink = videoLinks[selectedEpisodeIndex]?.url || selected?.movie_link || '';
   const archivePlayerUrl = getArchiveEmbedUrl(selectedVideoLink);
   const downloadUrl = getDownloadUrl(selectedVideoLink, selected?.movie_name, selected?.direct_archive);
-  const sources = Array.isArray(playback?.sources) ? playback.sources : [];
-  const activeVideoSource = sources[playback?.index] || null;
+  const activeVideoSource = playback?.sources?.[playback?.index] || null;
   const seasons = Array.isArray(archiveMedia?.seasons) ? archiveMedia.seasons : [];
   const activeSeason = seasons.find(item => String(item.season) === archiveMedia.selectedSeason) || null;
   const selectedPoster = getOptimizedPosterUrl(selected?.poster, { compact: compactPosters }) || selected?.poster || undefined;
+
+  const scheduleCurrentStallRecovery = video => scheduleStallRecovery(video, activeVideoSource?.url);
+  useEffect(() => {
+    clearRecoveryTimers();
+    if (!activeVideoSource || isHlsSource(activeVideoSource.url)) return undefined;
+    const sourceUrl = activeVideoSource.url;
+    startupRecoveryTimerRef.current = window.setTimeout(() => {
+      const video = videoRef.current;
+      if (video && video.readyState >= 2) return;
+      advanceStreamSource(sourceUrl);
+    }, 35_000);
+    return clearRecoveryTimers;
+  }, [activeVideoSource?.url, advanceStreamSource, clearRecoveryTimers]);
 
   return <section className="player-modal" role="dialog" aria-modal="true" aria-label={selected.movie_name} onClick={event => event.stopPropagation()}>
     <div className="player-modal-top player-modal-top-clean">
@@ -603,16 +657,19 @@ function MoviePlayerModal({
           ? isHlsSource(activeVideoSource.url)
             ? <HlsVideoPlayer key={activeVideoSource.url} source={activeVideoSource.url} poster={selectedPoster}
                 onPlaybackError={() => setPlayback(current => ({ ...current, status: 'fallback', sources: [], index: 0 }))} />
-            : <video key={activeVideoSource.url} controls autoPlay playsInline preload="metadata" poster={selectedPoster}
+            : <video ref={videoRef} key={activeVideoSource.url} controls autoPlay playsInline preload="metadata" poster={selectedPoster}
                 onLoadedMetadata={event => {
                   if (playback.resumeAt > 0) {
                     event.currentTarget.currentTime = getFailoverResumeTime(playback.resumeAt, event.currentTarget.duration);
                     setPlayback(current => ({ ...current, resumeAt: 0 }));
                   }
                 }}
-                onError={event => setPlayback(current => current.index + 1 < sources.length
-                  ? { ...current, index: current.index + 1, resumeAt: getFailoverResumeTime(event.currentTarget.currentTime, event.currentTarget.duration) }
-                  : { ...current, status: 'fallback', sources: [], index: 0, resumeAt: 0 })}>
+                onLoadedData={() => { clearRecoveryTimers(); onPlaybackReady?.(); }}
+                onCanPlay={clearRecoveryTimers}
+                onPlaying={clearRecoveryTimers}
+                onWaiting={event => scheduleCurrentStallRecovery(event.currentTarget)}
+                onStalled={event => scheduleCurrentStallRecovery(event.currentTarget)}
+                onError={() => advanceStreamSource(activeVideoSource.url)}>
                 <source src={getArchiveStreamUrl(activeVideoSource.url)} type="video/mp4" />
                 <a href={activeVideoSource.url}>Open video source</a>
               </video>
@@ -657,6 +714,7 @@ function MovieBrowser() {
   const [selected, setSelected] = useState(null);
   const [selectedEpisodeIndex, setSelectedEpisodeIndex] = useState(0);
   const [playback, setPlayback] = useState({ status: 'idle', sources: [], index: 0 });
+  const playbackReadyRef = useRef(false);
   const [archiveMedia, setArchiveMedia] = useState({ identifier: null, metadata: null, seasons: [], selectedSeason: '', selectedEpisodeKey: '' });
   const [loading, setLoading] = useState(() => !initialCatalog);
   const hasCatalogRef = useRef(Boolean(initialCatalog?.shelves.length));
@@ -670,6 +728,7 @@ function MovieBrowser() {
     const movie = normalizeSelectedMovie(candidate);
     if (!movie) return;
     setSelectedEpisodeIndex(0);
+    playbackReadyRef.current = false;
     setArchiveMedia({ identifier: null, metadata: null, seasons: [], selectedSeason: '', selectedEpisodeKey: '' });
     setPlayback({ status: 'resolving', sources: [], index: 0 });
     setSelected(movie);
@@ -679,6 +738,7 @@ function MovieBrowser() {
     const links = normalizeMovieLinks(selected?.movie_links, selected?.movie_link);
     if (!Number.isInteger(index) || index < 0 || index >= links.length || index === selectedEpisodeIndex) return;
     setSelectedEpisodeIndex(index);
+    playbackReadyRef.current = false;
     setArchiveMedia({ identifier: null, metadata: null, seasons: [], selectedSeason: '', selectedEpisodeKey: '' });
     setPlayback({ status: 'resolving', sources: [], index: 0 });
   }
@@ -720,9 +780,18 @@ function MovieBrowser() {
       selectedSeason: String(episode.season),
       selectedEpisodeKey: String(episode.season) + ':' + episode.episode,
     }));
+    const fastSources = addArchiveStreamProxyFallbacks(
+      buildArchivePlaybackSources(archiveMedia.metadata, archiveMedia.identifier, episode.file)
+    );
+    const lowFile = getLowBandwidthArchiveVideoCandidate(archiveMedia.metadata?.files, episode.file);
+    const lowSources = lowFile
+      ? addArchiveStreamProxyFallbacks(buildArchivePlaybackSources(archiveMedia.metadata, archiveMedia.identifier, lowFile.name))
+      : [];
+    const preferLow = prefersEdgeStreamProxy() && lowSources.length > 0;
+    playbackReadyRef.current = false;
     setPlayback({
       status: 'ready',
-      sources: buildArchivePlaybackSources(archiveMedia.metadata, archiveMedia.identifier, episode.file),
+      sources: (preferLow ? [...lowSources, ...fastSources] : [...fastSources, ...lowSources]).slice(0, 10),
       index: 0,
       resumeAt: 0,
     });
@@ -972,13 +1041,39 @@ function MovieBrowser() {
             }));
             const fileName = media.sources[0]?.fileName;
             if (!fileName || !metadata.files.some(file => file.name === fileName)) return;
-            const alternatives = buildArchivePlaybackSources(metadata, media.identifier, fileName);
-            // Keep the original explicit URL first, then append alternate Archive routes.
-            // A first-source failure can therefore fail over without waiting for a second click.
+            const preferLow = prefersEdgeStreamProxy();
+            const alternatives = addArchiveStreamProxyFallbacks(
+              buildArchivePlaybackSources(metadata, media.identifier, fileName)
+            );
+            const lowBandwidthFile = getLowBandwidthArchiveVideoCandidate(metadata.files, fileName);
+            const lowBandwidthAlternatives = lowBandwidthFile
+              ? addArchiveStreamProxyFallbacks(buildArchivePlaybackSources(metadata, media.identifier, lowBandwidthFile.name))
+              : [];
+            // A direct MP4 begins before this metadata request completes. On 2G/3G or
+            // Save-Data, prefer the 512kb derivative only while no frame has rendered.
+            // Otherwise, keep the current URL first and append CDN/edge fallbacks.
             setPlayback(current => {
               const retained = current.sources.slice(0, current.index + 1);
-              const extra = alternatives.filter(option => !retained.some(item => item.url === option.url));
-              return { ...current, status: 'ready', sources: [...retained, ...extra], index: retained.length ? current.index : 0 };
+              const currentFileName = current.sources?.[current.index]?.fileName;
+              const lowFirst = preferLow && lowBandwidthAlternatives.length > 0 &&
+                !playbackReadyRef.current && currentFileName === fileName;
+              const ordered = lowFirst
+                ? [...lowBandwidthAlternatives, ...retained, ...alternatives]
+                : [...retained, ...alternatives, ...lowBandwidthAlternatives];
+              const unique = [];
+              const seen = new Set();
+              for (const option of ordered) {
+                if (option?.url && !seen.has(option.url)) {
+                  seen.add(option.url);
+                  unique.push(option);
+                }
+              }
+              return {
+                ...current,
+                status: 'ready',
+                sources: unique.slice(0, 10),
+                index: lowFirst ? 0 : (retained.length ? current.index : 0),
+              };
             });
           });
         }
@@ -1081,6 +1176,7 @@ function MovieBrowser() {
           videoLinks={normalizeMovieLinks(selected.movie_links, selected.movie_link)}
           selectedEpisodeIndex={selectedEpisodeIndex}
           onSelectEpisode={selectMovieEpisode}
+          onPlaybackReady={() => { playbackReadyRef.current = true; }}
         />
       </ErrorBoundary>
     </div>}

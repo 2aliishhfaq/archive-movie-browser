@@ -40,6 +40,36 @@ export function getArchiveItemFileName(source) {
   }
 }
 
+
+
+/**
+ * Find Archive's smaller H.264 512kb derivative for the same upload path.
+ * The match is path-aware so a similarly named different film is never selected.
+ */
+export function getLowBandwidthArchiveVideoCandidate(files = [], currentFileName = '') {
+  const normalize = value => String(value || '')
+    .replace(/\\/g, '/')
+    .split('/')
+    .map(part => part.toLowerCase())
+    .join('/')
+    .replace(/(?:\.ia)?\.(?:mp4|m4v|mpeg4)$/i, '')
+    .replace(/_512kb$/i, '');
+  const current = normalize(currentFileName);
+  if (!current) return null;
+  return (Array.isArray(files) ? files : [])
+    .filter(file => {
+      if (!file || typeof file.name !== 'string' || !VIDEO_FILE.test(file.name)) return false;
+      if (normalize(file.name) !== current) return false;
+      return /_512kb\.(?:mp4|m4v|mpeg4)$/i.test(file.name) ||
+        /512\s?kb/i.test(String(file.format || ''));
+    })
+    .sort((left, right) => {
+      const leftSize = Number(left.size) || Number.POSITIVE_INFINITY;
+      const rightSize = Number(right.size) || Number.POSITIVE_INFINITY;
+      return leftSize - rightSize;
+    })[0] || null;
+}
+
 export function getArchiveVideoCandidates(files = []) {
   return (Array.isArray(files) ? files : [])
     .filter(file => file && typeof file.name === 'string' && file.name.length < 500 && VIDEO_FILE.test(file.name))
@@ -172,4 +202,14 @@ export function groupArchiveSeasons(files = []) {
       season,
       episodes: seasonEpisodes.sort((left, right) => left.episode - right.episode || left.file.localeCompare(right.file)),
     }));
+}
+
+
+/** Advance a failed/stalled MP4 source without losing the current playback position. */
+export function advanceArchivePlaybackSource(state, sourceUrl, time, duration) {
+  if (!state || state.sources?.[state.index]?.url !== sourceUrl) return state;
+  const resumeAt = getFailoverResumeTime(time, duration);
+  return state.index + 1 < state.sources.length
+    ? { ...state, index: state.index + 1, resumeAt }
+    : { ...state, status: 'fallback', sources: [], index: 0, resumeAt: 0 };
 }

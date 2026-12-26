@@ -13,5 +13,36 @@
   },
   "cache": {
     "enabled": true
-  }
+  },
+  "keep_vars": true,
+  "vars": {
+    "DOWNLOAD_MODE": "proxy",
+    "MEDIA_ALLOWED_ORIGINS": "https://reelboxe.vercel.app"
+  },
+  "ratelimits": [
+    {
+      "name": "STREAM_LIMITER",
+      "namespace_id": "2026121801",
+      "simple": {
+        "limit": 300,
+        "period": 60
+      }
+    },
+    {
+      "name": "HLS_LIMITER",
+      "namespace_id": "2026121802",
+      "simple": {
+        "limit": 600,
+        "period": 60
+      }
+    },
+    {
+      "name": "CATALOG_LIMITER",
+      "namespace_id": "2026121803",
+      "simple": {
+        "limit": 30,
+        "period": 60
+      }
+    }
+  ]
 }
