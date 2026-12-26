@@ -10,7 +10,7 @@ import { normalizeHomeCatalog } from './services/catalogShelves.js';
 import { HLS_PLAYBACK_CONFIG } from './services/hlsPlayback.js';
 import { createHlsRecoveryController, getNativeHlsRecoveryAction, HLS_RECOVERY_LIMITS } from './services/hlsRecovery.js';
 import { CATALOG_EDGE_URL, MOVIE_CHANGE_KEY } from './services/catalogClient.js';
-import { buildArchivePlaybackSources, getArchiveItemFileName, getArchiveItemIdentifier, getArchiveVideoCandidates, getLowBandwidthArchiveVideoCandidate, groupArchiveSeasons, getFailoverResumeTime } from './services/archivePlayback.js';
+import { advanceArchivePlaybackSource, buildArchivePlaybackSources, getArchiveItemFileName, getArchiveItemIdentifier, getArchiveVideoCandidates, getLowBandwidthArchiveVideoCandidate, groupArchiveSeasons, getFailoverResumeTime } from './services/archivePlayback.js';
 
 const imageFallback = 'https://placehold.co/480x720/171717/f5f5f5?text=No+Poster';
 const INSTALL_CHECK_INTERVAL = 24 * 60 * 60 * 1000;
@@ -598,13 +598,9 @@ function MoviePlayerModal({
   const advanceStreamSource = useCallback(sourceUrl => {
     clearRecoveryTimers();
     const video = videoRef.current;
-    setPlayback(current => {
-      if (current.sources?.[current.index]?.url !== sourceUrl) return current;
-      const resumeAt = getFailoverResumeTime(video?.currentTime, video?.duration);
-      return current.index + 1 < current.sources.length
-        ? { ...current, index: current.index + 1, resumeAt }
-        : { ...current, status: 'fallback', sources: [], index: 0, resumeAt: 0 };
-    });
+    setPlayback(current => advanceArchivePlaybackSource(
+      current, sourceUrl, video?.currentTime, video?.duration
+    ));
   }, [clearRecoveryTimers, setPlayback]);
 
   const scheduleStallRecovery = useCallback((video, sourceUrl) => {
