@@ -26,3 +26,24 @@ export function getArchiveStreamUrl(source) {
 export function isFmp4FileName(name) {
   return typeof name === 'string' && FMP4_EXTENSION.test(name);
 }
+
+
+/** True when browser network hints suggest a constrained mobile connection. */
+export function prefersEdgeStreamProxy(connection = globalThis.navigator?.connection) {
+  return connection?.saveData === true ||
+    /^(?:slow-2g|2g|3g)$/i.test(String(connection?.effectiveType || '').trim());
+}
+
+/** Build a same-origin-safe Worker URL only for HTTPS Archive MP4 resources. */
+export function getArchiveStreamProxyUrl(source) {
+  try {
+    const target = new URL(source);
+    if (target.protocol !== 'https:' || !ARCHIVE_HOST(target.hostname.toLowerCase())) return null;
+    if (!FMP4_EXTENSION.test(target.pathname)) return null;
+    const proxy = new URL('/stream', ARCHIVE_STREAM_PROXY);
+    proxy.searchParams.set('url', target.toString());
+    return proxy.toString();
+  } catch {
+    return null;
+  }
+}
