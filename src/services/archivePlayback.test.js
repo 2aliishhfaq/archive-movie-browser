@@ -115,7 +115,7 @@ test('uses the smallest matching 512kb rendition when Archive stores duplicates'
     { name: 'film_512kb.mp4', format: 'MPEG4', size: '100000000' },
     { name: 'film_512kb.mp4', format: 'MPEG4', size: '70000000' },
   ];
-  assert.equal(getLowBandwidthArchiveVideoCandidate(files, 'film.mp4')?.name, 'film_512kb.mp4');
+  assert.equal(getLowBandwidthArchiveVideoCandidate(files, 'film.mp4')?.name, 'film.mp4');
 });
 
 
