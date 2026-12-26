@@ -101,7 +101,7 @@ test('retries one transient cache-block 502 and still serves the exact requested
   } finally { env.restore(); }
 });
 
-test('returns exact 206 bytes while caching the 1 MiB startup MP4 block', async () => {
+test('caches a bounded non-zero MP4 seek inside the 1 MiB first block', async () => {
   const env = setup();
   try {
     const response = await env.request('bytes=12-31');
@@ -181,6 +181,22 @@ test('streams a range crossing the startup boundary into the first 8 MiB chunk',
     assert.equal(cachedRepeat.headers.get('X-Range-Cache'), 'HIT');
     assert.deepEqual(new Uint8Array(await cachedRepeat.arrayBuffer()), makeBytes(start, 10));
     assert.equal(env.upstreamCalls.length, 2, 'both aligned chunks should be reused from cache on repeat seek');
+  } finally { env.restore(); }
+});
+
+
+
+test('streams a bounded Range starting at byte zero without prefetching the 1 MiB cache block', async () => {
+  const env = setup();
+  try {
+    const response = await env.request('bytes=0-99');
+    assert.equal(response.status, 206);
+    assert.equal(response.headers.get('Content-Range'), 'bytes 0-99/' + TOTAL);
+    assert.equal(response.headers.get('Content-Length'), '100');
+    assert.deepEqual(new Uint8Array(await response.arrayBuffer()), makeBytes(0, 100));
+    assert.deepEqual(env.upstreamCalls.map(call => call.range), ['bytes=0-99']);
+    await env.flushCache();
+    assert.equal(env.entries.size, 0);
   } finally { env.restore(); }
 });
 
