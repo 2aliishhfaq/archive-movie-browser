@@ -47,6 +47,11 @@ test('creates stable watch-progress keys per movie and exact episode file', () =
   });
   assert.equal(first, same);
   assert.notEqual(first, nextEpisode);
+  const alternateEncode = createWatchProgressId({
+    movieId: 42, source: 'https://archive.org/details/series',
+    fileName: 'Season 1/Episode 01_512kb.mp4', episodeIndex: 0,
+  });
+  assert.equal(first, alternateEncode, 'different encodes of the same episode share one resume point');
 });
 
 test('stores, reads and clears a local playback checkpoint', () => {
