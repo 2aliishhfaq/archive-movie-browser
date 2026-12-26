@@ -454,22 +454,75 @@ function isAllowedArchiveUrl(value) {
   } catch { return false; }
 }
 
-async function fetchArchiveResource(target, init = {}) {
+export const ARCHIVE_RESPONSE_HEADER_TIMEOUT_MS = 12_000;
+
+async function fetchWithHeaderTimeout(url, init, timeoutMs) {
+  const controller = new AbortController();
+  const callerSignal = init.signal;
+  const relayAbort = () => controller.abort(callerSignal?.reason);
+  if (callerSignal?.aborted) relayAbort();
+  else callerSignal?.addEventListener("abort", relayAbort, { once: true });
+
+  // This deadline ends as soon as response headers arrive. The body is deliberately
+  // not time-limited: a slow but progressing movie stream must not be aborted mid-film.
+  const timeoutId = setTimeout(
+    () => controller.abort(new Error("Archive response headers timed out")),
+    timeoutMs
+  );
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timeoutId);
+    callerSignal?.removeEventListener("abort", relayAbort);
+  }
+}
+
+function isRetryableArchiveStatus(status) {
+  return status === 408 || status === 500 || status === 502 || status === 503 || status === 504;
+}
+
+export async function fetchArchiveResource(target, init = {}, options = {}) {
   let current = target instanceof URL ? new URL(target.toString()) : new URL(target);
   // Keep an immutable snapshot: Workers fetch implementations may mutate a Headers
   // object while following/processing a redirect. Recreate headers for every hop so
   // MP4 Range and conditional request headers reach the final Archive storage node.
   const stableHeaders = new Headers(init.headers || {});
+  const maxAttempts = Math.max(1, Math.min(2, Number(options.maxAttempts) || 2));
+  const headerTimeoutMs = Math.max(1, Number(options.headerTimeoutMs) || ARCHIVE_RESPONSE_HEADER_TIMEOUT_MS);
+
   for (let redirect = 0; redirect <= MAX_REDIRECTS; redirect += 1) {
     if (!isAllowedArchiveUrl(current)) throw new Error("Archive URL or redirect is not allowed");
-    const requestHeaders = new Headers(stableHeaders);
-    if (stableHeaders.has("Range")) requestHeaders.set("Range", stableHeaders.get("Range"));
-    const response = await fetch(current.toString(), {
-      ...init,
-      headers: requestHeaders,
-      redirect: "manual",
-      cache: "no-store"
-    });
+    let response = null;
+    let lastError = null;
+
+    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+      const requestHeaders = new Headers(stableHeaders);
+      if (requestHeaders.has("Range")) {
+        requestHeaders.set("Range", requestHeaders.get("Range"));
+        if (!requestHeaders.has("Accept-Encoding")) requestHeaders.set("Accept-Encoding", "identity");
+      }
+      try {
+        response = await fetchWithHeaderTimeout(current.toString(), {
+          ...init,
+          headers: requestHeaders,
+          redirect: "manual",
+          cache: "no-store"
+        }, headerTimeoutMs);
+      } catch (error) {
+        lastError = error;
+        if (attempt + 1 >= maxAttempts) throw error;
+        continue;
+      }
+
+      if (isRetryableArchiveStatus(response.status) && attempt + 1 < maxAttempts) {
+        try { await response.body?.cancel(); } catch {}
+        response = null;
+        continue;
+      }
+      break;
+    }
+
+    if (!response) throw lastError || new Error("Archive origin did not return response headers");
     if (![301, 302, 303, 307, 308].includes(response.status)) {
       return { response, finalUrl: current.toString() };
     }
@@ -716,7 +769,7 @@ export async function createFmp4CacheBlock(request) {
   const chunkEnd = chunkStart + chunkBytes - 1;
   const upstreamHeaders = new Headers({ Range: "bytes=" + chunkStart + "-" + chunkEnd, "Accept-Encoding": "identity" });
   let fetched;
-  try { fetched = await fetchArchiveResource(target, { method: "GET", headers: upstreamHeaders }); } catch {
+  try { fetched = await fetchArchiveResource(target, { method: "GET", headers: upstreamHeaders }, { maxAttempts: 1 }); } catch {
     return new Response("Archive byte block unavailable", { status: 502, headers: { "Cache-Control": "no-store" } });
   }
   const upstream = fetched.response;
@@ -877,7 +930,7 @@ async function handleFmp4Range(request, target, ctx) {
       request.headers.has("If-None-Match") || request.headers.has("If-Modified-Since")) return null;
 
   const requested = parseExplicitByteRange(request.headers.get("Range"));
-  if (!requested || new URL(request.url).searchParams.get("download") === "1") return null;
+  if (!requested || requested.end === null || new URL(request.url).searchParams.get("download") === "1") return null;
 
   const firstChunkStart = requested.start < FMP4_FIRST_CHUNK_BYTES
     ? 0
