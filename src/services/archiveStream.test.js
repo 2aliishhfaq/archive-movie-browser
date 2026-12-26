@@ -36,3 +36,26 @@ test('only accepts MP4-family Archive files for the fMP4 player', () => {
   assert.equal(isFmp4FileName('video.ogv'), false);
   assert.equal(isFmp4FileName('video.m3u8'), false);
 });
+
+
+test('uses the edge proxy only when browser hints identify a constrained connection', async () => {
+  const { prefersEdgeStreamProxy } = await import('./archiveStream.js');
+  assert.equal(prefersEdgeStreamProxy({ effectiveType: 'slow-2g' }), true);
+  assert.equal(prefersEdgeStreamProxy({ effectiveType: '2g' }), true);
+  assert.equal(prefersEdgeStreamProxy({ effectiveType: '3g' }), true);
+  assert.equal(prefersEdgeStreamProxy({ effectiveType: '4g' }), false);
+  assert.equal(prefersEdgeStreamProxy({ effectiveType: '4g', saveData: true }), true);
+  assert.equal(prefersEdgeStreamProxy(undefined), false);
+});
+
+test('builds a range proxy URL for Archive MP4s without rewriting the origin URL', async () => {
+  const { getArchiveStreamProxyUrl } = await import('./archiveStream.js');
+  const source = 'https://ia800504.us.archive.org/12/items/example/a%20movie.ia.mp4?download=0';
+  const proxy = new URL(getArchiveStreamProxyUrl(source));
+  assert.equal(proxy.origin, 'https://archive-movie-proxy.2aliishhfaq.workers.dev');
+  assert.equal(proxy.pathname, '/stream');
+  assert.equal(proxy.searchParams.get('url'), source);
+  assert.equal(getArchiveStreamProxyUrl('https://example.com/video.mp4'), null);
+  assert.equal(getArchiveStreamProxyUrl('http://archive.org/download/id/video.mp4'), null);
+  assert.equal(getArchiveStreamProxyUrl('https://archive.org/details/id'), null);
+});
