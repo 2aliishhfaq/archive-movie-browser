@@ -546,6 +546,10 @@ function streamingHeaders(upstream, request, extra = {}) {
     if (value !== null) headers.set(name, value);
   }
   for (const [name, value] of Object.entries(cors)) headers.set(name, value);
+  if (request.headers.has("Range") && !headers.has("Accept-Ranges") && [206, 416].includes(upstream.status)) {
+    headers.set("Accept-Ranges", "bytes");
+  }
+  if (upstream.status === 416 && !headers.has("Content-Length")) headers.set("Content-Length", "0");
   headers.set("X-Content-Type-Options", "nosniff");
   headers.set("X-Stream-Proxy", "archive-range");
   if (request.headers.has("Range") || [206, 304, 416].includes(upstream.status)) {
@@ -930,7 +934,7 @@ async function handleFmp4Range(request, target, ctx) {
       request.headers.has("If-None-Match") || request.headers.has("If-Modified-Since")) return null;
 
   const requested = parseExplicitByteRange(request.headers.get("Range"));
-  if (!requested || requested.end === null || new URL(request.url).searchParams.get("download") === "1") return null;
+  if (!requested || requested.end === null || requested.start === 0 || new URL(request.url).searchParams.get("download") === "1") return null;
 
   const firstChunkStart = requested.start < FMP4_FIRST_CHUNK_BYTES
     ? 0
@@ -1010,7 +1014,7 @@ async function handleStreamProxy(request, ctx) {
       status: 403, headers: jsonHeaders
     });
   }
-  // Exact client ranges are served from a 1 MiB startup block, then aligned 8 MiB edge-cache blocks.
+  // Bounded non-zero seeks may use the block cache. Startup and open-ended Range requests stream directly from Archive.org.
   try {
     const cachedRange = await handleFmp4Range(request, target, ctx);
     if (cachedRange) return cachedRange;
