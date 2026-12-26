@@ -287,7 +287,7 @@ async function resolveArchivePlaybackSources(source, signal) {
     const metadataPromise = fetch('https://archive.org/metadata/' + encodeURIComponent(identifier), {
       headers: { Accept: 'application/json' },
       cache: 'force-cache',
-      signal,
+      signal: requestSignal(signal, 12_000),
     }).then(response => response.ok ? response.json() : null).catch(() => null);
     return {
       // Start immediately. On Save-Data / 2G / 3G, prefer the Worker route but
@@ -306,7 +306,7 @@ async function resolveArchivePlaybackSources(source, signal) {
     const response = await fetch(metadataUrl, {
       headers: { Accept: 'application/json' },
       cache: 'force-cache',
-      signal,
+      signal: requestSignal(signal, 12_000),
     });
     if (!response.ok) throw new Error('Archive metadata unavailable');
     const metadata = await response.json();
