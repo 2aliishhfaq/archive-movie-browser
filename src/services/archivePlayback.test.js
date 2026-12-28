@@ -8,6 +8,8 @@ import {
   getArchiveItemIdentifier,
   isFastStartArchiveFileName,
   getArchiveVideoCandidates,
+  getArchivePlaybackFileCandidates,
+  getAdaptivePlaybackRecoveryDelays,
   getFailoverResumeTime,
   groupArchiveSeasons,
 } from './archivePlayback.js';
@@ -71,6 +73,40 @@ test('ranks browser-compatible Archive files with the fast-start derivative firs
     { name: 'film.webm', format: 'VP9', size: '8000' },
   ];
   assert.deepEqual(getArchiveVideoCandidates(files).map(file => file.name), ['film.ia.mp4', 'film.mp4']);
+});
+
+test('prioritizes the matching 512kb movie derivative on constrained connections only', () => {
+  const files = [
+    { name: 'Feature.ia.mp4', format: 'MPEG4', size: '900000000' },
+    { name: 'Feature_512kb.mp4', format: '512Kb MPEG4', size: '90000000' },
+    { name: 'Trailer_512kb.mp4', format: '512Kb MPEG4', size: '10000000' },
+  ];
+  assert.deepEqual(
+    getArchivePlaybackFileCandidates(files, { preferLowBandwidth: true }).map(file => file.name),
+    ['Feature_512kb.mp4', 'Feature.ia.mp4']
+  );
+  assert.equal(
+    getArchivePlaybackFileCandidates(files, { preferLowBandwidth: false })[0].name,
+    'Feature.ia.mp4'
+  );
+});
+
+test('uses conservative startup and stall recovery budgets for slow network hints', () => {
+  assert.deepEqual(getAdaptivePlaybackRecoveryDelays({ effectiveType: 'slow-2g' }), {
+    startup: 24000, stall: 28000,
+  });
+  assert.deepEqual(getAdaptivePlaybackRecoveryDelays({ effectiveType: '2g' }), {
+    startup: 20000, stall: 24000,
+  });
+  assert.deepEqual(getAdaptivePlaybackRecoveryDelays({ effectiveType: '3g' }), {
+    startup: 15000, stall: 18000,
+  });
+  assert.deepEqual(getAdaptivePlaybackRecoveryDelays({ effectiveType: '4g' }), {
+    startup: 12000, stall: 12000,
+  });
+  assert.deepEqual(getAdaptivePlaybackRecoveryDelays({ downlink: 0.5 }), {
+    startup: 15000, stall: 18000,
+  });
 });
 
 test('builds safe D1 and D2 direct storage URLs for the same Archive file', () => {
