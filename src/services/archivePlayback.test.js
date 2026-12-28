@@ -29,7 +29,7 @@ test('extracts nested file names from Archive download links without losing spac
 test('builds a canonical one-click Archive download URL for the selected video file', () => {
   assert.equal(
     getArchiveDirectDownloadUrl('https://archive.org/details/series_item', 'Season 1/Episode 01 - A & B.ia.mp4'),
-    'https://archive-movie-proxy.2aliishhfaq.workers.dev/stream?url=https%3A%2F%2Farchive.org%2Fdownload%2Fseries_item%2FSeason%25201%2FEpisode%252001%2520-%2520A%2520%2526%2520B.ia.mp4&download=1&filename=Episode%2001%20-%20A%20%26%20B.ia.mp4'
+    'https://archive-movie-proxy.2aliishhfaq.workers.dev/stream?url=https%3A%2F%2Farchive.org%2Fdownload%2Fseries_item%2FSeason%25201%2FEpisode%252001%2520-%2520A%2520%2526%2520B.ia.mp4&download=1&filename=Episode+01+-+A+%26+B.ia.mp4'
   );
   assert.equal(
     getArchiveDirectDownloadUrl('https://ia800504.us.archive.org/12/items/series_item/Episode%2001.mp4', 'Episode 01.mp4'),
