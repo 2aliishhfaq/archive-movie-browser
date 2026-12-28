@@ -132,7 +132,7 @@ export function getArchivePlaybackFileCandidates(files = [], { preferLowBandwidt
     : null;
   // Never fall back to a different film's generic _512kb derivative.
   const candidates = allCandidates.filter(file =>
-    !/_512kb\\.(?:mp4|m4v|mpeg4)$/i.test(file.name) || file.name === lowBandwidthFile?.name
+    !/_512kb\.(?:mp4|m4v|mpeg4)$/i.test(file.name) || file.name === lowBandwidthFile?.name
   );
   const ordered = [...(lowBandwidthFile ? [lowBandwidthFile] : []), ...candidates];
   const seen = new Set();
