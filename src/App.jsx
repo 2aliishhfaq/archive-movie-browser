@@ -10,7 +10,7 @@ import { normalizeHomeCatalog } from './services/catalogShelves.js';
 import { HLS_PLAYBACK_CONFIG } from './services/hlsPlayback.js';
 import { createHlsRecoveryController, getNativeHlsRecoveryAction, HLS_RECOVERY_LIMITS } from './services/hlsRecovery.js';
 import { CATALOG_EDGE_URL, MOVIE_CHANGE_KEY } from './services/catalogClient.js';
-import { advanceArchivePlaybackSource, buildArchivePlaybackSources, getArchiveDirectDownloadUrl, getArchiveItemFileName, getArchiveItemIdentifier, getArchiveVideoCandidates, getLowBandwidthArchiveVideoCandidate, groupArchiveSeasons, getFailoverResumeTime } from './services/archivePlayback.js';
+import { advanceArchivePlaybackSource, buildArchivePlaybackSources, getArchiveDirectDownloadUrl, getArchiveItemFileName, getArchiveItemIdentifier, getArchiveVideoCandidates, getLowBandwidthArchiveVideoCandidate, getArchivePlaybackFileCandidates, getAdaptivePlaybackRecoveryDelays, groupArchiveSeasons, getFailoverResumeTime } from './services/archivePlayback.js';
 import { clearWatchProgress, createWatchProgressId, formatWatchTime, readWatchProgress, saveWatchProgress } from './services/watchProgress.js';
 
 const imageFallback = 'https://placehold.co/480x720/171717/f5f5f5?text=No+Poster';
@@ -318,19 +318,13 @@ async function resolveArchivePlaybackSources(source, signal) {
       };
     }
 
-    const candidates = getArchiveVideoCandidates(files);
-    // On constrained links, choose the 512kb derivative of the same primary movie
-    // before large originals. This keeps the title/file identity intact instead of
-    // blindly selecting an unrelated small trailer or alternate encode.
+    // On constrained links, put the exact same movie's 512kb derivative first.
+    // Keep the normal quality ranking unchanged on stronger connections.
     const preferLowBandwidth = prefersEdgeStreamProxy();
-    const primaryFile = candidates[0] || null;
-    const lowBandwidthFile = preferLowBandwidth && primaryFile
-      ? getLowBandwidthArchiveVideoCandidate(files, primaryFile.name)
-      : null;
-    const orderedCandidates = [
-      ...(lowBandwidthFile ? [lowBandwidthFile] : []),
-      ...candidates,
-    ].filter((file, index, all) => all.findIndex(item => item.name === file.name) === index).slice(0, 4);
+    const orderedCandidates = getArchivePlaybackFileCandidates(files, {
+      preferLowBandwidth,
+      limit: 4,
+    });
     const sources = orderedCandidates.flatMap(file => addArchiveStreamProxyFallbacks(
       buildArchivePlaybackSources(metadata, identifier, file.name),
       preferLowBandwidth
@@ -607,15 +601,8 @@ function MoviePlayerModal({
     if (!video || video.paused || video.ended || !sourceUrl) return;
     if (stallRecoveryTimerRef.current !== null) window.clearTimeout(stallRecoveryTimerRef.current);
     const connection = typeof navigator !== 'undefined' ? navigator.connection : null;
-    const effectiveType = String(connection?.effectiveType || '').toLowerCase();
-    const downlink = Number(connection?.downlink);
-    // Give genuinely slow 2G links a little more time, but recover sooner on
-    // 3G/4G where a 12–18 second stall usually means this source is stuck.
-    const delay = effectiveType === 'slow-2g' ? 28_000
-      : effectiveType === '2g' ? 24_000
-      : effectiveType === '3g' || (Number.isFinite(downlink) && downlink > 0 && downlink < 1) ? 18_000
-      : 12_000;
-    stallRecoveryTimerRef.current = window.setTimeout(() => advanceStreamSource(sourceUrl), delay);
+    const { stall } = getAdaptivePlaybackRecoveryDelays(connection);
+    stallRecoveryTimerRef.current = window.setTimeout(() => advanceStreamSource(sourceUrl), stall);
   }, [advanceStreamSource]);
 
   // Metadata preload starts the MP4 request without pulling a large initial buffer.
@@ -711,12 +698,7 @@ function MoviePlayerModal({
     if (showResumePrompt || showProgressLookup || !activeVideoSource || isHlsSource(activeVideoSource.url)) return undefined;
     const sourceUrl = activeVideoSource.url;
     const connection = typeof navigator !== 'undefined' ? navigator.connection : null;
-    const effectiveType = String(connection?.effectiveType || '').toLowerCase();
-    const downlink = Number(connection?.downlink);
-    const startupDelay = effectiveType === 'slow-2g' ? 24_000
-      : effectiveType === '2g' ? 20_000
-      : effectiveType === '3g' || (Number.isFinite(downlink) && downlink > 0 && downlink < 1) ? 15_000
-      : 12_000;
+    const { startup: startupDelay } = getAdaptivePlaybackRecoveryDelays(connection);
     startupRecoveryTimerRef.current = window.setTimeout(() => {
       const video = videoRef.current;
       if (video && video.readyState >= 2) return;
