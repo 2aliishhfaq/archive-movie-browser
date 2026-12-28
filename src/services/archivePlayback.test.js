@@ -33,11 +33,11 @@ test('builds a canonical one-click Archive download URL for the selected video f
   );
   assert.equal(
     getArchiveDirectDownloadUrl('https://ia800504.us.archive.org/12/items/series_item/Episode%2001.mp4', 'Episode 01.mp4'),
-    'https://archive-movie-proxy.2aliishhfaq.workers.dev/stream?url=https%3A%2F%2Farchive.org%2Fdownload%2Fseries_item%2FEpisode%252001.mp4&download=1&filename=Episode%2001.mp4'
+    'https://archive-movie-proxy.2aliishhfaq.workers.dev/stream?url=https%3A%2F%2Farchive.org%2Fdownload%2Fseries_item%2FEpisode%252001.mp4&download=1&filename=Episode+01.mp4'
   );
   assert.equal(
     getArchiveDirectDownloadUrl('https://archive.org/download/series_item/Movie%20Name.mp4'),
-    'https://archive-movie-proxy.2aliishhfaq.workers.dev/stream?url=https%3A%2F%2Farchive.org%2Fdownload%2Fseries_item%2FMovie%2520Name.mp4&download=1&filename=Movie%20Name.mp4'
+    'https://archive-movie-proxy.2aliishhfaq.workers.dev/stream?url=https%3A%2F%2Farchive.org%2Fdownload%2Fseries_item%2FMovie%2520Name.mp4&download=1&filename=Movie+Name.mp4'
   );
 });
 
