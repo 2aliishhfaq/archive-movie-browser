@@ -19,9 +19,12 @@ export function getArchiveItemIdentifier(source) {
     const url = new URL(source);
     const host = url.hostname.toLowerCase();
     if (url.protocol !== 'https:' || (host !== 'archive.org' && !host.endsWith('.archive.org'))) return null;
-    const [section, identifier] = url.pathname.split('/').filter(Boolean);
-    if (!['download', 'details', 'embed'].includes(section) || !SAFE_IDENTIFIER.test(identifier || '')) return null;
-    return identifier;
+    const parts = url.pathname.split('/').filter(Boolean);
+    const itemsIndex = parts.indexOf('items');
+    const identifier = ['download', 'details', 'embed'].includes(parts[0])
+      ? parts[1]
+      : itemsIndex >= 0 ? parts[itemsIndex + 1] : null;
+    return SAFE_IDENTIFIER.test(identifier || '') ? identifier : null;
   } catch {
     return null;
   }
@@ -32,14 +35,39 @@ export function getArchiveItemFileName(source) {
     const url = new URL(source);
     const host = url.hostname.toLowerCase();
     if (url.protocol !== 'https:' || (host !== 'archive.org' && !host.endsWith('.archive.org'))) return null;
-    const [section, identifier, ...fileParts] = url.pathname.split('/').filter(Boolean);
-    if (section !== 'download' || !SAFE_IDENTIFIER.test(identifier || '') || !fileParts.length) return null;
+    const parts = url.pathname.split('/').filter(Boolean);
+    const downloadIndex = parts.indexOf('download');
+    const itemsIndex = parts.indexOf('items');
+    const fileParts = downloadIndex === 0 && SAFE_IDENTIFIER.test(parts[1] || '')
+      ? parts.slice(2)
+      : itemsIndex >= 0 && SAFE_IDENTIFIER.test(parts[itemsIndex + 1] || '')
+        ? parts.slice(itemsIndex + 2)
+        : [];
+    if (!fileParts.length) return null;
     return fileParts.map(part => decodeURIComponent(part)).join('/');
   } catch {
     return null;
   }
 }
 
+/**
+ * Canonicalize the active movie/episode to a direct Archive.org attachment URL.
+ * Large media bytes bypass the Worker and do not consume its bandwidth quota.
+ */
+export function getArchiveDirectDownloadUrl(source, fileName = '') {
+  const identifier = getArchiveItemIdentifier(source);
+  if (!identifier) return '';
+  const candidate = typeof fileName === 'string' && fileName.trim()
+    ? fileName.trim()
+    : getArchiveItemFileName(source);
+  if (!candidate || candidate.length > 500 || candidate.startsWith('/') || candidate.includes('\\')) return '';
+  const segments = candidate.split('/');
+  if (segments.some(segment => !segment || segment === '.' || segment === '..' || segment.includes('\\') ||
+    [...segment].some(character => { const code = character.charCodeAt(0); return code < 32 || code === 127; })) ||
+    !VIDEO_FILE.test(candidate)) return '';
+  const path = segments.map(segment => encodeURIComponent(segment)).join('/');
+  return 'https://archive.org/download/' + encodeURIComponent(identifier) + '/' + path + '?download=1';
+}
 
 
 /**
