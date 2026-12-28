@@ -123,6 +123,34 @@ export function getArchiveVideoCandidates(files = []) {
     .map(item => item.file);
 }
 
+
+/** Select the same film's low-bitrate derivative first on constrained links. */
+export function getArchivePlaybackFileCandidates(files = [], { preferLowBandwidth = false, limit = 4 } = {}) {
+  const candidates = getArchiveVideoCandidates(files);
+  const lowBandwidthFile = preferLowBandwidth && candidates[0]
+    ? getLowBandwidthArchiveVideoCandidate(files, candidates[0].name)
+    : null;
+  const ordered = [...(lowBandwidthFile ? [lowBandwidthFile] : []), ...candidates];
+  const seen = new Set();
+  return ordered.filter(file => {
+    if (!file?.name || seen.has(file.name)) return false;
+    seen.add(file.name);
+    return true;
+  }).slice(0, Math.max(1, Math.min(10, Number(limit) || 4)));
+}
+
+/** Recovery budgets tuned to browser network hints, with safe defaults. */
+export function getAdaptivePlaybackRecoveryDelays(connection = {}) {
+  const type = String(connection?.effectiveType || '').toLowerCase();
+  const downlink = Number(connection?.downlink);
+  if (type === 'slow-2g') return { startup: 24_000, stall: 28_000 };
+  if (type === '2g') return { startup: 20_000, stall: 24_000 };
+  if (type === '3g' || (Number.isFinite(downlink) && downlink > 0 && downlink < 1)) {
+    return { startup: 15_000, stall: 18_000 };
+  }
+  return { startup: 12_000, stall: 12_000 };
+}
+
 function filenameUrlPath(fileName) {
   return String(fileName || '').split('/').map(segment => encodeURIComponent(segment)).join('/');
 }
