@@ -17,7 +17,9 @@ export function getArchiveStreamUrl(source) {
     const target = new URL(source);
     if (target.protocol !== 'https:' || !ARCHIVE_HOST(target.hostname.toLowerCase())) return source;
     if (!FMP4_EXTENSION.test(target.pathname)) return source;
-    return target.toString();
+    const proxy = new URL('/stream', ARCHIVE_STREAM_PROXY);
+    proxy.searchParams.set('url', target.toString());
+    return proxy.toString();
   } catch {
     return source;
   }
