@@ -66,7 +66,15 @@ export function getArchiveDirectDownloadUrl(source, fileName = '') {
     [...segment].some(character => { const code = character.charCodeAt(0); return code < 32 || code === 127; })) ||
     !VIDEO_FILE.test(candidate)) return '';
   const path = segments.map(segment => encodeURIComponent(segment)).join('/');
-  return 'https://archive.org/download/' + encodeURIComponent(identifier) + '/' + path + '?download=1';
+  const archiveUrl = 'https://archive.org/download/' + encodeURIComponent(identifier) + '/' + path;
+  // Archive.org is cross-origin, so browsers may ignore the anchor download
+  // attribute and open its native MP4 player instead. The Worker must return
+  // Content-Disposition: attachment to make a one-tap download reliable.
+  const download = new URL('/stream', 'https://archive-movie-proxy.2aliishhfaq.workers.dev');
+  download.searchParams.set('url', archiveUrl);
+  download.searchParams.set('download', '1');
+  download.searchParams.set('filename', candidate.split('/').pop() || 'video.mp4');
+  return download.toString();
 }
 
 
