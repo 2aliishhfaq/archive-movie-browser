@@ -10,7 +10,7 @@ import { normalizeHomeCatalog } from './services/catalogShelves.js';
 import { HLS_PLAYBACK_CONFIG } from './services/hlsPlayback.js';
 import { createHlsRecoveryController, getNativeHlsRecoveryAction, HLS_RECOVERY_LIMITS } from './services/hlsRecovery.js';
 import { CATALOG_EDGE_URL, MOVIE_CHANGE_KEY } from './services/catalogClient.js';
-import { advanceArchivePlaybackSource, buildArchivePlaybackSources, getArchiveItemFileName, getArchiveItemIdentifier, getArchiveVideoCandidates, getLowBandwidthArchiveVideoCandidate, groupArchiveSeasons, getFailoverResumeTime } from './services/archivePlayback.js';
+import { advanceArchivePlaybackSource, buildArchivePlaybackSources, getArchiveDirectDownloadUrl, getArchiveItemFileName, getArchiveItemIdentifier, getArchiveVideoCandidates, getLowBandwidthArchiveVideoCandidate, groupArchiveSeasons, getFailoverResumeTime } from './services/archivePlayback.js';
 import { clearWatchProgress, createWatchProgressId, formatWatchTime, readWatchProgress, saveWatchProgress } from './services/watchProgress.js';
 
 const imageFallback = 'https://placehold.co/480x720/171717/f5f5f5?text=No+Poster';
@@ -28,23 +28,6 @@ function requestSignal(signal, timeoutMs) {
   if (!signal) return timeoutSignal || undefined;
   if (!timeoutSignal || typeof AbortSignal.any !== 'function') return signal;
   return AbortSignal.any([signal, timeoutSignal]);
-}
-
-function getDownloadUrl(source) {
-  if (typeof source !== 'string' || !source.trim()) return '';
-  try {
-    const url = new URL(source);
-    const host = url.hostname.toLowerCase();
-    if (host === 'archive.org' || host.endsWith('.archive.org')) {
-      const parts = url.pathname.split('/').filter(Boolean);
-      if (parts[0] === 'download' && parts[1]) {
-        // Downloads go straight to Archive.org. Proxying a large file would spend
-        // Worker requests and bandwidth without improving the source download.
-        url.searchParams.set('download', '1');
-      }
-    }
-    return url.toString();
-  } catch { return typeof source === 'string' ? source : ''; }
 }
 
 function getArchiveEmbedUrl(source) {
@@ -621,8 +604,13 @@ function MoviePlayerModal({
   // legacy item or an unexpected player state must not crash the catalogue screen.
   const selectedVideoLink = videoLinks[selectedEpisodeIndex]?.url || selected?.movie_link || '';
   const archivePlayerUrl = getArchiveEmbedUrl(selectedVideoLink);
-  const downloadUrl = getDownloadUrl(selectedVideoLink, selected?.movie_name, selected?.direct_archive);
   const activeVideoSource = playback?.sources?.[playback?.index] || null;
+  // Download the exact active MP4/episode, not a details-page URL or old source.
+  // This canonical Archive.org URL transfers the file directly, bypassing Worker bytes.
+  const downloadUrl = getArchiveDirectDownloadUrl(
+    selectedVideoLink,
+    activeVideoSource?.fileName || getArchiveItemFileName(selectedVideoLink) || ''
+  );
   const watchProgressId = createWatchProgressId({
     movieId: selected?.id,
     movieTitle: selected?.movie_name,
@@ -780,7 +768,7 @@ function MoviePlayerModal({
       </label>
     </div>}
     <iframe name="reelbox-download-target" title="Reelbox download" className="download-target" aria-hidden="true" tabIndex={-1} />
-    <div className="player-info"><div><h2>{selected.movie_name}</h2></div><span className="download-caption">Keep a copy to watch offline</span><a className="download-button" href={downloadUrl} aria-label={'Download ' + selected.movie_name} download>DOWNLOAD VIDEO ↓</a></div>
+    <div className="player-info"><div><h2>{selected.movie_name}</h2></div><span className="download-caption">Keep a copy to watch offline</span><a className="download-button" href={downloadUrl || undefined} aria-label={'Download ' + selected.movie_name} aria-disabled={!downloadUrl} download>DOWNLOAD VIDEO ↓</a></div>
   </section>;
 }
 

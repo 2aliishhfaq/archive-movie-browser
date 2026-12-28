@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   buildArchivePlaybackSources,
   getArchiveDatanodeSources,
+  getArchiveDirectDownloadUrl,
   getArchiveItemFileName,
   getArchiveItemIdentifier,
   isFastStartArchiveFileName,
@@ -21,6 +22,28 @@ test('extracts identifiers only from HTTPS Internet Archive item URLs', () => {
 test('extracts nested file names from Archive download links without losing spaces', () => {
   assert.equal(getArchiveItemFileName('https://archive.org/download/series_item/Season%201/Episode%2001%20-%20A%20%26%20B.ia.mp4?download=0'), 'Season 1/Episode 01 - A & B.ia.mp4');
   assert.equal(getArchiveItemFileName('https://example.com/download/series_item/S01E01.mp4'), null);
+});
+
+test('builds a canonical one-click Archive download URL for the selected video file', () => {
+  assert.equal(
+    getArchiveDirectDownloadUrl('https://archive.org/details/series_item', 'Season 1/Episode 01 - A & B.ia.mp4'),
+    'https://archive.org/download/series_item/Season%201/Episode%2001%20-%20A%20%26%20B.ia.mp4?download=1'
+  );
+  assert.equal(
+    getArchiveDirectDownloadUrl('https://ia800504.us.archive.org/12/items/series_item/Episode%2001.mp4', 'Episode 01.mp4'),
+    'https://archive.org/download/series_item/Episode%2001.mp4?download=1'
+  );
+  assert.equal(
+    getArchiveDirectDownloadUrl('https://archive.org/download/series_item/Movie%20Name.mp4'),
+    'https://archive.org/download/series_item/Movie%20Name.mp4?download=1'
+  );
+});
+
+test('rejects unsafe or non-video direct download targets', () => {
+  assert.equal(getArchiveDirectDownloadUrl('https://example.com/download/series_item/a.mp4', 'a.mp4'), '');
+  assert.equal(getArchiveDirectDownloadUrl('https://archive.org/details/series_item', '../private.mp4'), '');
+  assert.equal(getArchiveDirectDownloadUrl('https://archive.org/details/series_item', 'poster.jpg'), '');
+  assert.equal(getArchiveDirectDownloadUrl('https://archive.org/details/not an identifier', 'a.mp4'), '');
 });
 
 test('recognizes fast-start Archive derivatives by decoded filename, not URL text', () => {
