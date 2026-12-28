@@ -318,9 +318,22 @@ async function resolveArchivePlaybackSources(source, signal) {
       };
     }
 
-    const candidates = getArchiveVideoCandidates(files).slice(0, 3);
-    const sources = candidates.flatMap(file => addArchiveStreamProxyFallbacks(
-      buildArchivePlaybackSources(metadata, identifier, file.name)
+    const candidates = getArchiveVideoCandidates(files);
+    // On constrained links, choose the 512kb derivative of the same primary movie
+    // before large originals. This keeps the title/file identity intact instead of
+    // blindly selecting an unrelated small trailer or alternate encode.
+    const preferLowBandwidth = prefersEdgeStreamProxy();
+    const primaryFile = candidates[0] || null;
+    const lowBandwidthFile = preferLowBandwidth && primaryFile
+      ? getLowBandwidthArchiveVideoCandidate(files, primaryFile.name)
+      : null;
+    const orderedCandidates = [
+      ...(lowBandwidthFile ? [lowBandwidthFile] : []),
+      ...candidates,
+    ].filter((file, index, all) => all.findIndex(item => item.name === file.name) === index).slice(0, 4);
+    const sources = orderedCandidates.flatMap(file => addArchiveStreamProxyFallbacks(
+      buildArchivePlaybackSources(metadata, identifier, file.name),
+      preferLowBandwidth
     ));
     if (directSource && !sources.some(item => item.url === directSource)) {
       sources.push(...addArchiveStreamProxyFallbacks([{ server: 'DIRECT', url: directSource, fileName: null }]));
@@ -593,7 +606,16 @@ function MoviePlayerModal({
   const scheduleStallRecovery = useCallback((video, sourceUrl) => {
     if (!video || video.paused || video.ended || !sourceUrl) return;
     if (stallRecoveryTimerRef.current !== null) window.clearTimeout(stallRecoveryTimerRef.current);
-    stallRecoveryTimerRef.current = window.setTimeout(() => advanceStreamSource(sourceUrl), 25_000);
+    const connection = typeof navigator !== 'undefined' ? navigator.connection : null;
+    const effectiveType = String(connection?.effectiveType || '').toLowerCase();
+    const downlink = Number(connection?.downlink);
+    // Give genuinely slow 2G links a little more time, but recover sooner on
+    // 3G/4G where a 12–18 second stall usually means this source is stuck.
+    const delay = effectiveType === 'slow-2g' ? 28_000
+      : effectiveType === '2g' ? 24_000
+      : effectiveType === '3g' || (Number.isFinite(downlink) && downlink > 0 && downlink < 1) ? 18_000
+      : 12_000;
+    stallRecoveryTimerRef.current = window.setTimeout(() => advanceStreamSource(sourceUrl), delay);
   }, [advanceStreamSource]);
 
   // Metadata preload starts the MP4 request without pulling a large initial buffer.
@@ -688,11 +710,18 @@ function MoviePlayerModal({
     clearRecoveryTimers();
     if (showResumePrompt || showProgressLookup || !activeVideoSource || isHlsSource(activeVideoSource.url)) return undefined;
     const sourceUrl = activeVideoSource.url;
+    const connection = typeof navigator !== 'undefined' ? navigator.connection : null;
+    const effectiveType = String(connection?.effectiveType || '').toLowerCase();
+    const downlink = Number(connection?.downlink);
+    const startupDelay = effectiveType === 'slow-2g' ? 24_000
+      : effectiveType === '2g' ? 20_000
+      : effectiveType === '3g' || (Number.isFinite(downlink) && downlink > 0 && downlink < 1) ? 15_000
+      : 12_000;
     startupRecoveryTimerRef.current = window.setTimeout(() => {
       const video = videoRef.current;
       if (video && video.readyState >= 2) return;
       advanceStreamSource(sourceUrl);
-    }, 35_000);
+    }, startupDelay);
     return clearRecoveryTimers;
   }, [activeVideoSource?.url, advanceStreamSource, clearRecoveryTimers, showProgressLookup, showResumePrompt]);
 
