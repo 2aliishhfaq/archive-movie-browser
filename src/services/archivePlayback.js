@@ -127,14 +127,15 @@ export function getArchiveVideoCandidates(files = []) {
 /** Select the same film's low-bitrate derivative first on constrained links. */
 export function getArchivePlaybackFileCandidates(files = [], { preferLowBandwidth = false, limit = 4 } = {}) {
   const allCandidates = getArchiveVideoCandidates(files);
-  const lowBandwidthFile = preferLowBandwidth && allCandidates[0]
-    ? getLowBandwidthArchiveVideoCandidate(files, allCandidates[0].name)
+  const primaryFile = allCandidates[0] || null;
+  const lowBandwidthFile = preferLowBandwidth && primaryFile
+    ? getLowBandwidthArchiveVideoCandidate(files, primaryFile.name)
     : null;
-  // Never fall back to a different film's generic _512kb derivative.
-  const candidates = allCandidates.filter(file =>
-    !/_512kb\.(?:mp4|m4v|mpeg4)$/i.test(file.name) || file.name === lowBandwidthFile?.name
-  );
-  const ordered = [...(lowBandwidthFile ? [lowBandwidthFile] : []), ...candidates];
+  // On constrained links, use only the matching low-bitrate copy plus the primary
+  // encode as fallback. Do not guess among unrelated small files or trailers.
+  const ordered = preferLowBandwidth
+    ? [...(lowBandwidthFile ? [lowBandwidthFile] : []), ...(primaryFile ? [primaryFile] : [])]
+    : allCandidates.filter(file => !/_512kb\.(?:mp4|m4v|mpeg4)$/i.test(file.name));
   const seen = new Set();
   return ordered.filter(file => {
     if (!file?.name || seen.has(file.name)) return false;
@@ -142,7 +143,6 @@ export function getArchivePlaybackFileCandidates(files = [], { preferLowBandwidt
     return true;
   }).slice(0, Math.max(1, Math.min(10, Number(limit) || 4)));
 }
-
 /** Recovery budgets tuned to browser network hints, with safe defaults. */
 export function getAdaptivePlaybackRecoveryDelays(connection = {}) {
   const type = String(connection?.effectiveType || '').toLowerCase();
