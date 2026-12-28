@@ -10,7 +10,7 @@ import { normalizeHomeCatalog } from './services/catalogShelves.js';
 import { HLS_PLAYBACK_CONFIG } from './services/hlsPlayback.js';
 import { createHlsRecoveryController, getNativeHlsRecoveryAction, HLS_RECOVERY_LIMITS } from './services/hlsRecovery.js';
 import { CATALOG_EDGE_URL, MOVIE_CHANGE_KEY } from './services/catalogClient.js';
-import { advanceArchivePlaybackSource, buildArchivePlaybackSources, getArchiveDirectDownloadUrl, getArchiveItemFileName, getArchiveItemIdentifier, getArchiveVideoCandidates, getLowBandwidthArchiveVideoCandidate, groupArchiveSeasons, getFailoverResumeTime } from './services/archivePlayback.js';
+import { advanceArchivePlaybackSource, buildArchivePlaybackSources, getArchiveDirectDownloadUrl, getArchiveItemFileName, getArchiveItemIdentifier, getArchiveVideoCandidates, getLowBandwidthArchiveVideoCandidate, getArchivePlaybackFileCandidates, getAdaptivePlaybackRecoveryDelays, groupArchiveSeasons, getFailoverResumeTime } from './services/archivePlayback.js';
 import { clearWatchProgress, createWatchProgressId, formatWatchTime, readWatchProgress, saveWatchProgress } from './services/watchProgress.js';
 
 const imageFallback = 'https://placehold.co/480x720/171717/f5f5f5?text=No+Poster';
@@ -318,9 +318,16 @@ async function resolveArchivePlaybackSources(source, signal) {
       };
     }
 
-    const candidates = getArchiveVideoCandidates(files).slice(0, 3);
-    const sources = candidates.flatMap(file => addArchiveStreamProxyFallbacks(
-      buildArchivePlaybackSources(metadata, identifier, file.name)
+    // On constrained links, put the exact same movie's 512kb derivative first.
+    // Keep the normal quality ranking unchanged on stronger connections.
+    const preferLowBandwidth = prefersEdgeStreamProxy();
+    const orderedCandidates = getArchivePlaybackFileCandidates(files, {
+      preferLowBandwidth,
+      limit: 4,
+    });
+    const sources = orderedCandidates.flatMap(file => addArchiveStreamProxyFallbacks(
+      buildArchivePlaybackSources(metadata, identifier, file.name),
+      preferLowBandwidth
     ));
     if (directSource && !sources.some(item => item.url === directSource)) {
       sources.push(...addArchiveStreamProxyFallbacks([{ server: 'DIRECT', url: directSource, fileName: null }]));
@@ -593,7 +600,9 @@ function MoviePlayerModal({
   const scheduleStallRecovery = useCallback((video, sourceUrl) => {
     if (!video || video.paused || video.ended || !sourceUrl) return;
     if (stallRecoveryTimerRef.current !== null) window.clearTimeout(stallRecoveryTimerRef.current);
-    stallRecoveryTimerRef.current = window.setTimeout(() => advanceStreamSource(sourceUrl), 25_000);
+    const connection = typeof navigator !== 'undefined' ? navigator.connection : null;
+    const { stall } = getAdaptivePlaybackRecoveryDelays(connection);
+    stallRecoveryTimerRef.current = window.setTimeout(() => advanceStreamSource(sourceUrl), stall);
   }, [advanceStreamSource]);
 
   // Metadata preload starts the MP4 request without pulling a large initial buffer.
@@ -688,11 +697,13 @@ function MoviePlayerModal({
     clearRecoveryTimers();
     if (showResumePrompt || showProgressLookup || !activeVideoSource || isHlsSource(activeVideoSource.url)) return undefined;
     const sourceUrl = activeVideoSource.url;
+    const connection = typeof navigator !== 'undefined' ? navigator.connection : null;
+    const { startup: startupDelay } = getAdaptivePlaybackRecoveryDelays(connection);
     startupRecoveryTimerRef.current = window.setTimeout(() => {
       const video = videoRef.current;
       if (video && video.readyState >= 2) return;
       advanceStreamSource(sourceUrl);
-    }, 35_000);
+    }, startupDelay);
     return clearRecoveryTimers;
   }, [activeVideoSource?.url, advanceStreamSource, clearRecoveryTimers, showProgressLookup, showResumePrompt]);
 
