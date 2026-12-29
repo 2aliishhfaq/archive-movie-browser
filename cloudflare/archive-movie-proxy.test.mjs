@@ -253,8 +253,8 @@ test('explicit download requests force an attachment filename and remain range-c
     });
     assert.equal(response.status, 206);
     assert.match(response.headers.get('Content-Disposition') || '', /^attachment;/);
-    assert.match(response.headers.get('Content-Disposition') || '', /filename="ReelBox Movie\\.mp4"/);
-    assert.match(response.headers.get('Content-Disposition') || '', /filename\\*=UTF-8''ReelBox%20Movie\\.mp4/);
+    assert.ok((response.headers.get('Content-Disposition') || '').includes('filename="ReelBox Movie.mp4"'));
+    assert.ok((response.headers.get('Content-Disposition') || '').includes("filename*=UTF-8''ReelBox%20Movie.mp4"));
     assert.equal(response.headers.get('Cache-Control'), 'private, no-store');
     assert.equal(env.upstreamCalls[0].range, 'bytes=100-149');
     assert.deepEqual(new Uint8Array(await response.arrayBuffer()), makeBytes(100, 50));
