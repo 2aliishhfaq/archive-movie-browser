@@ -92,7 +92,11 @@ function setup({ ignoreRange = false, redirect = false, failFirstStatus = 0, del
   async function request(range, method = 'GET', query = {}) {
     const headers = range ? { Range: range } : {};
     const requestUrl = new URL(PROXY_URL);
-    for (const [key, value] of Object.entries(query)) requestUrl.searchParams.set(key, value);
+    const streamKey = query.streamKey;
+    for (const [key, value] of Object.entries(query)) {
+      if (key !== 'streamKey') requestUrl.searchParams.set(key, value);
+    }
+    if (streamKey) requestUrl.pathname = '/stream/' + streamKey;
     return worker.fetch(new Request(requestUrl, { method, headers }), {
       STREAM_LIMITER: allow,
       HLS_LIMITER: allow,
@@ -243,6 +247,29 @@ test('OPTIONS returns CORS headers without an Archive subrequest', async () => {
   } finally { env.restore(); }
 });
 
+
+test('accepts reference-repo base64url stream keys while enforcing Archive host allowlist', async () => {
+  const env = setup();
+  try {
+    const key = Buffer.from(JSON.stringify({
+      directUrl: ARCHIVE_URL,
+      referer: 'https://archive.org'
+    })).toString('base64url');
+    const response = await env.request('bytes=50-74', 'GET', { streamKey: key });
+    assert.equal(response.status, 206);
+    assert.equal(response.headers.get('Content-Range'), 'bytes 50-74/' + TOTAL);
+    assert.deepEqual(new Uint8Array(await response.arrayBuffer()), makeBytes(50, 25));
+    assert.equal(env.upstreamCalls[0].range, 'bytes=50-74');
+
+    const invalidKey = Buffer.from(JSON.stringify({
+      directUrl: 'https://example.com/video.mp4',
+      referer: 'https://example.com'
+    })).toString('base64url');
+    const rejected = await env.request('bytes=0-9', 'GET', { streamKey: invalidKey });
+    assert.equal(rejected.status, 400);
+    assert.equal(env.upstreamCalls.length, 1);
+  } finally { env.restore(); }
+});
 
 test('explicit download requests force an attachment filename and remain range-compatible', async () => {
   const env = setup();
