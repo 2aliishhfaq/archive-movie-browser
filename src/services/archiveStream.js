@@ -51,6 +51,18 @@ export function getArchiveStreamProxyUrl(source) {
 }
 
 
+/** Build a Worker attachment URL for one-click downloads without opening Archive.org. */
+export function getArchiveDownloadProxyUrl(source, fileName = '') {
+  const proxyUrl = getArchiveStreamProxyUrl(source);
+  if (!proxyUrl) return null;
+  const proxy = new URL(proxyUrl);
+  proxy.searchParams.set('download', '1');
+  const safeName = String(fileName || '').split('/').filter(Boolean).pop() || '';
+  if (safeName) proxy.searchParams.set('filename', safeName);
+  return proxy.toString();
+}
+
+
 /** Add a Worker-path alternative beside each direct Archive MP4 source. */
 export function addArchiveStreamProxyFallbacks(sources = [], preferProxy = prefersEdgeStreamProxy()) {
   const result = [];
