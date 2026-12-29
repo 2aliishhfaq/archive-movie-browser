@@ -121,7 +121,7 @@ function loadHlsJs() {
       ? finish(null, window.Hls)
       : finish(new Error('HLS.js failed to initialize'));
     script.onerror = () => finish(new Error('Could not load HLS playback engine'));
-    document.head.appendChild(script);
+    parent.appendChild(script);
   }).catch(error => {
     // Do not pin a transient CDN failure for the lifetime of this page.
     hlsLibraryPromise = null;
@@ -811,7 +811,7 @@ const ADSTERRA_SCRIPT_URLS = {
   nativeBanner: 'https://bancadeltempoidea.org/21/58e04f4bf1f5bb00db9df46d9d7008b3',
 };
 
-function appendAdsterraScript(name, src) {
+function appendAdsterraScript(name, src, parent = document.head) {
   if (document.querySelector('script[data-reelbox-adsterra="' + name + '"]')) return;
   const script = document.createElement('script');
   script.src = src;
@@ -823,7 +823,7 @@ function appendAdsterraScript(name, src) {
 
 function AdsterraGlobalScripts() {
   useEffect(() => {
-    appendAdsterraScript('social-bar', ADSTERRA_SCRIPT_URLS.socialBar);
+    appendAdsterraScript('social-bar', ADSTERRA_SCRIPT_URLS.socialBar, document.body);
     const cooldownKey = 'reelbox-adsterra-popunder-at';
     const cooldownMs = 30 * 60 * 1000;
     const loadPopunder = event => {
@@ -848,7 +848,8 @@ function AdsterraGlobalScripts() {
 
 function NativeBannerAd() {
   useEffect(() => {
-    appendAdsterraScript('native-banner', ADSTERRA_SCRIPT_URLS.nativeBanner);
+    const container = document.getElementById('container-58e04f4bf1f5bb00db9df46d9d7008b3');
+    appendAdsterraScript('native-banner', ADSTERRA_SCRIPT_URLS.nativeBanner, container?.parentElement || document.body);
   }, []);
   return <aside className="adsterra-native-wrap" aria-label="Advertisement">
     <span className="adsterra-ad-label">ADVERTISEMENT</span>
