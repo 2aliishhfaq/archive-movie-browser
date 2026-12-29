@@ -1266,7 +1266,8 @@ function MovieBrowser() {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  return <main className="shell">\n    <AdsterraGlobalScripts />
+  return <main className="shell">
+    <AdsterraGlobalScripts />
     <header className="topbar">
       <a className="brand" href="/" aria-label="ReelBox home"><img className="brand-mark-image" src="/branding/reelbox-mark.svg" width="38" height="38" alt="" decoding="async"/><span className="brand-name">ReelBox</span></a>
       <label className="search-box topbar-search"><span aria-hidden="true">⌕</span><input type="search" enterKeyHint="search" autoComplete="off" value={query} onChange={e => updateSearch(e.target.value)} placeholder="Search movies..." aria-label="Search movies"/></label>
@@ -1280,7 +1281,8 @@ function MovieBrowser() {
         </div>
         {category && <button className="category-back-button" type="button" onClick={() => updateCategory('')}>← ALL CATEGORIES</button>}
       </div>
-      <NativeBannerAd />\n      {error && <div className="notice error">{error}. Please try again shortly.</div>}
+      <NativeBannerAd />
+      {error && <div className="notice error">{error}. Please try again shortly.</div>}
       {showHomeShelves
         ? <div className="category-shelves">
             {homeShelves.map((shelf, shelfIndex) => <CategoryShelf
