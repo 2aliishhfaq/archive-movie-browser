@@ -23,6 +23,8 @@
           return;
         }
         const KEY = 'reelbox-home-shelves-v1';
+        const CACHE_TIME_KEY = 'reelbox-home-shelves-cached-at-v1';
+        const HOME_CACHE_TTL_MS = 2 * 60 * 1000;
         const endpoint = 'https://archive-movie-proxy.2aliishhfaq.workers.dev/catalog?grouped=1&shelfLimit=8&catalogShape=5';
         const isValid = data => data && (
           (Array.isArray(data.shelves) && data.shelves.some(shelf => shelf && typeof shelf.category === 'string' && Array.isArray(shelf.movies) && shelf.movies.some(movie => movie && typeof movie.movie_name === 'string' && typeof movie.movie_link === 'string'))) ||
@@ -182,13 +184,22 @@
           root.append(header, title, collection);
         };
         let cached = null;
+        let cachedAt = 0;
         try {
           const raw = localStorage.getItem(KEY);
           if (raw) cached = JSON.parse(raw);
+          cachedAt = Number(localStorage.getItem(CACHE_TIME_KEY)) || 0;
         } catch { /* Storage can be unavailable in private/restricted browsers. */ }
         if (isValid(cached)) {
           window.__REELBOX_HOME_CATALOG__ = cached;
           render(cached);
+          const cacheAge = Date.now() - cachedAt;
+          if (cachedAt > 0 && cacheAge >= 0 && cacheAge < HOME_CACHE_TTL_MS) {
+            // The app consumes this promise through its existing early-home path,
+            // avoiding a second Worker request while the browser snapshot is fresh.
+            window.__REELBOX_HOME_CATALOG_PROMISE__ = Promise.resolve(cached);
+            return;
+          }
         } else {
           const header = createBootHeader();
           const title = document.createElement('h1');
@@ -232,7 +243,10 @@
         }).then(response => response.ok ? response.json() : null).then(data => {
           if (!isValid(data)) return null;
           window.__REELBOX_HOME_CATALOG__ = data;
-          try { localStorage.setItem(KEY, JSON.stringify(data)); } catch { /* Cache is optional. */ }
+          try {
+            localStorage.setItem(KEY, JSON.stringify(data));
+            localStorage.setItem(CACHE_TIME_KEY, String(Date.now()));
+          } catch { /* Cache is optional. */ }
           render(data);
           return data;
         }).catch(() => null);
