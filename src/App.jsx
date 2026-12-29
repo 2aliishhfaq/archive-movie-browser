@@ -121,7 +121,7 @@ function loadHlsJs() {
       ? finish(null, window.Hls)
       : finish(new Error('HLS.js failed to initialize'));
     script.onerror = () => finish(new Error('Could not load HLS playback engine'));
-    parent.appendChild(script);
+    document.head.appendChild(script);
   }).catch(error => {
     // Do not pin a transient CDN failure for the lifetime of this page.
     hlsLibraryPromise = null;
@@ -818,7 +818,7 @@ function appendAdsterraScript(name, src, parent = document.head) {
   script.async = true;
   script.setAttribute('data-cfasync', 'false');
   script.dataset.reelboxAdsterra = name;
-  document.head.appendChild(script);
+  parent.appendChild(script);
 }
 
 function AdsterraGlobalScripts() {
