@@ -825,11 +825,8 @@ function appendAdsterraScript(name, src, parent = document.head, before = null) 
 
 function AdsterraGlobalScripts() {
   useEffect(() => {
-    // Social Bar is inserted in the document body as a site-wide placement.
-    appendAdsterraScript('social-bar', ADSTERRA_SCRIPT_URLS.socialBar, document.body);
-
-    // Load once per page view. Adsterra controls impression frequency; a
-    // localStorage cooldown here can suppress delivery after a transient failure.
+    // Popunder remains a single page-view script in <head>; Adsterra owns
+    // impression frequency and browser gesture policy.
     appendAdsterraScript('popunder', ADSTERRA_SCRIPT_URLS.popunder, document.head);
   }, []);
   return null;
@@ -838,9 +835,35 @@ function AdsterraGlobalScripts() {
 function NativeBannerAd() {
   useEffect(() => {
     const container = document.getElementById('container-58e04f4bf1f5bb00db9df46d9d7008b3');
-    // Adsterra's supplied tag is ordered script-then-container. Keep the script
-    // immediately before its target so document.currentScript/sibling lookup works.
-    appendAdsterraScript('native-banner', ADSTERRA_SCRIPT_URLS.nativeBanner, container?.parentElement || document.body, container);
+    if (!container) return undefined;
+
+    let cancelled = false;
+    let retryTimer;
+    let attempts = 0;
+    const load = () => {
+      if (cancelled || document.querySelector('script[data-reelbox-adsterra="native-banner"]')) return;
+      const script = document.createElement('script');
+      script.src = ADSTERRA_SCRIPT_URLS.nativeBanner;
+      script.async = true;
+      script.fetchPriority = 'high';
+      script.setAttribute('data-cfasync', 'false');
+      script.dataset.reelboxAdsterra = 'native-banner';
+      script.onerror = () => {
+        script.remove();
+        if (!cancelled && attempts < 2) {
+          attempts += 1;
+          retryTimer = window.setTimeout(load, attempts * 2500);
+        }
+      };
+      // Keep the vendor script directly adjacent to its target element.
+      container.parentElement.insertBefore(script, container);
+    };
+
+    load();
+    return () => {
+      cancelled = true;
+      window.clearTimeout(retryTimer);
+    };
   }, []);
   return <aside className="adsterra-native-wrap" aria-label="Advertisement">
     <span className="adsterra-ad-label">ADVERTISEMENT</span>
