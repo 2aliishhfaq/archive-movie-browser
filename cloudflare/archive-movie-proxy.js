@@ -718,6 +718,18 @@ async function handleHls(request, ctx) {
 }
 
 
+function decodeStreamKey(value) {
+  if (!/^[A-Za-z0-9_-]{1,12000}$/.test(value || "")) return null;
+  try {
+    const base64 = value.replace(/-/g, "+").replace(/_/g, "/");
+    const padded = base64 + "=".repeat((4 - base64.length % 4) % 4);
+    const decoded = new TextDecoder().decode(Uint8Array.from(atob(padded), char => char.charCodeAt(0)));
+    const parsed = JSON.parse(decoded);
+    if (!parsed || typeof parsed !== "object" || typeof parsed.directUrl !== "string") return null;
+    return parsed;
+  } catch { return null; }
+}
+
 async function handleStreamProxy(request, _ctx) {
   if (!["GET", "HEAD"].includes(request.method)) {
     return Response.json({ error: "Method not allowed" }, {
@@ -794,6 +806,22 @@ export default {
         if (limited) return limited;
       }
       return handleHls(request, ctx);
+    }
+    const streamKeyMatch = url.pathname.match(/^\/stream\/([A-Za-z0-9_-]{1,12000})$/);
+    if (streamKeyMatch) {
+      if (!["GET", "HEAD"].includes(request.method)) {
+        return Response.json({ error: "Method not allowed" }, { status: 405, headers: { ...jsonHeaders, Allow: "GET, HEAD, OPTIONS" } });
+      }
+      const streamKey = decodeStreamKey(streamKeyMatch[1]);
+      if (!streamKey || !isAllowedArchiveUrl(streamKey.directUrl)) {
+        return Response.json({ error: "Invalid stream key or unsupported media host" }, { status: 400, headers: jsonHeaders });
+      }
+      const limited = await enforceRateLimit(request, env, "stream");
+      if (limited) return limited;
+      const proxyUrl = new URL("/stream", url.origin);
+      proxyUrl.searchParams.set("url", streamKey.directUrl);
+      const proxiedRequest = new Request(proxyUrl, request);
+      return handleStreamProxy(proxiedRequest, ctx);
     }
     if (url.pathname === "/stream" || url.pathname === "/") {
       if (["GET", "HEAD"].includes(request.method)) {
