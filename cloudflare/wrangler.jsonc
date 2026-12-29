@@ -29,14 +29,6 @@
       }
     },
     {
-      "name": "HLS_LIMITER",
-      "namespace_id": "2026121802",
-      "simple": {
-        "limit": 600,
-        "period": 60
-      }
-    },
-    {
       "name": "CATALOG_LIMITER",
       "namespace_id": "2026121803",
       "simple": {
