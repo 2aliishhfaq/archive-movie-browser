@@ -81,19 +81,19 @@ test('builds a streaming attachment URL for one-click downloads', () => {
 });
 
 
-test('prefers direct Archive CDN normally and cached Worker first on constrained connections', async () => {
+test('prefers the Cloudflare edge cache and retains direct CDN fallback', async () => {
   const { addArchiveStreamProxyFallbacks } = await import('./archiveStream.js');
   const direct = { server: 'D1', fileName: 'film.ia.mp4', url: 'https://ia801.us.archive.org/12/items/id/film.ia.mp4' };
-  const normal = addArchiveStreamProxyFallbacks([direct], false);
-  const slow = addArchiveStreamProxyFallbacks([direct], true);
-  assert.equal(normal[0].url, direct.url);
-  assert.equal(new URL(normal[1].url).hostname, 'archive-movie-proxy.2aliishhfaq.workers.dev');
-  assert.equal(new URL(slow[0].url).hostname, 'archive-movie-proxy.2aliishhfaq.workers.dev');
-  assert.equal(slow[1].url, direct.url);
+  const ordered = addArchiveStreamProxyFallbacks([direct]);
+  assert.equal(new URL(ordered[0].url).hostname, 'archive-movie-proxy.2aliishhfaq.workers.dev');
+  assert.equal(ordered[0].server, 'D1-EDGE');
+  assert.equal(ordered[1].url, direct.url);
+  const nonArchive = { server: 'OTHER', url: 'https://example.com/video.mp4' };
+  assert.deepEqual(addArchiveStreamProxyFallbacks([nonArchive]), [nonArchive]);
 });
 
 
-test('uses the Worker attachment response only for explicit downloads while MP4 playback stays CDN-first', async () => {
+test('uses the Worker attachment response only for explicit downloads while MP4 playback prefers cached Worker edge', async () => {
   const app = await readFile(new URL('../App.jsx', import.meta.url), 'utf8');
   assert.match(app, /getArchiveDownloadProxyUrl/);
   assert.match(app, /const downloadTargetUrl = getArchiveDownloadProxyUrl\(/);

@@ -74,14 +74,10 @@ export function getArchiveDownloadProxyUrl(source, fileName = '') {
 
 
 /**
- * Keep MP4 playback on Archive's own CDN. The Worker is an emergency fallback,
- * never the primary route: every browser Range request through it consumes one
- * of the Free plan's daily Worker invocations and adds another network hop.
- * Keep direct CDN first on normal connections to avoid unnecessary Worker
- * invocations. On constrained links, try the cached edge route first; the direct
- * Archive URL remains the immediate fallback if the edge cache misses or fails.
+ * Prefer the measured fast Cloudflare edge cache for Archive MP4 Range
+ * requests, retaining Archive CDN immediately behind it for failover.
  */
-export function addArchiveStreamProxyFallbacks(sources = [], preferEdge = false) {
+export function addArchiveStreamProxyFallbacks(sources = []) {
   const result = [];
   const seen = new Set();
   const add = source => {
@@ -91,12 +87,10 @@ export function addArchiveStreamProxyFallbacks(sources = [], preferEdge = false)
   };
   for (const source of Array.isArray(sources) ? sources : []) {
     const proxyUrl = getArchiveStreamProxyUrl(source.url);
-    const edgeSource = proxyUrl
-      ? { ...source, server: String(source.server || 'ARCHIVE') + '-EDGE', url: proxyUrl }
-      : null;
-    if (preferEdge) add(edgeSource);
+    if (proxyUrl) {
+      add({ ...source, server: String(source.server || 'ARCHIVE') + '-EDGE', url: proxyUrl });
+    }
     add(source);
-    if (!preferEdge) add(edgeSource);
   }
   return result;
 }
