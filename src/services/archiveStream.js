@@ -17,9 +17,11 @@ export function getArchiveStreamUrl(source) {
     const target = new URL(source);
     if (target.protocol !== 'https:' || !ARCHIVE_HOST(target.hostname.toLowerCase())) return source;
     if (!FMP4_EXTENSION.test(target.pathname)) return source;
-    const proxy = new URL('/stream', ARCHIVE_STREAM_PROXY);
-    proxy.searchParams.set('url', target.toString());
-    return proxy.toString();
+    const streamKey = btoa(JSON.stringify({
+      directUrl: target.toString(),
+      referer: 'https://archive.org'
+    })).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+    return new URL('/stream/' + streamKey, ARCHIVE_STREAM_PROXY).toString();
   } catch {
     return source;
   }
@@ -42,9 +44,11 @@ export function getArchiveStreamProxyUrl(source) {
     const target = new URL(source);
     if (target.protocol !== 'https:' || !ARCHIVE_HOST(target.hostname.toLowerCase())) return null;
     if (!FMP4_EXTENSION.test(target.pathname)) return null;
-    const proxy = new URL('/stream', ARCHIVE_STREAM_PROXY);
-    proxy.searchParams.set('url', target.toString());
-    return proxy.toString();
+    const streamKey = btoa(JSON.stringify({
+      directUrl: target.toString(),
+      referer: 'https://archive.org'
+    })).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+    return new URL('/stream/' + streamKey, ARCHIVE_STREAM_PROXY).toString();
   } catch {
     return null;
   }
