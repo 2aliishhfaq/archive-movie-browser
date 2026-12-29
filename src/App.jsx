@@ -743,7 +743,7 @@ function MoviePlayerModal({
                       <button className="watch-resume-restart" type="button" onClick={startFromBeginning}>START FROM BEGINNING</button>
                     </div>
                   </div>
-                : <video ref={videoRef} key={activeVideoSource.url} controls autoPlay playsInline preload="metadata" poster={selectedPoster}
+                : <video ref={videoRef} key={activeVideoSource.url} controls autoPlay playsInline preload="auto" poster={selectedPoster}
                     onLoadedMetadata={event => {
                       if (playback.resumeAt > 0) {
                         event.currentTarget.currentTime = getFailoverResumeTime(playback.resumeAt, event.currentTarget.duration);
