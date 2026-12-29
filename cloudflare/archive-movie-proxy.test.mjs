@@ -89,9 +89,11 @@ function setup({ ignoreRange = false, redirect = false, failFirstStatus = 0, del
 
   const allow = { async limit() { return { success: rateLimitSuccess }; } };
   const ctx = { waitUntil() {} };
-  async function request(range, method = 'GET') {
+  async function request(range, method = 'GET', query = {}) {
     const headers = range ? { Range: range } : {};
-    return worker.fetch(new Request(PROXY_URL, { method, headers }), {
+    const requestUrl = new URL(PROXY_URL);
+    for (const [key, value] of Object.entries(query)) requestUrl.searchParams.set(key, value);
+    return worker.fetch(new Request(requestUrl, { method, headers }), {
       STREAM_LIMITER: allow,
       HLS_LIMITER: allow,
       CATALOG_LIMITER: allow
@@ -238,5 +240,23 @@ test('OPTIONS returns CORS headers without an Archive subrequest', async () => {
     assert.equal(response.headers.get('Access-Control-Allow-Origin'), '*');
     assert.match(response.headers.get('Access-Control-Allow-Headers'), /Range/);
     assert.equal(env.upstreamCalls.length, 0);
+  } finally { env.restore(); }
+});
+
+
+test('explicit download requests force an attachment filename and remain range-compatible', async () => {
+  const env = setup();
+  try {
+    const response = await env.request('bytes=100-149', 'GET', {
+      download: '1',
+      filename: 'ReelBox Movie'
+    });
+    assert.equal(response.status, 206);
+    assert.match(response.headers.get('Content-Disposition') || '', /^attachment;/);
+    assert.match(response.headers.get('Content-Disposition') || '', /filename="ReelBox Movie\\.mp4"/);
+    assert.match(response.headers.get('Content-Disposition') || '', /filename\\*=UTF-8''ReelBox%20Movie\\.mp4/);
+    assert.equal(response.headers.get('Cache-Control'), 'private, no-store');
+    assert.equal(env.upstreamCalls[0].range, 'bytes=100-149');
+    assert.deepEqual(new Uint8Array(await response.arrayBuffer()), makeBytes(100, 50));
   } finally { env.restore(); }
 });
