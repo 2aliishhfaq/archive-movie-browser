@@ -12,7 +12,6 @@ const jsonHeaders = { ...cors, "Cache-Control": "no-store", "X-Content-Type-Opti
 // is approximate and local to each edge location; it protects against bursts and abuse.
 const RATE_LIMITS = {
   stream: { binding: "STREAM_LIMITER", limit: 300 },
-  hls: { binding: "HLS_LIMITER", limit: 600 },
   catalog: { binding: "CATALOG_LIMITER", limit: 30 }
 };
 
@@ -432,10 +431,7 @@ function safeDownloadName(requestedTitle, finalUrl, contentType) {
 }
 
 
-const MAX_HLS_PLAYLIST_BYTES = 2 * 1024 * 1024;
 const MAX_REDIRECTS = 5;
-const HLS_SEGMENT_TTL = 3600;
-const HLS_PLAYLIST_TTL = 60;
 
 function isAllowedArchiveUrl(value) {
   try {
@@ -554,170 +550,6 @@ function streamingHeaders(upstream, request, extra = {}) {
   return headers;
 }
 
-async function readBoundedText(response, maxBytes) {
-  const reader = response.body?.getReader();
-  if (!reader) return "";
-  const chunks = [];
-  let size = 0;
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      size += value.byteLength;
-      if (size > maxBytes) {
-        await reader.cancel();
-        throw new Error("HLS playlist exceeds the size limit");
-      }
-      chunks.push(value);
-    }
-  } finally {
-    try { reader.releaseLock(); } catch {}
-  }
-  const bytes = new Uint8Array(size);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return new TextDecoder().decode(bytes);
-}
-
-function hlsResourceUrl(requestUrl, targetUrl) {
-  const proxy = new URL("/hls", requestUrl);
-  proxy.searchParams.set("url", targetUrl.toString());
-  return proxy.toString();
-}
-
-function rewriteHlsPlaylist(text, playlistUrl, requestUrl) {
-  const rewrite = rawUri => {
-    if (!rawUri || /^(?:data:|skd:|urn:)/i.test(rawUri)) return rawUri;
-    try {
-      const resolved = new URL(rawUri, playlistUrl);
-      return isAllowedArchiveUrl(resolved) ? hlsResourceUrl(requestUrl, resolved) : rawUri;
-    } catch { return rawUri; }
-  };
-  return text.split(/\r?\n/).map(line => {
-    const trimmed = line.trim();
-    if (!trimmed) return line;
-    if (trimmed.startsWith("#")) {
-      return line.replace(/URI="([^"]+)"/gi, (_match, uri) => 'URI="' + rewrite(uri) + '"');
-    }
-    return rewrite(trimmed);
-  }).join("\n");
-}
-
-function isHlsPlaylist(target, contentType) {
-  return /\.m3u8?$/i.test(target.pathname) ||
-    /(?:mpegurl|vnd\.apple\.mpegurl)/i.test(contentType || "");
-}
-
-function isCacheableHlsSegment(target) {
-  return /\.(?:ts|m4s|aac|vtt|mp4|cmfv|cmfa)$/i.test(target.pathname);
-}
-
-async function handleHls(request, ctx) {
-  if (!["GET", "HEAD"].includes(request.method)) {
-    return Response.json({ error: "Method not allowed" }, {
-      status: 405, headers: { ...jsonHeaders, Allow: "GET, HEAD, OPTIONS" }
-    });
-  }
-  const url = new URL(request.url);
-  const raw = url.searchParams.get("url");
-  if (!raw || raw.length > 8192) {
-    return Response.json({ error: "Provide a valid ?url=https://archive.org/... address" }, {
-      status: 400, headers: jsonHeaders
-    });
-  }
-  let target;
-  try { target = new URL(raw); } catch {
-    return Response.json({ error: "Invalid upstream URL" }, { status: 400, headers: jsonHeaders });
-  }
-  if (!isAllowedArchiveUrl(target)) {
-    return Response.json({ error: "Only HTTPS Internet Archive hosts are allowed" }, {
-      status: 403, headers: jsonHeaders
-    });
-  }
-
-  const hasRange = request.headers.has("Range");
-  const cache = caches.default;
-  const cacheKey = new Request(request.url, { method: "GET" });
-  const cacheableCandidate = request.method === "GET" && !hasRange;
-  if (cacheableCandidate) {
-    try {
-      const cached = await cache.match(cacheKey);
-      if (cached) return withHeaders(cached, { "X-Cache": "HLS-HIT" });
-    } catch {}
-  }
-
-  const upstreamHeaders = new Headers();
-  for (const name of ["Range", "If-Range", "If-None-Match", "If-Modified-Since"]) {
-    const value = request.headers.get(name);
-    if (value) upstreamHeaders.set(name, value);
-  }
-  let fetched;
-  try {
-    fetched = await fetchArchiveResource(target, { method: request.method, headers: upstreamHeaders });
-  } catch {
-    return Response.json({ error: "Archive stream could not be reached safely" }, {
-      status: 502, headers: { ...jsonHeaders, "X-Stream-Error": "upstream" }
-    });
-  }
-
-  const upstream = fetched.response;
-  const finalUrl = new URL(fetched.finalUrl);
-  const contentType = upstream.headers.get("Content-Type") || "";
-  if (request.method === "HEAD" || !upstream.ok || !isHlsPlaylist(finalUrl, contentType)) {
-    const headers = streamingHeaders(upstream, request);
-    if (cacheableCandidate && request.method === "GET" && upstream.status === 200 &&
-        isCacheableHlsSegment(finalUrl) &&
-        Number(upstream.headers.get("Content-Length") || 0) > 0 &&
-        Number(upstream.headers.get("Content-Length")) <= 32 * 1024 * 1024 &&
-        !upstream.headers.has("Set-Cookie")) {
-      headers.set("Cache-Control", "public, max-age=" + HLS_SEGMENT_TTL);
-      const response = new Response(upstream.body, { status: upstream.status, headers });
-      try {
-        const clone = response.clone();
-        ctx.waitUntil(cache.put(cacheKey, clone).catch(() => {}));
-      } catch {}
-      return withHeaders(response, { "X-Cache": "HLS-MISS" });
-    }
-    return new Response(request.method === "HEAD" ? null : upstream.body, {
-      status: upstream.status, statusText: upstream.statusText, headers
-    });
-  }
-
-  const length = Number(upstream.headers.get("Content-Length") || 0);
-  if (length > MAX_HLS_PLAYLIST_BYTES) {
-    try { await upstream.body?.cancel(); } catch {}
-    return Response.json({ error: "HLS playlist exceeds the size limit" }, {
-      status: 502, headers: jsonHeaders
-    });
-  }
-  let playlist;
-  try { playlist = await readBoundedText(upstream, MAX_HLS_PLAYLIST_BYTES); } catch {
-    return Response.json({ error: "Could not read HLS playlist" }, { status: 502, headers: jsonHeaders });
-  }
-  const rewritten = rewriteHlsPlaylist(playlist, finalUrl, url);
-  const isVod = /#EXT-X-ENDLIST(?:\r?\n|$)/.test(rewritten);
-  const headers = new Headers({
-    ...cors,
-    "Content-Type": "application/vnd.apple.mpegurl; charset=utf-8",
-    "X-Content-Type-Options": "nosniff",
-    "X-Stream-Proxy": "archive-hls",
-    "X-Cache": isVod ? "HLS-VOD-MISS" : "HLS-LIVE-BYPASS",
-    "Cache-Control": isVod ? "public, max-age=" + HLS_PLAYLIST_TTL : "no-store"
-  });
-  const response = new Response(rewritten, { status: upstream.status, headers });
-  if (cacheableCandidate && isVod) {
-    try {
-      const clone = response.clone();
-      ctx.waitUntil(cache.put(cacheKey, clone).catch(() => {}));
-    } catch {}
-  }
-  return response;
-}
-
-
 function decodeStreamKey(value) {
   if (!/^[A-Za-z0-9_-]{1,12000}$/.test(value || "")) return null;
   try {
@@ -790,7 +622,7 @@ export default {
       return Response.json({
         ok: true, service: "archive-movie-proxy", status: "ready",
         catalogueCache: true, archiveFallback: true,
-        rangeStreaming: true, rangeBlockPrefetch: false, hlsProxy: true, secureArchiveAllowlist: true
+        rangeStreaming: true, rangeBlockPrefetch: false, mp4Only: true, secureArchiveAllowlist: true
       }, { headers: jsonHeaders });
     }
     if (url.pathname === "/catalog") {
@@ -799,13 +631,6 @@ export default {
         if (limited) return limited;
       }
       return handleCatalog(request, ctx);
-    }
-    if (url.pathname === "/hls") {
-      if (["GET", "HEAD"].includes(request.method)) {
-        const limited = await enforceRateLimit(request, env, "hls");
-        if (limited) return limited;
-      }
-      return handleHls(request, ctx);
     }
     const streamKeyMatch = url.pathname.match(/^\/stream\/([A-Za-z0-9_-]{1,12000})$/);
     if (streamKeyMatch) {
