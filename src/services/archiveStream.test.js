@@ -11,15 +11,16 @@ test('routes Archive.org MP4 playback through the Dec 5 range-cached Worker', ()
   const source = 'https://archive.org/download/example-film/feature.ia.mp4?download=0';
   const result = new URL(getArchiveStreamUrl(source));
   assert.equal(result.origin, ARCHIVE_STREAM_PROXY);
-  assert.equal(result.pathname, '/stream');
-  assert.equal(result.searchParams.get('url'), source);
+  assert.match(result.pathname, /^\/stream\/[A-Za-z0-9_-]+$/);
+  const streamKey = result.pathname.split('/').pop();
+  assert.equal(JSON.parse(Buffer.from(streamKey, 'base64url').toString('utf8')).directUrl, source);
 });
 
 test('allows Archive.org storage subdomains and preserves encoded filenames', () => {
   const source = 'https://ia800504.us.archive.org/12/items/example/a%20movie.mp4';
   const result = new URL(getArchiveStreamUrl(source));
-  assert.equal(result.pathname, '/stream');
-  assert.equal(result.searchParams.get('url'), source);
+  assert.match(result.pathname, /^\/stream\/[A-Za-z0-9_-]+$/);
+  assert.equal(JSON.parse(Buffer.from(result.pathname.split('/').pop(), 'base64url').toString('utf8')).directUrl, source);
 });
 
 test('does not rewrite non-Archive, insecure, non-download, or non-MP4 URLs', () => {
@@ -59,8 +60,8 @@ test('builds a range proxy URL for Archive MP4s without rewriting the origin URL
   const source = 'https://ia800504.us.archive.org/12/items/example/a%20movie.ia.mp4?download=0';
   const proxy = new URL(getArchiveStreamProxyUrl(source));
   assert.equal(proxy.origin, 'https://archive-movie-proxy.2aliishhfaq.workers.dev');
-  assert.equal(proxy.pathname, '/stream');
-  assert.equal(proxy.searchParams.get('url'), source);
+  assert.match(proxy.pathname, /^\/stream\/[A-Za-z0-9_-]+$/);
+  assert.equal(JSON.parse(Buffer.from(proxy.pathname.split('/').pop(), 'base64url').toString('utf8')).directUrl, source);
   assert.equal(getArchiveStreamProxyUrl('https://example.com/video.mp4'), null);
   assert.equal(getArchiveStreamProxyUrl('http://archive.org/download/id/video.mp4'), null);
   assert.equal(getArchiveStreamProxyUrl('https://archive.org/details/id'), null);
