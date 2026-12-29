@@ -805,6 +805,57 @@ function MoviePlayerModal({
   </section>;
 }
 
+const ADSTERRA_SCRIPT_URLS = {
+  socialBar: 'https://bancadeltempoidea.org/14/10fad009d58c7ec558e405db6bf3466a',
+  popunder: 'https://aarems.org/1/88e66ab7b14641fe6a744cb797541fb9',
+  nativeBanner: 'https://bancadeltempoidea.org/21/58e04f4bf1f5bb00db9df46d9d7008b3',
+};
+
+function appendAdsterraScript(name, src) {
+  if (document.querySelector('script[data-reelbox-adsterra="' + name + '"]')) return;
+  const script = document.createElement('script');
+  script.src = src;
+  script.async = true;
+  script.setAttribute('data-cfasync', 'false');
+  script.dataset.reelboxAdsterra = name;
+  document.head.appendChild(script);
+}
+
+function AdsterraGlobalScripts() {
+  useEffect(() => {
+    appendAdsterraScript('social-bar', ADSTERRA_SCRIPT_URLS.socialBar);
+    const cooldownKey = 'reelbox-adsterra-popunder-at';
+    const cooldownMs = 30 * 60 * 1000;
+    const loadPopunder = event => {
+      if (event.target instanceof Element && event.target.closest('.player-modal')) return;
+      let lastAttempt = 0;
+      try { lastAttempt = Number(window.localStorage.getItem(cooldownKey)) || 0; } catch {}
+      if (Date.now() - lastAttempt < cooldownMs) return;
+      try { window.localStorage.setItem(cooldownKey, String(Date.now())); } catch {}
+      appendAdsterraScript('popunder', ADSTERRA_SCRIPT_URLS.popunder);
+      window.removeEventListener('pointerdown', loadPopunder, true);
+      window.removeEventListener('keydown', loadPopunder, true);
+    };
+    window.addEventListener('pointerdown', loadPopunder, true);
+    window.addEventListener('keydown', loadPopunder, true);
+    return () => {
+      window.removeEventListener('pointerdown', loadPopunder, true);
+      window.removeEventListener('keydown', loadPopunder, true);
+    };
+  }, []);
+  return null;
+}
+
+function NativeBannerAd() {
+  useEffect(() => {
+    appendAdsterraScript('native-banner', ADSTERRA_SCRIPT_URLS.nativeBanner);
+  }, []);
+  return <aside className="adsterra-native-wrap" aria-label="Advertisement">
+    <span className="adsterra-ad-label">ADVERTISEMENT</span>
+    <div id="container-58e04f4bf1f5bb00db9df46d9d7008b3" />
+  </aside>;
+}
+
 function MovieBrowser() {
   const [initialCatalog] = useState(() => readHomeCatalogSnapshot());
   const compactPosters = typeof window !== 'undefined' && (
@@ -1220,7 +1271,7 @@ function MovieBrowser() {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  return <main className="shell">
+  return <main className="shell">\n    <AdsterraGlobalScripts />
     <header className="topbar">
       <a className="brand" href="/" aria-label="ReelBox home"><img className="brand-mark-image" src="/branding/reelbox-mark.svg" width="38" height="38" alt="" decoding="async"/><span className="brand-name">ReelBox</span></a>
       <label className="search-box topbar-search"><span aria-hidden="true">⌕</span><input type="search" enterKeyHint="search" autoComplete="off" value={query} onChange={e => updateSearch(e.target.value)} placeholder="Search movies..." aria-label="Search movies"/></label>
@@ -1234,7 +1285,7 @@ function MovieBrowser() {
         </div>
         {category && <button className="category-back-button" type="button" onClick={() => updateCategory('')}>← ALL CATEGORIES</button>}
       </div>
-      {error && <div className="notice error">{error}. Please try again shortly.</div>}
+      <NativeBannerAd />\n      {error && <div className="notice error">{error}. Please try again shortly.</div>}
       {showHomeShelves
         ? <div className="category-shelves">
             {homeShelves.map((shelf, shelfIndex) => <CategoryShelf
