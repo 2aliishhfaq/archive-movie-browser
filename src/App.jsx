@@ -805,6 +805,52 @@ function MoviePlayerModal({
   </section>;
 }
 
+const ADSTERRA_SCRIPT_URLS = {
+  socialBar: 'https://bancadeltempoidea.org/14/10fad009d58c7ec558e405db6bf3466a',
+  popunder: 'https://aarems.org/1/88e66ab7b14641fe6a744cb797541fb9',
+  nativeBanner: 'https://bancadeltempoidea.org/21/58e04f4bf1f5bb00db9df46d9d7008b3',
+};
+
+function appendAdsterraScript(name, src, parent = document.head) {
+  if (document.querySelector('script[data-reelbox-adsterra="' + name + '"]')) return;
+  const script = document.createElement('script');
+  script.src = src;
+  script.async = true;
+  script.setAttribute('data-cfasync', 'false');
+  script.dataset.reelboxAdsterra = name;
+  parent.appendChild(script);
+}
+
+function AdsterraGlobalScripts() {
+  useEffect(() => {
+    // Social Bar is inserted in the document body as a site-wide placement.
+    appendAdsterraScript('social-bar', ADSTERRA_SCRIPT_URLS.socialBar, document.body);
+
+    // Adsterra's Popunder tag belongs in <head>. Its own code handles the
+    // browser's user-gesture requirement; this local guard caps load attempts.
+    const cooldownKey = 'reelbox-adsterra-popunder-at';
+    const cooldownMs = 30 * 60 * 1000;
+    let lastAttempt = 0;
+    try { lastAttempt = Number(window.localStorage.getItem(cooldownKey)) || 0; } catch {}
+    if (Date.now() - lastAttempt >= cooldownMs) {
+      try { window.localStorage.setItem(cooldownKey, String(Date.now())); } catch {}
+      appendAdsterraScript('popunder', ADSTERRA_SCRIPT_URLS.popunder, document.head);
+    }
+  }, []);
+  return null;
+}
+
+function NativeBannerAd() {
+  useEffect(() => {
+    const container = document.getElementById('container-58e04f4bf1f5bb00db9df46d9d7008b3');
+    appendAdsterraScript('native-banner', ADSTERRA_SCRIPT_URLS.nativeBanner, container?.parentElement || document.body);
+  }, []);
+  return <aside className="adsterra-native-wrap" aria-label="Advertisement">
+    <span className="adsterra-ad-label">ADVERTISEMENT</span>
+    <div id="container-58e04f4bf1f5bb00db9df46d9d7008b3" />
+  </aside>;
+}
+
 function MovieBrowser() {
   const [initialCatalog] = useState(() => readHomeCatalogSnapshot());
   const compactPosters = typeof window !== 'undefined' && (
@@ -1221,6 +1267,7 @@ function MovieBrowser() {
   }, []);
 
   return <main className="shell">
+    <AdsterraGlobalScripts />
     <header className="topbar">
       <a className="brand" href="/" aria-label="ReelBox home"><img className="brand-mark-image" src="/branding/reelbox-mark.svg" width="38" height="38" alt="" decoding="async"/><span className="brand-name">ReelBox</span></a>
       <label className="search-box topbar-search"><span aria-hidden="true">⌕</span><input type="search" enterKeyHint="search" autoComplete="off" value={query} onChange={e => updateSearch(e.target.value)} placeholder="Search movies..." aria-label="Search movies"/></label>
@@ -1234,6 +1281,7 @@ function MovieBrowser() {
         </div>
         {category && <button className="category-back-button" type="button" onClick={() => updateCategory('')}>← ALL CATEGORIES</button>}
       </div>
+      <NativeBannerAd />
       {error && <div className="notice error">{error}. Please try again shortly.</div>}
       {showHomeShelves
         ? <div className="category-shelves">
