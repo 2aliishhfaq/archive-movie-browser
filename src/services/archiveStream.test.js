@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ARCHIVE_STREAM_PROXY, FMP4_RANGE_CHUNK_BYTES, getArchiveStreamUrl, isFmp4FileName } from './archiveStream.js';
+import { ARCHIVE_STREAM_PROXY, FMP4_RANGE_CHUNK_BYTES, getArchiveStreamUrl, getArchiveDownloadProxyUrl, isFmp4FileName } from './archiveStream.js';
 
 test('retains the historical range chunk constant for Worker compatibility', () => {
   assert.equal(FMP4_RANGE_CHUNK_BYTES, 8 * 1024 * 1024);
@@ -63,6 +63,19 @@ test('builds a range proxy URL for Archive MP4s without rewriting the origin URL
   assert.equal(getArchiveStreamProxyUrl('https://example.com/video.mp4'), null);
   assert.equal(getArchiveStreamProxyUrl('http://archive.org/download/id/video.mp4'), null);
   assert.equal(getArchiveStreamProxyUrl('https://archive.org/details/id'), null);
+});
+
+
+
+test('builds a streaming attachment URL for one-click downloads', () => {
+  const source = 'https://archive.org/download/example-film/feature.ia.mp4';
+  const result = new URL(getArchiveDownloadProxyUrl(source, 'feature.ia.mp4'));
+  assert.equal(result.origin, ARCHIVE_STREAM_PROXY);
+  assert.equal(result.pathname, '/stream');
+  assert.equal(result.searchParams.get('url'), source);
+  assert.equal(result.searchParams.get('download'), '1');
+  assert.equal(result.searchParams.get('filename'), 'feature.ia.mp4');
+  assert.equal(getArchiveDownloadProxyUrl('https://example.com/video.mp4', 'video.mp4'), null);
 });
 
 
