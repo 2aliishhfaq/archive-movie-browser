@@ -1,5 +1,5 @@
 import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { addArchiveStreamProxyFallbacks, getArchiveStreamUrl, prefersEdgeStreamProxy } from './services/archiveStream.js';
+import { addArchiveStreamProxyFallbacks, getArchiveDownloadProxyUrl, prefersEdgeStreamProxy } from './services/archiveStream.js';
 import { isAdminPath } from './services/appRoutes.js';
 import { normalizeSelectedMovie } from './services/movieSelection.js';
 import { normalizeMovieLinks } from './services/movieLinks.js';
@@ -620,6 +620,12 @@ function MoviePlayerModal({
     selectedVideoLink,
     activeVideoSource?.fileName || getArchiveItemFileName(selectedVideoLink) || ''
   );
+  // The Worker streams the response body and adds Content-Disposition: attachment,
+  // so one click starts a browser download without navigating the top-level page.
+  const downloadTargetUrl = getArchiveDownloadProxyUrl(
+    downloadUrl,
+    activeVideoSource?.fileName || getArchiveItemFileName(downloadUrl) || ''
+  ) || downloadUrl;
   const watchProgressId = createWatchProgressId({
     movieId: selected?.id,
     movieTitle: selected?.movie_name,
@@ -757,7 +763,7 @@ function MoviePlayerModal({
                     onWaiting={event => scheduleCurrentStallRecovery(event.currentTarget)}
                     onStalled={event => scheduleCurrentStallRecovery(event.currentTarget)}
                     onError={() => advanceStreamSource(activeVideoSource.url)}>
-                    <source src={getArchiveStreamUrl(activeVideoSource.url)} type="video/mp4" />
+                    <source src={activeVideoSource.url} type="video/mp4" />
                     <a href={activeVideoSource.url}>Open video source</a>
                   </video>
           : archivePlayerUrl
@@ -779,7 +785,7 @@ function MoviePlayerModal({
       </label>
     </div>}
     <iframe name="reelbox-download-target" title="Reelbox download" className="download-target" aria-hidden="true" tabIndex={-1} />
-    <div className="player-info"><div><h2>{selected.movie_name}</h2></div><span className="download-caption">Keep a copy to watch offline</span><a className="download-button" href={downloadUrl || undefined} target="reelbox-download-target" aria-label={'Download ' + selected.movie_name} aria-disabled={!downloadUrl} download>DOWNLOAD VIDEO ↓</a></div>
+    <div className="player-info"><div><h2>{selected.movie_name}</h2></div><span className="download-caption">Keep a copy to watch offline</span><a className="download-button" href={downloadTargetUrl || undefined} target="reelbox-download-target" aria-label={'Download ' + selected.movie_name} aria-disabled={!downloadUrl} download>DOWNLOAD VIDEO ↓</a></div>
   </section>;
 }
 
