@@ -1,5 +1,5 @@
 import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { addArchiveStreamProxyFallbacks, getArchiveDownloadProxyUrl, prefersEdgeStreamProxy } from './services/archiveStream.js';
+import { ARCHIVE_STREAM_PROXY, addArchiveStreamProxyFallbacks, getArchiveDownloadProxyUrl, prefersEdgeStreamProxy } from './services/archiveStream.js';
 import { isAdminPath } from './services/appRoutes.js';
 import { normalizeSelectedMovie } from './services/movieSelection.js';
 import { normalizeMovieLinks } from './services/movieLinks.js';
@@ -7,8 +7,6 @@ import ErrorBoundary from './components/ErrorBoundary.jsx';
 import { readLocalStorage, writeLocalStorage, removeLocalStorage } from './services/safeStorage.js';
 import { normalizeCatalogData, getOptimizedPosterUrl } from './services/catalogData.js';
 import { normalizeHomeCatalog } from './services/catalogShelves.js';
-import { HLS_PLAYBACK_CONFIG } from './services/hlsPlayback.js';
-import { createHlsRecoveryController, getNativeHlsRecoveryAction, HLS_RECOVERY_LIMITS } from './services/hlsRecovery.js';
 import { CATALOG_EDGE_URL, MOVIE_CHANGE_KEY } from './services/catalogClient.js';
 import { advanceArchivePlaybackSource, buildArchivePlaybackSources, getArchiveDirectDownloadUrl, getArchiveItemFileName, getArchiveItemIdentifier, getArchiveVideoCandidates, getLowBandwidthArchiveVideoCandidate, getArchivePlaybackFileCandidates, getAdaptivePlaybackRecoveryDelays, groupArchiveSeasons, getFailoverResumeTime } from './services/archivePlayback.js';
 import { clearWatchProgress, createWatchProgressId, formatWatchTime, readWatchProgress, saveWatchProgress } from './services/watchProgress.js';
@@ -29,25 +27,6 @@ function requestSignal(signal, timeoutMs) {
   if (!signal) return timeoutSignal || undefined;
   if (!timeoutSignal || typeof AbortSignal.any !== 'function') return signal;
   return AbortSignal.any([signal, timeoutSignal]);
-}
-
-function getArchiveEmbedUrl(source) {
-  try {
-    const url = new URL(source);
-    const host = url.hostname.toLowerCase();
-    if (host !== 'archive.org' && !host.endsWith('.archive.org')) return null;
-    const parts = url.pathname.split('/').filter(Boolean);
-    const route = parts[0];
-    if (!['download', 'details', 'embed'].includes(route) || !parts[1]) return null;
-    const identifier = decodeURIComponent(parts[1]);
-    const embed = new URL('https://archive.org/embed/' + encodeURIComponent(identifier));
-    if (route === 'download' && parts.length > 2) {
-      const filename = decodeURIComponent(parts.slice(2).join('/'));
-      embed.searchParams.set('file', filename);
-    }
-    embed.searchParams.set('autoplay', '1');
-    return embed.toString();
-  } catch { return null; }
 }
 
 function makeArchiveDownloadUrl(identifier, filename) {
@@ -72,18 +51,13 @@ function isDirectVideoUrl(source) {
   return Boolean(getVideoMimeType(source));
 }
 
-function isHlsSource(source) {
-  try { return /\.m3u8?$/i.test(new URL(source).pathname); }
-  catch { return false; }
-}
-
 const archivePreconnectedOrigins = new Set();
 
 /** Warm the exact Archive storage origin before the video element requests media bytes. */
 function preconnectArchiveMedia(source) {
   try {
     const url = new URL(source);
-    if (url.protocol !== 'https:' || !(url.hostname === 'archive.org' || url.hostname.endsWith('.archive.org'))) return;
+    if (url.protocol !== 'https:' || !(url.hostname === 'archive.org' || url.hostname.endsWith('.archive.org') || url.hostname === new URL(ARCHIVE_STREAM_PROXY).hostname)) return;
     if (archivePreconnectedOrigins.has(url.origin)) return;
     archivePreconnectedOrigins.add(url.origin);
     const link = document.createElement('link');
@@ -94,191 +68,11 @@ function preconnectArchiveMedia(source) {
   } catch { /* Connection hints must never block playback. */ }
 }
 
-let hlsLibraryPromise;
-function loadHlsJs() {
-  if (window.Hls) return Promise.resolve(window.Hls);
-  if (hlsLibraryPromise) return hlsLibraryPromise;
-  hlsLibraryPromise = new Promise((resolve, reject) => {
-    const script = document.createElement('script');
-    let settled = false;
-    const finish = (error, Hls) => {
-      if (settled) return;
-      settled = true;
-      window.clearTimeout(timeoutId);
-      script.onload = null;
-      script.onerror = null;
-      if (error) {
-        script.remove();
-        reject(error);
-      } else resolve(Hls);
-    };
-    const timeoutId = window.setTimeout(() => {
-      finish(new Error('HLS playback engine load timed out'));
-    }, HLS_RECOVERY_LIMITS.scriptLoadTimeoutMs);
-    script.src = 'https://cdn.jsdelivr.net/npm/hls.js@1.7.4/dist/hls.min.js';
-    script.async = true;
-    script.crossOrigin = 'anonymous';
-    script.onload = () => window.Hls
-      ? finish(null, window.Hls)
-      : finish(new Error('HLS.js failed to initialize'));
-    script.onerror = () => finish(new Error('Could not load HLS playback engine'));
-    document.head.appendChild(script);
-  }).catch(error => {
-    // Do not pin a transient CDN failure for the lifetime of this page.
-    hlsLibraryPromise = null;
-    throw error;
-  });
-  return hlsLibraryPromise;
-}
-
-function HlsVideoPlayer({ source, poster, onPlaybackError }) {
-  const videoRef = useRef(null);
-  const errorCallbackRef = useRef(onPlaybackError);
-  const isNativeHlsRef = useRef(false);
-  errorCallbackRef.current = onPlaybackError;
-
-  useEffect(() => {
-    const video = videoRef.current;
-    if (!video) return undefined;
-    let hls = null;
-    let hlsRecovery = null;
-    let active = true;
-    isNativeHlsRef.current = false;
-    let nativeRetryTimer = null;
-    let nativeOfflineTimer = null;
-    let startupTimer = null;
-    let nativeRecoveryAttempts = 0;
-    let nativeMetadataHandler = null;
-    let hasReportedPlaybackError = false;
-    const proxyUrl = CATALOG_EDGE_URL + '/hls?url=' + encodeURIComponent(source);
-    startupTimer = window.setTimeout(() => reportPlaybackError(), HLS_RECOVERY_LIMITS.startupTimeoutMs);
-
-    const clearRecoveryTimers = () => {
-      if (nativeRetryTimer !== null) window.clearTimeout(nativeRetryTimer);
-      if (nativeOfflineTimer !== null) window.clearTimeout(nativeOfflineTimer);
-      if (startupTimer !== null) window.clearTimeout(startupTimer);
-      nativeRetryTimer = null;
-      nativeOfflineTimer = null;
-      startupTimer = null;
-      if (nativeMetadataHandler) video.removeEventListener('loadedmetadata', nativeMetadataHandler);
-      nativeMetadataHandler = null;
-    };
-    const reportPlaybackError = () => {
-      if (!active || hasReportedPlaybackError) return;
-      hasReportedPlaybackError = true;
-      clearRecoveryTimers();
-      hlsRecovery?.cleanup();
-      window.removeEventListener('online', recoverNativePlayback);
-      errorCallbackRef.current?.();
-    };
-    const handleStartupReady = () => {
-      if (startupTimer !== null) window.clearTimeout(startupTimer);
-      startupTimer = null;
-    };
-    const recoverNativePlayback = () => {
-      if (!active || !isNativeHlsRef.current) return;
-      if (nativeOfflineTimer !== null) window.clearTimeout(nativeOfflineTimer);
-      nativeOfflineTimer = null;
-      const resumeAt = Number.isFinite(video.currentTime) ? video.currentTime : 0;
-      nativeMetadataHandler = () => {
-        nativeMetadataHandler = null;
-        if (!active) return;
-        if (resumeAt > 0 && Number.isFinite(video.duration)) {
-          video.currentTime = Math.min(resumeAt, Math.max(0, video.duration - 0.25));
-        }
-        video.play().catch(() => {});
-      };
-      video.addEventListener('loadedmetadata', nativeMetadataHandler, { once: true });
-      video.load();
-    };
-    const handleNativeVideoError = () => {
-      if (!active || !isNativeHlsRef.current || !video.error) return;
-      // Native HLS browsers own their internal retry logic. Only restart once for an
-      // explicit network error, preserving the playhead; decoder/format errors fallback.
-      const nativeAction = getNativeHlsRecoveryAction({
-        mediaErrorCode: video.error.code,
-        attempts: nativeRecoveryAttempts,
-        online: navigator.onLine !== false,
-      });
-      if (nativeAction === 'retry-network' || nativeAction === 'wait-online') {
-        nativeRecoveryAttempts += 1;
-        if (nativeAction === 'wait-online') {
-          nativeOfflineTimer = window.setTimeout(reportPlaybackError, HLS_RECOVERY_LIMITS.offlineWaitMs);
-          window.addEventListener('online', recoverNativePlayback, { once: true });
-        } else {
-          nativeRetryTimer = window.setTimeout(recoverNativePlayback, 1000);
-        }
-        return;
-      }
-      reportPlaybackError();
-    };
-
-
-    const startPlayback = async () => {
-      // Safari and some TV browsers have native HLS decoders.
-      if (video.canPlayType('application/vnd.apple.mpegurl')) {
-        isNativeHlsRef.current = true;
-        video.src = proxyUrl;
-        video.addEventListener('loadedmetadata', handleStartupReady, { once: true });
-        video.load();
-        video.play().catch(() => {});
-        return;
-      }
-
-      const Hls = await loadHlsJs();
-      if (!active) return;
-      if (!Hls.isSupported()) {
-        reportPlaybackError();
-        return;
-      }
-
-      hls = new Hls(HLS_PLAYBACK_CONFIG);
-      hlsRecovery = createHlsRecoveryController({
-        hls,
-        networkErrorType: Hls.ErrorTypes.NETWORK_ERROR,
-        mediaErrorType: Hls.ErrorTypes.MEDIA_ERROR,
-        isOnline: () => navigator.onLine !== false,
-        onFallback: reportPlaybackError,
-        addOnlineListener: listener => window.addEventListener('online', listener),
-        removeOnlineListener: listener => window.removeEventListener('online', listener),
-      });
-      hls.on(Hls.Events.ERROR, (_event, data) => hlsRecovery?.handleError(data));
-      hls.on(Hls.Events.MANIFEST_PARSED, () => {
-        handleStartupReady();
-        if (active) video.play().catch(() => {});
-      });
-      hls.loadSource(proxyUrl);
-      hls.attachMedia(video);
-    };
-
-    video.addEventListener('error', handleNativeVideoError);
-    startPlayback().catch(reportPlaybackError);
-
-    return () => {
-      active = false;
-      video.removeEventListener('error', handleNativeVideoError);
-      video.removeEventListener('loadedmetadata', handleStartupReady);
-      window.removeEventListener('online', recoverNativePlayback);
-      clearRecoveryTimers();
-      hlsRecovery?.cleanup();
-      if (hls) hls.destroy();
-      video.pause();
-      video.removeAttribute('src');
-      video.load();
-    };
-  }, [source]);
-
-  return <video ref={videoRef} controls autoPlay playsInline preload="metadata" poster={poster || undefined} />;
-}
-
 async function resolveArchivePlaybackSources(source, signal) {
-  if (isHlsSource(source)) {
-    return { sources: [{ server: 'HLS', url: source }], identifier: null, metadata: null, seasons: [], selectedEpisode: null };
-  }
   const directSource = isDirectVideoUrl(source) ? source : null;
   const identifier = getArchiveItemIdentifier(source);
   if (!identifier) {
-    return { sources: directSource ? [{ server: 'DIRECT', url: directSource }] : [], identifier: null, metadata: null, seasons: [], selectedEpisode: null };
+    return { sources: directSource ? addArchiveStreamProxyFallbacks([{ server: 'DIRECT', url: directSource }]) : [], identifier: null, metadata: null, seasons: [], selectedEpisode: null };
   }
 
   // A direct MP4 URL is an explicit playback choice. Start it immediately; discover
@@ -360,12 +154,12 @@ async function resolveArchivePlaybackSources(source, signal) {
       };
     }
     return {
-      sources: directSource ? [{ server: 'ARCHIVE', url: directSource }] : [],
+      sources: directSource ? addArchiveStreamProxyFallbacks([{ server: 'ARCHIVE', url: directSource }]) : [],
       identifier, metadata, seasons: [], selectedEpisode: null,
     };
   } catch {
     return {
-      sources: directSource ? [{ server: 'ARCHIVE', url: directSource }] : [],
+      sources: directSource ? addArchiveStreamProxyFallbacks([{ server: 'ARCHIVE', url: directSource }]) : [],
       identifier, metadata: null, seasons: [], selectedEpisode: null,
     };
   }
@@ -630,7 +424,6 @@ function MoviePlayerModal({
   // Keep every movie-specific calculation inside the player boundary. A malformed
   // legacy item or an unexpected player state must not crash the catalogue screen.
   const selectedVideoLink = videoLinks[selectedEpisodeIndex]?.url || selected?.movie_link || '';
-  const archivePlayerUrl = getArchiveEmbedUrl(selectedVideoLink);
   const activeVideoSource = playback?.sources?.[playback?.index] || null;
   // Download the exact active MP4/episode, not a details-page URL or old source.
   // This canonical Archive.org URL transfers the file directly, bypassing Worker bytes.
@@ -655,9 +448,9 @@ function MoviePlayerModal({
   const progressChecked = resumeOffer.checked && resumeOffer.progressId === watchProgressId;
   const savedProgress = progressChecked ? resumeOffer.record : null;
   const showResumePrompt = Boolean(
-    activeVideoSource && !isHlsSource(activeVideoSource.url) && savedProgress?.position > 0 && playback.resumeAt <= 0
+    activeVideoSource && savedProgress?.position > 0 && playback.resumeAt <= 0
   );
-  const showProgressLookup = Boolean(activeVideoSource && !isHlsSource(activeVideoSource.url) && !progressChecked);
+  const showProgressLookup = Boolean(activeVideoSource && !progressChecked);
   const seasons = Array.isArray(archiveMedia?.seasons) ? archiveMedia.seasons : [];
   const activeSeason = seasons.find(item => String(item.season) === archiveMedia.selectedSeason) || null;
   const selectedPoster = getOptimizedPosterUrl(selected?.poster, { compact: compactPosters }) || selected?.poster || undefined;
@@ -719,7 +512,7 @@ function MoviePlayerModal({
 
   useEffect(() => {
     clearRecoveryTimers();
-    if (showResumePrompt || showProgressLookup || !activeVideoSource || isHlsSource(activeVideoSource.url)) return undefined;
+    if (showResumePrompt || showProgressLookup || !activeVideoSource) return undefined;
     const sourceUrl = activeVideoSource.url;
     const connection = typeof navigator !== 'undefined' ? navigator.connection : null;
     const { startup: startupDelay } = getAdaptivePlaybackRecoveryDelays(connection);
@@ -749,10 +542,7 @@ function MoviePlayerModal({
       {playback.status === 'idle' || playback.status === 'resolving'
         ? <div className="player-loading" role="status"><span className="player-spinner" /><strong>Starting playback…</strong><small>Connecting to your video source. This may take a moment.</small></div>
         : activeVideoSource
-          ? isHlsSource(activeVideoSource.url)
-            ? <HlsVideoPlayer key={activeVideoSource.url} source={activeVideoSource.url} poster={selectedPoster}
-                onPlaybackError={() => setPlayback(current => ({ ...current, status: 'fallback', sources: [], index: 0 }))} />
-            : showProgressLookup
+          ? showProgressLookup
               ? <div className="player-loading" role="status"><span className="player-spinner" /><strong>Checking your place…</strong><small>Loading this device's saved playback position.</small></div>
               : showResumePrompt
                 ? <div className="watch-resume-prompt" role="group" aria-label="Resume playback">
@@ -782,9 +572,7 @@ function MoviePlayerModal({
                     onWaiting={event => scheduleCurrentStallRecovery(event.currentTarget)}
                     onStalled={event => scheduleCurrentStallRecovery(event.currentTarget)}
                     onError={() => advanceStreamSource(activeVideoSource.url)} />
-          : archivePlayerUrl
-            ? <iframe key={archivePlayerUrl} title={selected.movie_name + ' — Internet Archive fallback player'} src={archivePlayerUrl} width="640" height="480" allow="autoplay; fullscreen; picture-in-picture; encrypted-media" allowFullScreen loading="eager" referrerPolicy="strict-origin-when-cross-origin" />
-            : <div className="player-unavailable"><strong>This video could not start in the player.</strong><a href={selectedVideoLink} target="_blank" rel="noreferrer">Open on Internet Archive</a></div>}
+          : <div className="player-unavailable"><strong>This item does not have a supported MP4 stream.</strong><a href={selectedVideoLink} target="_blank" rel="noreferrer">Open on Internet Archive</a></div>}
     </div>
     {seasons.length > 0 && activeSeason && <div className="episode-controls" aria-label="Season and episode selection">
       <label>SEASON

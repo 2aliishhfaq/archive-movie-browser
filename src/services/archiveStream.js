@@ -73,10 +73,7 @@ export function getArchiveDownloadProxyUrl(source, fileName = '') {
 }
 
 
-/**
- * Prefer the measured fast Cloudflare edge cache for Archive MP4 Range
- * requests, retaining Archive CDN immediately behind it for failover.
- */
+/** Route every MP4 playback candidate through the Cloudflare Worker. */
 export function addArchiveStreamProxyFallbacks(sources = []) {
   const result = [];
   const seen = new Set();
@@ -87,10 +84,7 @@ export function addArchiveStreamProxyFallbacks(sources = []) {
   };
   for (const source of Array.isArray(sources) ? sources : []) {
     const proxyUrl = getArchiveStreamProxyUrl(source.url);
-    if (proxyUrl) {
-      add({ ...source, server: String(source.server || 'ARCHIVE') + '-EDGE', url: proxyUrl });
-    }
-    add(source);
+    if (proxyUrl) add({ ...source, server: 'CLOUDFLARE-WORKER', url: proxyUrl });
   }
   return result;
 }
