@@ -1,5 +1,5 @@
 import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { addArchiveStreamProxyFallbacks, prefersEdgeStreamProxy } from './services/archiveStream.js';
+import { addArchiveStreamProxyFallbacks, getArchiveDownloadProxyUrl, prefersEdgeStreamProxy } from './services/archiveStream.js';
 import { isAdminPath } from './services/appRoutes.js';
 import { normalizeSelectedMovie } from './services/movieSelection.js';
 import { normalizeMovieLinks } from './services/movieLinks.js';
@@ -74,6 +74,23 @@ function isDirectVideoUrl(source) {
 function isHlsSource(source) {
   try { return /\.m3u8?$/i.test(new URL(source).pathname); }
   catch { return false; }
+}
+
+const archivePreconnectedOrigins = new Set();
+
+/** Warm the exact Archive storage origin before the video element requests media bytes. */
+function preconnectArchiveMedia(source) {
+  try {
+    const url = new URL(source);
+    if (url.protocol !== 'https:' || !(url.hostname === 'archive.org' || url.hostname.endsWith('.archive.org'))) return;
+    if (archivePreconnectedOrigins.has(url.origin)) return;
+    archivePreconnectedOrigins.add(url.origin);
+    const link = document.createElement('link');
+    link.rel = 'preconnect';
+    link.href = url.origin;
+    link.crossOrigin = 'anonymous';
+    document.head.appendChild(link);
+  } catch { /* Connection hints must never block playback. */ }
 }
 
 let hlsLibraryPromise;
@@ -620,9 +637,12 @@ function MoviePlayerModal({
     selectedVideoLink,
     activeVideoSource?.fileName || getArchiveItemFileName(selectedVideoLink) || ''
   );
-  // Download bytes directly from Archive.org. Sending large downloads through
-  // this Worker burns a Free-plan invocation and adds a needless proxy hop.
-  const downloadTargetUrl = downloadUrl;
+  // Only an explicit download click uses the Worker attachment response. Playback
+  // remains direct-CDN-first, so normal Range requests never consume Worker quota.
+  const downloadTargetUrl = getArchiveDownloadProxyUrl(
+    downloadUrl,
+    activeVideoSource?.fileName || getArchiveItemFileName(selectedVideoLink) || ''
+  ) || downloadUrl;
   const watchProgressId = createWatchProgressId({
     movieId: selected?.id,
     movieTitle: selected?.movie_name,
@@ -781,7 +801,7 @@ function MoviePlayerModal({
         </select>
       </label>
     </div>}
-    <div className="player-info"><div><h2>{selected.movie_name}</h2></div><span className="download-caption">Keep a copy to watch offline</span><a className="download-button" href={downloadTargetUrl || undefined} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer" aria-label={'Download ' + selected.movie_name} aria-disabled={!downloadUrl}>DOWNLOAD VIDEO ↓</a></div>
+    <div className="player-info"><div><h2>{selected.movie_name}</h2></div><span className="download-caption">Keep a copy to watch offline</span><a className="download-button" href={downloadTargetUrl || undefined} rel="noopener noreferrer" referrerPolicy="no-referrer" aria-label={'Download ' + selected.movie_name} aria-disabled={!downloadUrl}>DOWNLOAD VIDEO ↓</a></div>
   </section>;
 }
 
@@ -1114,6 +1134,7 @@ function MovieBrowser() {
     resolveArchivePlaybackSources(selectedVideoLink, controller.signal)
       .then(media => {
         if (!active) return;
+        preconnectArchiveMedia(media.sources[0]?.url);
         const episode = media.selectedEpisode;
         setArchiveMedia({
           identifier: media.identifier,
