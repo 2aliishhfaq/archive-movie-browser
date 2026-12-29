@@ -4,7 +4,7 @@ import * as MP4Box from 'mp4box';
 const CHUNK = 1024 * 1024;
 const SAMPLES = 120;
 
-export function MP4BoxPlayer({ source, poster, videoRef, onTimeUpdate, onPause, onSeeked, onEnded, onReady, onWaiting, onStalled, onError, onLoadedMetadata }) {
+export function MP4BoxPlayer({ source, poster, videoRef, onTimeUpdate, onPause, onSeeked, onEnded, onReady, onWaiting, onStalled, onError, onLoadedMetadata, onLoadedData, onCanPlay, onPlaying }) {
   const internalRef = useRef(null);
   const callbacks = useRef({ onReady, onError });
   callbacks.current = { onReady, onError };
@@ -25,24 +25,37 @@ export function MP4BoxPlayer({ source, poster, videoRef, onTimeUpdate, onPause, 
       if (!alive || ready) return;
       const tracks = (info.tracks || []).filter(t => ['video','audio'].includes(t.type) && t.codec);
       if (!tracks.length) throw Error('MP4Box found no supported audio/video tracks');
+      const codecs = tracks.map(t => t.codec).join(',');
+      const mime = `${tracks.some(t => t.type === 'video') ? 'video' : 'audio'}/mp4; codecs="${codecs}"`;
+      if (!MediaSource.isTypeSupported(mime)) throw Error('Unsupported MSE codec: ' + mime);
+      const sb = ms.addSourceBuffer(mime), q = [];
+      queues.set(sb, q);
+      const update = () => pump(sb);
+      sb.addEventListener('updateend', update);
+      listeners.push(() => sb.removeEventListener('updateend', update));
       for (const t of tracks) {
-        const mime = `${t.type}/mp4; codecs="${t.codec}"`;
-        if (!MediaSource.isTypeSupported(mime)) throw Error('Unsupported MSE codec: ' + mime);
-        const sb = ms.addSourceBuffer(mime), q = [];
-        sbs.set(t.id, sb); queues.set(sb, q);
-        const update = () => pump(sb);
-        sb.addEventListener('updateend', update); listeners.push(() => sb.removeEventListener('updateend', update));
+        sbs.set(t.id, sb);
         file.setSegmentOptions(t.id, sb, { nbSamples: SAMPLES, rapAlignement: true });
       }
-      file.onSegment = (id, sb, data) => { if (alive && queues.has(sb)) { queues.get(sb).push(data); pump(sb); } };
-      for (const init of file.initializeSegmentation('per-track')) {
-        const sb = sbs.get(init.id);
-        if (sb) { queues.get(sb).push(init.buffer); pump(sb); }
+      file.onSegment = (id, user, data) => {
+        if (alive && queues.has(user)) { queues.get(user).push(data); pump(user); }
+      };
+      const init = file.initializeSegmentation();
+      q.push(init.buffer); pump(sb);
+      if (Number.isFinite(info.duration) && info.timescale > 0) {
+        sb.addEventListener('updateend', () => {
+          if (alive && ms.readyState === 'open' && !sb.updating) {
+            try { ms.duration = info.duration / info.timescale; } catch {}
+          }
+        }, { once: true });
       }
-      if (Number.isFinite(info.duration) && info.timescale > 0) ms.duration = info.duration / info.timescale;
-      ready = true; file.start();
-      video.play().catch(() => {});
-      callbacks.current.onReady?.();
+      ready = true;
+      queueMicrotask(() => {
+        if (!alive) return;
+        file.start();
+        video.play().catch(() => {});
+        callbacks.current.onReady?.();
+      });
     };
     const drain = () => Promise.all([...sbs.values()].map(sb => new Promise(resolve => {
       const check = () => {
@@ -75,7 +88,7 @@ export function MP4BoxPlayer({ source, poster, videoRef, onTimeUpdate, onPause, 
       }
     };
     try {
-      if (!('MediaSource' in window) || !MediaSource.isTypeSupported('video/mp4')) throw Error('MSE MP4 is unavailable');
+      if (!('MediaSource' in window) || typeof MediaSource.isTypeSupported !== 'function') throw Error('Media Source Extensions are unavailable');
       ms = new MediaSource(); url = URL.createObjectURL(ms); video.src = url; video.load();
       file = MP4Box.createFile(false); file.onError = fail; file.onReady = readyTracks;
       ms.addEventListener('sourceopen', () => load().catch(fail), { once: true });
@@ -92,5 +105,7 @@ export function MP4BoxPlayer({ source, poster, videoRef, onTimeUpdate, onPause, 
 
   return <video ref={videoRef || internalRef} controls autoPlay playsInline preload="metadata" poster={poster || undefined}
     onTimeUpdate={onTimeUpdate} onPause={onPause} onSeeked={onSeeked} onEnded={onEnded}
-    onWaiting={onWaiting} onStalled={onStalled} onLoadedMetadata={onLoadedMetadata} />;
+    onWaiting={onWaiting} onStalled={onStalled} onLoadedMetadata={onLoadedMetadata}
+    onLoadedData={onLoadedData} onCanPlay={onCanPlay} onPlaying={onPlaying}
+    onError={event => callbacks.current.onError?.(event.currentTarget.error || new Error("MSE media element error"))} />;
 }
