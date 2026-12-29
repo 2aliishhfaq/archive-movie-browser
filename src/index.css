@@ -991,3 +991,16 @@
 .adsterra-native-wrap #container-58e04f4bf1f5bb00db9df46d9d7008b3{display:block;width:100%;max-width:100%;min-width:0;min-height:90px}
 .adsterra-native-wrap iframe{display:block;max-width:100%;border:0}
 @media(max-width:650px){.adsterra-native-wrap{min-height:108px;margin:15px 0 20px;padding:9px}}
+
+
+/* Explicit user-gesture recovery when browsers block delayed audible autoplay. */
+.player-tap-to-play{
+  position:absolute;inset:0;z-index:3;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:10px;
+  background:rgba(0,0,0,.42);color:#f1efe7;text-align:center
+}
+.player-tap-to-play button{
+  min-height:46px;padding:0 24px;border:1px solid #d9e75d;border-radius:3px;background:#d9e75d;color:#111;
+  font:700 12px 'DM Mono',monospace;letter-spacing:.08em;cursor:pointer
+}
+.player-tap-to-play button:hover{background:#efff79}
+.player-tap-to-play small{font-size:12px;color:#e0ded6}

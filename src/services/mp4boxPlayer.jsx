@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import * as MP4Box from 'mp4box';
 
 const CHUNK = 1024 * 1024;
@@ -9,6 +9,7 @@ const BUFFER_POLL_MS = 250;
 
 export function MP4BoxPlayer({ source, poster, videoRef, onTimeUpdate, onPause, onSeeked, onEnded, onReady, onWaiting, onStalled, onError, onLoadedMetadata, onLoadedData, onCanPlay, onPlaying }) {
   const internalRef = useRef(null);
+  const [autoplayBlocked, setAutoplayBlocked] = useState(false);
   const callbacks = useRef({ onReady, onError });
   callbacks.current = { onReady, onError };
 
@@ -16,6 +17,7 @@ export function MP4BoxPlayer({ source, poster, videoRef, onTimeUpdate, onPause, 
     const video = videoRef?.current || internalRef.current;
     if (!video || !source) return;
     let alive = true, file, ms, url, ready = false, size = null;
+    setAutoplayBlocked(false);
     const sbs = new Map(), queues = new Map(), listeners = [];
     const fail = error => { if (alive) callbacks.current.onError?.(error); };
     const trimBuffer = sb => {
@@ -88,7 +90,11 @@ export function MP4BoxPlayer({ source, poster, videoRef, onTimeUpdate, onPause, 
       // Deferring start to a microtask can miss samples already parsed from the
       // first Range buffer, leaving MSE with an init segment but no media data.
       file.start();
-      video.play().catch(() => {});
+      video.play().catch(error => {
+        if (!alive) return;
+        if (error?.name === 'NotAllowedError') setAutoplayBlocked(true);
+        else callbacks.current.onError?.(error);
+      });
       callbacks.current.onReady?.();
     };
     const drain = () => Promise.all([...new Set(sbs.values())].map(sb => new Promise(resolve => {
@@ -140,9 +146,20 @@ export function MP4BoxPlayer({ source, poster, videoRef, onTimeUpdate, onPause, 
     };
   }, [source, videoRef]);
 
-  return <video ref={videoRef || internalRef} controls autoPlay playsInline preload="metadata" poster={poster || undefined}
-    onTimeUpdate={onTimeUpdate} onPause={onPause} onSeeked={onSeeked} onEnded={onEnded}
-    onWaiting={onWaiting} onStalled={onStalled} onLoadedMetadata={onLoadedMetadata}
-    onLoadedData={onLoadedData} onCanPlay={onCanPlay} onPlaying={onPlaying}
-    onError={event => callbacks.current.onError?.(event.currentTarget.error || new Error("MSE media element error"))} />;
+  return <>
+    <video ref={videoRef || internalRef} controls autoPlay playsInline preload="metadata" poster={poster || undefined}
+      onTimeUpdate={onTimeUpdate} onPause={onPause} onSeeked={onSeeked} onEnded={onEnded}
+      onWaiting={onWaiting} onStalled={onStalled} onLoadedMetadata={onLoadedMetadata}
+      onLoadedData={onLoadedData} onCanPlay={onCanPlay} onPlaying={event => { setAutoplayBlocked(false); onPlaying?.(event); }}
+      onError={event => callbacks.current.onError?.(event.currentTarget.error || new Error("MSE media element error"))} />
+    {autoplayBlocked && <div className="player-tap-to-play" role="status">
+      <button type="button" onClick={() => {
+        const target = videoRef?.current || internalRef.current;
+        target?.play().then(() => setAutoplayBlocked(false)).catch(error => {
+          if (error?.name !== 'NotAllowedError') callbacks.current.onError?.(error);
+        });
+      }}>▶ PLAY VIDEO</button>
+      <small>Tap to start playback with sound.</small>
+    </div>}
+  </>;
 }
