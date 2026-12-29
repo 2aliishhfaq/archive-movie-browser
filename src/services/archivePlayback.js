@@ -67,14 +67,10 @@ export function getArchiveDirectDownloadUrl(source, fileName = '') {
     !VIDEO_FILE.test(candidate)) return '';
   const path = segments.map(segment => encodeURIComponent(segment)).join('/');
   const archiveUrl = 'https://archive.org/download/' + encodeURIComponent(identifier) + '/' + path;
-  // Archive.org is cross-origin, so browsers may ignore the anchor download
-  // attribute and open its native MP4 player instead. The Worker must return
-  // Content-Disposition: attachment to make a one-tap download reliable.
-  const download = new URL('/stream', 'https://archive-movie-proxy.2aliishhfaq.workers.dev');
-  download.searchParams.set('url', archiveUrl);
-  download.searchParams.set('download', '1');
-  download.searchParams.set('filename', candidate.split('/').pop() || 'video.mp4');
-  return download.toString();
+  // Use Archive.org's canonical /download endpoint for the file transfer.
+  // Its download response supplies the attachment disposition; keeping the large
+  // file off the Worker avoids an extra proxy hop and Worker request/quota usage.
+  return archiveUrl;
 }
 
 
