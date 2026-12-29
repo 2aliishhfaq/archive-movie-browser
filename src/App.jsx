@@ -811,14 +811,16 @@ const ADSTERRA_SCRIPT_URLS = {
   nativeBanner: 'https://bancadeltempoidea.org/21/58e04f4bf1f5bb00db9df46d9d7008b3',
 };
 
-function appendAdsterraScript(name, src, parent = document.head) {
-  if (document.querySelector('script[data-reelbox-adsterra="' + name + '"]')) return;
+function appendAdsterraScript(name, src, parent = document.head, before = null) {
+  if (document.querySelector('script[data-reelbox-adsterra="' + name + '"]')) return null;
   const script = document.createElement('script');
   script.src = src;
   script.async = true;
   script.setAttribute('data-cfasync', 'false');
   script.dataset.reelboxAdsterra = name;
-  parent.appendChild(script);
+  if (before?.parentNode === parent) parent.insertBefore(script, before);
+  else parent.appendChild(script);
+  return script;
 }
 
 function AdsterraGlobalScripts() {
@@ -826,16 +828,9 @@ function AdsterraGlobalScripts() {
     // Social Bar is inserted in the document body as a site-wide placement.
     appendAdsterraScript('social-bar', ADSTERRA_SCRIPT_URLS.socialBar, document.body);
 
-    // Adsterra's Popunder tag belongs in <head>. Its own code handles the
-    // browser's user-gesture requirement; this local guard caps load attempts.
-    const cooldownKey = 'reelbox-adsterra-popunder-at';
-    const cooldownMs = 30 * 60 * 1000;
-    let lastAttempt = 0;
-    try { lastAttempt = Number(window.localStorage.getItem(cooldownKey)) || 0; } catch {}
-    if (Date.now() - lastAttempt >= cooldownMs) {
-      try { window.localStorage.setItem(cooldownKey, String(Date.now())); } catch {}
-      appendAdsterraScript('popunder', ADSTERRA_SCRIPT_URLS.popunder, document.head);
-    }
+    // Load once per page view. Adsterra controls impression frequency; a
+    // localStorage cooldown here can suppress delivery after a transient failure.
+    appendAdsterraScript('popunder', ADSTERRA_SCRIPT_URLS.popunder, document.head);
   }, []);
   return null;
 }
@@ -843,7 +838,9 @@ function AdsterraGlobalScripts() {
 function NativeBannerAd() {
   useEffect(() => {
     const container = document.getElementById('container-58e04f4bf1f5bb00db9df46d9d7008b3');
-    appendAdsterraScript('native-banner', ADSTERRA_SCRIPT_URLS.nativeBanner, container?.parentElement || document.body);
+    // Adsterra's supplied tag is ordered script-then-container. Keep the script
+    // immediately before its target so document.currentScript/sibling lookup works.
+    appendAdsterraScript('native-banner', ADSTERRA_SCRIPT_URLS.nativeBanner, container?.parentElement || document.body, container);
   }, []);
   return <aside className="adsterra-native-wrap" aria-label="Advertisement">
     <span className="adsterra-ad-label">ADVERTISEMENT</span>
