@@ -226,7 +226,13 @@ test('admin API throttles failed authorization attempts at 10 per IP per minute'
     assert.equal(otherIp.statusCode, 401);
   } finally {
     globalThis.fetch = previous.fetch;
-    for (const [key, value] of Object.entries({ KV_REST_API_URL: previous.url, KV_REST_API_TOKEN: previous.token, MOVIES_ADMIN_TOKEN: previous.admin })) {
+    for (const [key, value] of Object.entries({
+      KV_REST_API_URL: previous.url,
+      KV_REST_API_TOKEN: previous.token,
+      UPSTASH_REDIS_REST_URL: previous.upstashUrl,
+      UPSTASH_REDIS_REST_TOKEN: previous.upstashToken,
+      MOVIES_ADMIN_TOKEN: previous.admin
+    })) {
       if (value === undefined) delete process.env[key]; else process.env[key] = value;
     }
   }
@@ -257,9 +263,17 @@ test('authenticated admin actions have a separate 60 request per minute allowanc
 });
 
 test('admin API fails closed when Redis rate protection is unavailable', async () => {
-  const previous = { url: process.env.KV_REST_API_URL, token: process.env.KV_REST_API_TOKEN, admin: process.env.MOVIES_ADMIN_TOKEN };
+  const previous = {
+    url: process.env.KV_REST_API_URL,
+    token: process.env.KV_REST_API_TOKEN,
+    upstashUrl: process.env.UPSTASH_REDIS_REST_URL,
+    upstashToken: process.env.UPSTASH_REDIS_REST_TOKEN,
+    admin: process.env.MOVIES_ADMIN_TOKEN
+  };
   delete process.env.KV_REST_API_URL;
   delete process.env.KV_REST_API_TOKEN;
+  delete process.env.UPSTASH_REDIS_REST_URL;
+  delete process.env.UPSTASH_REDIS_REST_TOKEN;
   process.env.MOVIES_ADMIN_TOKEN = 'admin-token';
   try {
     const res = createApiResponse();
