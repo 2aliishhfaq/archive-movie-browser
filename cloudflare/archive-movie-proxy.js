@@ -718,7 +718,7 @@ async function handleHls(request, ctx) {
 }
 
 
-async function handleStreamProxy(request, ctx) {
+async function handleStreamProxy(request, _ctx) {
   if (!["GET", "HEAD"].includes(request.method)) {
     return Response.json({ error: "Method not allowed" }, {
       status: 405, headers: { ...jsonHeaders, Allow: "GET, HEAD, OPTIONS" }
