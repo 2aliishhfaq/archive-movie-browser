@@ -3,6 +3,9 @@ import * as MP4Box from 'mp4box';
 
 const CHUNK = 1024 * 1024;
 const SAMPLES = 120;
+const MAX_BUFFER_AHEAD_SECONDS = 28;
+const KEEP_BUFFER_BEHIND_SECONDS = 25;
+const BUFFER_POLL_MS = 250;
 
 export function MP4BoxPlayer({ source, poster, videoRef, onTimeUpdate, onPause, onSeeked, onEnded, onReady, onWaiting, onStalled, onError, onLoadedMetadata, onLoadedData, onCanPlay, onPlaying }) {
   const internalRef = useRef(null);
@@ -15,11 +18,43 @@ export function MP4BoxPlayer({ source, poster, videoRef, onTimeUpdate, onPause, 
     let alive = true, file, ms, url, ready = false, size = null;
     const sbs = new Map(), queues = new Map(), listeners = [];
     const fail = error => { if (alive) callbacks.current.onError?.(error); };
+    const trimBuffer = sb => {
+      if (sb.updating) return false;
+      const cutoff = video.currentTime - KEEP_BUFFER_BEHIND_SECONDS;
+      if (cutoff <= 0) return false;
+      for (let i = 0; i < sb.buffered.length; i += 1) {
+        const start = sb.buffered.start(i), end = sb.buffered.end(i);
+        if (end <= cutoff) { sb.remove(start, end); return true; }
+        if (start < cutoff && end > cutoff) { sb.remove(start, cutoff); return true; }
+      }
+      return false;
+    };
     const pump = sb => {
       const q = queues.get(sb);
-      if (!sb.updating && q?.length) {
+      if (sb.updating) return;
+      if (trimBuffer(sb)) return;
+      if (q?.length) {
         try { sb.appendBuffer(q.shift()); } catch (e) { fail(e); }
       }
+    };
+    const trimOnTimeUpdate = () => {
+      for (const sb of new Set(sbs.values())) pump(sb);
+    };
+    video.addEventListener('timeupdate', trimOnTimeUpdate);
+    listeners.push(() => video.removeEventListener('timeupdate', trimOnTimeUpdate));
+    const bufferedAhead = () => {
+      const time = video.currentTime;
+      for (const sb of new Set(sbs.values())) {
+        for (let i = 0; i < sb.buffered.length; i += 1) {
+          if (time >= sb.buffered.start(i) - 0.1 && time <= sb.buffered.end(i) + 0.1)
+            return Math.max(0, sb.buffered.end(i) - time);
+        }
+      }
+      return 0;
+    };
+    const waitForBufferCapacity = async () => {
+      while (alive && bufferedAhead() > MAX_BUFFER_AHEAD_SECONDS)
+        await new Promise(resolve => setTimeout(resolve, BUFFER_POLL_MS));
     };
     const readyTracks = info => {
       if (!alive || ready) return;
@@ -28,6 +63,12 @@ export function MP4BoxPlayer({ source, poster, videoRef, onTimeUpdate, onPause, 
       const codecs = tracks.map(t => t.codec).join(',');
       const mime = `${tracks.some(t => t.type === 'video') ? 'video' : 'audio'}/mp4; codecs="${codecs}"`;
       if (!MediaSource.isTypeSupported(mime)) throw Error('Unsupported MSE codec: ' + mime);
+      // Set a finite duration before the init segment starts updating the
+      // SourceBuffer; otherwise its first updateend can immediately append media
+      // and leave the MSE duration at Infinity (live-like timeline).
+      if (Number.isFinite(info.duration) && info.timescale > 0 && ms.readyState === 'open') {
+        try { ms.duration = info.duration / info.timescale; } catch {}
+      }
       const sb = ms.addSourceBuffer(mime), q = [];
       queues.set(sb, q);
       const update = () => pump(sb);
@@ -42,22 +83,15 @@ export function MP4BoxPlayer({ source, poster, videoRef, onTimeUpdate, onPause, 
       };
       const init = file.initializeSegmentation();
       q.push(init.buffer); pump(sb);
-      if (Number.isFinite(info.duration) && info.timescale > 0) {
-        sb.addEventListener('updateend', () => {
-          if (alive && ms.readyState === 'open' && !sb.updating) {
-            try { ms.duration = info.duration / info.timescale; } catch {}
-          }
-        }, { once: true });
-      }
       ready = true;
-      queueMicrotask(() => {
-        if (!alive) return;
-        file.start();
-        video.play().catch(() => {});
-        callbacks.current.onReady?.();
-      });
+      // Start segmentation synchronously inside MP4Box's onReady callback.
+      // Deferring start to a microtask can miss samples already parsed from the
+      // first Range buffer, leaving MSE with an init segment but no media data.
+      file.start();
+      video.play().catch(() => {});
+      callbacks.current.onReady?.();
     };
-    const drain = () => Promise.all([...sbs.values()].map(sb => new Promise(resolve => {
+    const drain = () => Promise.all([...new Set(sbs.values())].map(sb => new Promise(resolve => {
       const check = () => {
         if (!alive || (!sb.updating && queues.get(sb)?.length === 0)) { resolve(); return; }
         sb.addEventListener('updateend', check, { once: true });
@@ -67,7 +101,10 @@ export function MP4BoxPlayer({ source, poster, videoRef, onTimeUpdate, onPause, 
     const load = async () => {
       let offset = 0;
       while (alive && (size === null || offset < size)) {
-        if (offset > 0) await drain();
+        if (offset > 0) {
+          await drain();
+          await waitForBufferCapacity();
+        }
         const end = size === null ? offset + CHUNK - 1 : Math.min(offset + CHUNK - 1, size - 1);
         const res = await fetch(source, { headers: { Range: `bytes=${offset}-${end}` }, cache: 'no-store' });
         if (res.status !== 206) throw Error('MP4 range fetch expected 206, got ' + res.status);
