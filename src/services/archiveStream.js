@@ -63,8 +63,14 @@ export function getArchiveDownloadProxyUrl(source, fileName = '') {
 }
 
 
-/** Add a Worker-path alternative beside each direct Archive MP4 source. */
-export function addArchiveStreamProxyFallbacks(sources = [], preferProxy = prefersEdgeStreamProxy()) {
+/**
+ * Keep MP4 playback on Archive's own CDN. The Worker is an emergency fallback,
+ * never the primary route: every browser Range request through it consumes one
+ * of the Free plan's daily Worker invocations and adds another network hop.
+ * Connection hints choose a smaller source file elsewhere; they do not route
+ * every media segment through the Worker.
+ */
+export function addArchiveStreamProxyFallbacks(sources = []) {
   const result = [];
   const seen = new Set();
   const add = source => {
@@ -73,13 +79,11 @@ export function addArchiveStreamProxyFallbacks(sources = [], preferProxy = prefe
     result.push(source);
   };
   for (const source of Array.isArray(sources) ? sources : []) {
-    const proxyUrl = getArchiveStreamProxyUrl(source?.url);
-    const proxySource = proxyUrl
-      ? { ...source, server: String(source.server || 'ARCHIVE') + '-EDGE', url: proxyUrl }
-      : null;
-    if (preferProxy) add(proxySource);
     add(source);
-    if (!preferProxy) add(proxySource);
+    const proxyUrl = getArchiveStreamProxyUrl(source.url);
+    if (proxyUrl) {
+      add({ ...source, server: String(source.server || 'ARCHIVE') + '-EDGE', url: proxyUrl });
+    }
   }
   return result;
 }
