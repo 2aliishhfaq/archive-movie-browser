@@ -1,7 +1,5 @@
-export const ARCHIVE_STREAM_PROXY = 'https://archive-movie-proxy.2aliishhfaq.workers.dev';
-export const FMP4_RANGE_CHUNK_BYTES = 8 * 1024 * 1024;
-
-const ARCHIVE_HOST = host => host === 'archive.org' || host.endsWith('.archive.org');
+[stdout cut: the last 4000 of 4149 bytes]
+nst ARCHIVE_HOST = host => host === 'archive.org' || host.endsWith('.archive.org');
 const FMP4_EXTENSION = /\.(?:mp4|m4v|mpeg4)$/i;
 
 /**
@@ -77,10 +75,11 @@ export function getArchiveDownloadProxyUrl(source, fileName = '') {
  * Keep MP4 playback on Archive's own CDN. The Worker is an emergency fallback,
  * never the primary route: every browser Range request through it consumes one
  * of the Free plan's daily Worker invocations and adds another network hop.
- * Connection hints choose a smaller source file elsewhere; they do not route
- * every media segment through the Worker.
+ * Keep direct CDN first on normal connections to avoid unnecessary Worker
+ * invocations. On constrained links, try the cached edge route first; the direct
+ * Archive URL remains the immediate fallback if the edge cache misses or fails.
  */
-export function addArchiveStreamProxyFallbacks(sources = []) {
+export function addArchiveStreamProxyFallbacks(sources = [], preferEdge = false) {
   const result = [];
   const seen = new Set();
   const add = source => {
@@ -89,11 +88,13 @@ export function addArchiveStreamProxyFallbacks(sources = []) {
     result.push(source);
   };
   for (const source of Array.isArray(sources) ? sources : []) {
-    add(source);
     const proxyUrl = getArchiveStreamProxyUrl(source.url);
-    if (proxyUrl) {
-      add({ ...source, server: String(source.server || 'ARCHIVE') + '-EDGE', url: proxyUrl });
-    }
+    const edgeSource = proxyUrl
+      ? { ...source, server: String(source.server || 'ARCHIVE') + '-EDGE', url: proxyUrl }
+      : null;
+    if (preferEdge) add(edgeSource);
+    add(source);
+    if (!preferEdge) add(edgeSource);
   }
   return result;
 }

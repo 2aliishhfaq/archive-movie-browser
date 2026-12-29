@@ -1,31 +1,4 @@
-import test from 'node:test';
-import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
-import { ARCHIVE_STREAM_PROXY, FMP4_RANGE_CHUNK_BYTES, getArchiveStreamUrl, getArchiveDownloadProxyUrl, isFmp4FileName } from './archiveStream.js';
-
-test('retains the historical range chunk constant for Worker compatibility', () => {
-  assert.equal(FMP4_RANGE_CHUNK_BYTES, 8 * 1024 * 1024);
-});
-
-test('routes Archive.org MP4 playback through the Dec 5 range-cached Worker', () => {
-  const source = 'https://archive.org/download/example-film/feature.ia.mp4?download=0';
-  const result = new URL(getArchiveStreamUrl(source));
-  assert.equal(result.origin, ARCHIVE_STREAM_PROXY);
-  assert.match(result.pathname, /^\/stream\/[A-Za-z0-9_-]+$/);
-  const streamKey = result.pathname.split('/').pop();
-  assert.equal(JSON.parse(Buffer.from(streamKey, 'base64url').toString('utf8')).directUrl, source);
-});
-
-test('allows Archive.org storage subdomains and preserves encoded filenames', () => {
-  const source = 'https://ia800504.us.archive.org/12/items/example/a%20movie.mp4';
-  const result = new URL(getArchiveStreamUrl(source));
-  assert.match(result.pathname, /^\/stream\/[A-Za-z0-9_-]+$/);
-  assert.equal(JSON.parse(Buffer.from(result.pathname.split('/').pop(), 'base64url').toString('utf8')).directUrl, source);
-});
-
-test('does not rewrite non-Archive, insecure, non-download, or non-MP4 URLs', () => {
-  for (const source of [
-    'https://example.com/video.mp4',
+[stdout cut: the last 4000 of 5479 bytes]
     'http://archive.org/download/id/video.mp4',
     'https://notarchive.org/download/id/video.mp4',
     'https://archive.org/details/id',
@@ -81,15 +54,15 @@ test('builds a streaming attachment URL for one-click downloads', () => {
 });
 
 
-test('always prefers direct Archive CDN and keeps Worker as an emergency fallback', async () => {
+test('prefers direct Archive CDN normally and cached Worker first on constrained connections', async () => {
   const { addArchiveStreamProxyFallbacks } = await import('./archiveStream.js');
   const direct = { server: 'D1', fileName: 'film.ia.mp4', url: 'https://ia801.us.archive.org/12/items/id/film.ia.mp4' };
   const normal = addArchiveStreamProxyFallbacks([direct], false);
   const slow = addArchiveStreamProxyFallbacks([direct], true);
   assert.equal(normal[0].url, direct.url);
   assert.equal(new URL(normal[1].url).hostname, 'archive-movie-proxy.2aliishhfaq.workers.dev');
-  assert.equal(slow[0].url, direct.url);
-  assert.equal(new URL(slow[1].url).hostname, 'archive-movie-proxy.2aliishhfaq.workers.dev');
+  assert.equal(new URL(slow[0].url).hostname, 'archive-movie-proxy.2aliishhfaq.workers.dev');
+  assert.equal(slow[1].url, direct.url);
 });
 
 
