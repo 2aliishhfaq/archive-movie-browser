@@ -823,25 +823,19 @@ function appendAdsterraScript(name, src, parent = document.head) {
 
 function AdsterraGlobalScripts() {
   useEffect(() => {
+    // Social Bar is inserted in the document body as a site-wide placement.
     appendAdsterraScript('social-bar', ADSTERRA_SCRIPT_URLS.socialBar, document.body);
+
+    // Adsterra's Popunder tag belongs in <head>. Its own code handles the
+    // browser's user-gesture requirement; this local guard caps load attempts.
     const cooldownKey = 'reelbox-adsterra-popunder-at';
     const cooldownMs = 30 * 60 * 1000;
-    const loadPopunder = event => {
-      if (event.target instanceof Element && event.target.closest('.player-modal')) return;
-      let lastAttempt = 0;
-      try { lastAttempt = Number(window.localStorage.getItem(cooldownKey)) || 0; } catch {}
-      if (Date.now() - lastAttempt < cooldownMs) return;
+    let lastAttempt = 0;
+    try { lastAttempt = Number(window.localStorage.getItem(cooldownKey)) || 0; } catch {}
+    if (Date.now() - lastAttempt >= cooldownMs) {
       try { window.localStorage.setItem(cooldownKey, String(Date.now())); } catch {}
-      appendAdsterraScript('popunder', ADSTERRA_SCRIPT_URLS.popunder);
-      window.removeEventListener('pointerdown', loadPopunder, true);
-      window.removeEventListener('keydown', loadPopunder, true);
-    };
-    window.addEventListener('pointerdown', loadPopunder, true);
-    window.addEventListener('keydown', loadPopunder, true);
-    return () => {
-      window.removeEventListener('pointerdown', loadPopunder, true);
-      window.removeEventListener('keydown', loadPopunder, true);
-    };
+      appendAdsterraScript('popunder', ADSTERRA_SCRIPT_URLS.popunder, document.head);
+    }
   }, []);
   return null;
 }
