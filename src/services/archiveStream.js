@@ -1,5 +1,7 @@
-[stdout cut: the last 4000 of 4149 bytes]
-nst ARCHIVE_HOST = host => host === 'archive.org' || host.endsWith('.archive.org');
+export const ARCHIVE_STREAM_PROXY = 'https://archive-movie-proxy.2aliishhfaq.workers.dev';
+export const FMP4_RANGE_CHUNK_BYTES = 8 * 1024 * 1024;
+
+const ARCHIVE_HOST = host => host === 'archive.org' || host.endsWith('.archive.org');
 const FMP4_EXTENSION = /\.(?:mp4|m4v|mpeg4)$/i;
 
 /**
