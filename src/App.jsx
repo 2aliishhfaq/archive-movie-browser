@@ -293,7 +293,7 @@ async function resolveArchivePlaybackSources(source, signal) {
     return {
       // Start immediately. On Save-Data / 2G / 3G, prefer the Worker route but
       // retain the original Archive CDN URL as the first fallback.
-      sources: addArchiveStreamProxyFallbacks([{ server: 'ARCHIVE', url: directSource, fileName }]),
+      sources: addArchiveStreamProxyFallbacks([{ server: 'ARCHIVE', url: directSource, fileName }], prefersEdgeStreamProxy()),
       identifier, metadata: null, metadataPromise, seasons: [], selectedEpisode: null,
     };
   }
@@ -316,14 +316,15 @@ async function resolveArchivePlaybackSources(source, signal) {
 
     if (seasons.length) {
       const selectedEpisode = seasons[0].episodes[0];
+      const preferEdge = prefersEdgeStreamProxy();
       const preferredSources = addArchiveStreamProxyFallbacks(
-        buildArchivePlaybackSources(metadata, identifier, selectedEpisode.file)
+        buildArchivePlaybackSources(metadata, identifier, selectedEpisode.file), preferEdge
       );
       const lowBandwidthFile = getLowBandwidthArchiveVideoCandidate(files, selectedEpisode.file);
       const lowBandwidthSources = lowBandwidthFile
-        ? addArchiveStreamProxyFallbacks(buildArchivePlaybackSources(metadata, identifier, lowBandwidthFile.name))
+        ? addArchiveStreamProxyFallbacks(buildArchivePlaybackSources(metadata, identifier, lowBandwidthFile.name), preferEdge)
         : [];
-      const preferLowBandwidth = prefersEdgeStreamProxy() && lowBandwidthSources.length > 0;
+      const preferLowBandwidth = preferEdge && lowBandwidthSources.length > 0;
       return {
         sources: (preferLowBandwidth
           ? [...lowBandwidthSources, ...preferredSources]
@@ -343,11 +344,10 @@ async function resolveArchivePlaybackSources(source, signal) {
       limit: 4,
     });
     const sources = orderedCandidates.flatMap(file => addArchiveStreamProxyFallbacks(
-      buildArchivePlaybackSources(metadata, identifier, file.name),
-      preferLowBandwidth
+      buildArchivePlaybackSources(metadata, identifier, file.name), preferLowBandwidth
     ));
     if (directSource && !sources.some(item => item.url === directSource)) {
-      sources.push(...addArchiveStreamProxyFallbacks([{ server: 'DIRECT', url: directSource, fileName: null }]));
+      sources.push(...addArchiveStreamProxyFallbacks([{ server: 'DIRECT', url: directSource, fileName: null }], preferLowBandwidth));
     }
     if (sources.length) {
       return {
@@ -965,14 +965,15 @@ function MovieBrowser() {
       selectedSeason: String(episode.season),
       selectedEpisodeKey: String(episode.season) + ':' + episode.episode,
     }));
+    const preferEdge = prefersEdgeStreamProxy();
     const fastSources = addArchiveStreamProxyFallbacks(
-      buildArchivePlaybackSources(archiveMedia.metadata, archiveMedia.identifier, episode.file)
+      buildArchivePlaybackSources(archiveMedia.metadata, archiveMedia.identifier, episode.file), preferEdge
     );
     const lowFile = getLowBandwidthArchiveVideoCandidate(archiveMedia.metadata?.files, episode.file);
     const lowSources = lowFile
-      ? addArchiveStreamProxyFallbacks(buildArchivePlaybackSources(archiveMedia.metadata, archiveMedia.identifier, lowFile.name))
+      ? addArchiveStreamProxyFallbacks(buildArchivePlaybackSources(archiveMedia.metadata, archiveMedia.identifier, lowFile.name), preferEdge)
       : [];
-    const preferLow = prefersEdgeStreamProxy() && lowSources.length > 0;
+    const preferLow = preferEdge && lowSources.length > 0;
     playbackReadyRef.current = false;
     setPlayback({
       status: 'ready',
@@ -1229,11 +1230,11 @@ function MovieBrowser() {
             if (!fileName || !metadata.files.some(file => file.name === fileName)) return;
             const preferLow = prefersEdgeStreamProxy();
             const alternatives = addArchiveStreamProxyFallbacks(
-              buildArchivePlaybackSources(metadata, media.identifier, fileName)
+              buildArchivePlaybackSources(metadata, media.identifier, fileName), preferLow
             );
             const lowBandwidthFile = getLowBandwidthArchiveVideoCandidate(metadata.files, fileName);
             const lowBandwidthAlternatives = lowBandwidthFile
-              ? addArchiveStreamProxyFallbacks(buildArchivePlaybackSources(metadata, media.identifier, lowBandwidthFile.name))
+              ? addArchiveStreamProxyFallbacks(buildArchivePlaybackSources(metadata, media.identifier, lowBandwidthFile.name), preferLow)
               : [];
             // A direct MP4 begins before this metadata request completes. On 2G/3G or
             // Save-Data, prefer the 512kb derivative only while no frame has rendered.

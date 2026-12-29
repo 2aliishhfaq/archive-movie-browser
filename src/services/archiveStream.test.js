@@ -81,15 +81,15 @@ test('builds a streaming attachment URL for one-click downloads', () => {
 });
 
 
-test('always prefers direct Archive CDN and keeps Worker as an emergency fallback', async () => {
+test('prefers direct Archive CDN normally and cached Worker first on constrained connections', async () => {
   const { addArchiveStreamProxyFallbacks } = await import('./archiveStream.js');
   const direct = { server: 'D1', fileName: 'film.ia.mp4', url: 'https://ia801.us.archive.org/12/items/id/film.ia.mp4' };
   const normal = addArchiveStreamProxyFallbacks([direct], false);
   const slow = addArchiveStreamProxyFallbacks([direct], true);
   assert.equal(normal[0].url, direct.url);
   assert.equal(new URL(normal[1].url).hostname, 'archive-movie-proxy.2aliishhfaq.workers.dev');
-  assert.equal(slow[0].url, direct.url);
-  assert.equal(new URL(slow[1].url).hostname, 'archive-movie-proxy.2aliishhfaq.workers.dev');
+  assert.equal(new URL(slow[0].url).hostname, 'archive-movie-proxy.2aliishhfaq.workers.dev');
+  assert.equal(slow[1].url, direct.url);
 });
 
 
