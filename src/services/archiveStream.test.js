@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { ARCHIVE_STREAM_PROXY, FMP4_RANGE_CHUNK_BYTES, getArchiveStreamUrl, getArchiveDownloadProxyUrl, isFmp4FileName } from './archiveStream.js';
 
 test('retains the historical range chunk constant for Worker compatibility', () => {
@@ -88,4 +89,14 @@ test('always prefers direct Archive CDN and keeps Worker as an emergency fallbac
   assert.equal(new URL(normal[1].url).hostname, 'archive-movie-proxy.2aliishhfaq.workers.dev');
   assert.equal(slow[0].url, direct.url);
   assert.equal(new URL(slow[1].url).hostname, 'archive-movie-proxy.2aliishhfaq.workers.dev');
+});
+
+
+test('uses the Worker attachment response only for explicit downloads while MP4 playback stays CDN-first', async () => {
+  const app = await readFile(new URL('../App.jsx', import.meta.url), 'utf8');
+  assert.match(app, /getArchiveDownloadProxyUrl/);
+  assert.match(app, /const downloadTargetUrl = getArchiveDownloadProxyUrl\(/);
+  assert.match(app, /const downloadUrl = getArchiveDirectDownloadUrl\(/);
+  assert.match(app, /addArchiveStreamProxyFallbacks/);
+  assert.doesNotMatch(app, /downloadTargetUrl[^\\n]*target="_blank"/);
 });
