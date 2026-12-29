@@ -99,7 +99,6 @@ function setup({ ignoreRange = false, redirect = false, failFirstStatus = 0, del
     if (streamKey) requestUrl.pathname = '/stream/' + streamKey;
     return worker.fetch(new Request(requestUrl, { method, headers }), {
       STREAM_LIMITER: allow,
-      HLS_LIMITER: allow,
       CATALOG_LIMITER: allow
     }, ctx);
   }
