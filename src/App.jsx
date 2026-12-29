@@ -12,6 +12,7 @@ import { createHlsRecoveryController, getNativeHlsRecoveryAction, HLS_RECOVERY_L
 import { CATALOG_EDGE_URL, MOVIE_CHANGE_KEY } from './services/catalogClient.js';
 import { advanceArchivePlaybackSource, buildArchivePlaybackSources, getArchiveDirectDownloadUrl, getArchiveItemFileName, getArchiveItemIdentifier, getArchiveVideoCandidates, getLowBandwidthArchiveVideoCandidate, getArchivePlaybackFileCandidates, getAdaptivePlaybackRecoveryDelays, groupArchiveSeasons, getFailoverResumeTime } from './services/archivePlayback.js';
 import { clearWatchProgress, createWatchProgressId, formatWatchTime, readWatchProgress, saveWatchProgress } from './services/watchProgress.js';
+import { MP4BoxPlayer } from './services/mp4boxPlayer.jsx';
 
 const imageFallback = 'https://placehold.co/480x720/171717/f5f5f5?text=No+Poster';
 const INSTALL_CHECK_INTERVAL = 24 * 60 * 60 * 1000;
@@ -763,7 +764,8 @@ function MoviePlayerModal({
                       <button className="watch-resume-restart" type="button" onClick={startFromBeginning}>START FROM BEGINNING</button>
                     </div>
                   </div>
-                : <video ref={videoRef} key={activeVideoSource.url} controls autoPlay playsInline preload="auto" poster={selectedPoster}
+                : <MP4BoxPlayer key={activeVideoSource.url} source={activeVideoSource.url} videoRef={videoRef} poster={selectedPoster}
+                    resumeAt={playback.resumeAt}
                     onLoadedMetadata={event => {
                       if (playback.resumeAt > 0) {
                         event.currentTarget.currentTime = getFailoverResumeTime(playback.resumeAt, event.currentTarget.duration);
@@ -779,10 +781,7 @@ function MoviePlayerModal({
                     onPlaying={clearRecoveryTimers}
                     onWaiting={event => scheduleCurrentStallRecovery(event.currentTarget)}
                     onStalled={event => scheduleCurrentStallRecovery(event.currentTarget)}
-                    onError={() => advanceStreamSource(activeVideoSource.url)}>
-                    <source src={activeVideoSource.url} type="video/mp4" />
-                    <a href={activeVideoSource.url}>Open video source</a>
-                  </video>
+                    onError={() => advanceStreamSource(activeVideoSource.url)} />
           : archivePlayerUrl
             ? <iframe key={archivePlayerUrl} title={selected.movie_name + ' — Internet Archive fallback player'} src={archivePlayerUrl} width="640" height="480" allow="autoplay; fullscreen; picture-in-picture; encrypted-media" allowFullScreen loading="eager" referrerPolicy="strict-origin-when-cross-origin" />
             : <div className="player-unavailable"><strong>This video could not start in the player.</strong><a href={selectedVideoLink} target="_blank" rel="noreferrer">Open on Internet Archive</a></div>}
