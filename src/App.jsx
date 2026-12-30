@@ -595,7 +595,7 @@ function MoviePlayerModal({
                       onPlaying={clearRecoveryTimers}
                       onWaiting={event => scheduleCurrentStallRecovery(event.currentTarget)}
                       onStalled={event => scheduleCurrentStallRecovery(event.currentTarget)}
-                      onError={() => setMp4BoxFallbackSource(activeVideoSource.url)} />
+                      onError={() => advanceStreamSource(activeVideoSource.url)} />
                   : <div className="player-unavailable"><strong>This item does not have a supported MP4 stream.</strong><a href={selectedVideoLink} target="_blank" rel="noreferrer">Open on Internet Archive</a></div>}
     </div>
     {seasons.length > 0 && activeSeason && <div className="episode-controls" aria-label="Season and episode selection">
