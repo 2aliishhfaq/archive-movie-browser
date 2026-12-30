@@ -426,9 +426,9 @@ function MoviePlayerModal({
   // legacy item or an unexpected player state must not crash the catalogue screen.
   const selectedVideoLink = videoLinks[selectedEpisodeIndex]?.url || selected?.movie_link || '';
   const activeVideoSource = playback?.sources?.[playback?.index] || null;
-  const [nativeFallbackSource, setNativeFallbackSource] = useState('');
+  const [mp4BoxFallbackSource, setMp4BoxFallbackSource] = useState('');
   useEffect(() => {
-    setNativeFallbackSource('');
+    setMp4BoxFallbackSource('');
   }, [activeVideoSource?.url]);
   // Download the exact active MP4/episode, not a details-page URL or old source.
   // This canonical Archive.org URL transfers the file directly, bypassing Worker bytes.
@@ -559,8 +559,26 @@ function MoviePlayerModal({
                       <button className="watch-resume-restart" type="button" onClick={startFromBeginning}>START FROM BEGINNING</button>
                     </div>
                   </div>
-                : nativeFallbackSource === activeVideoSource.url
-                  ? <video key={'native:' + activeVideoSource.url} ref={videoRef} src={activeVideoSource.url}
+                : mp4BoxFallbackSource === activeVideoSource.url
+                  ? <MP4BoxPlayer key={'mp4box:' + activeVideoSource.url} source={activeVideoSource.url} videoRef={videoRef} poster={selectedPoster}
+                    resumeAt={playback.resumeAt}
+                    onLoadedMetadata={event => {
+                      if (playback.resumeAt > 0) {
+                        event.currentTarget.currentTime = getFailoverResumeTime(playback.resumeAt, event.currentTarget.duration);
+                        setPlayback(current => ({ ...current, resumeAt: 0 }));
+                      }
+                    }}
+                    onTimeUpdate={event => persistWatchProgress(event.currentTarget)}
+                    onPause={event => persistWatchProgress(event.currentTarget, true)}
+                    onSeeked={event => persistWatchProgress(event.currentTarget, true)}
+                    onEnded={() => clearWatchProgress(watchProgressId)}
+                    onLoadedData={() => { clearRecoveryTimers(); onPlaybackReady?.(); }}
+                    onCanPlay={clearRecoveryTimers}
+                    onPlaying={clearRecoveryTimers}
+                    onWaiting={event => scheduleCurrentStallRecovery(event.currentTarget)}
+                    onStalled={event => scheduleCurrentStallRecovery(event.currentTarget)}
+                    onError={() => advanceStreamSource(activeVideoSource.url)} />
+                  : <video key={'html5:' + activeVideoSource.url} ref={videoRef} src={activeVideoSource.url}
                       controls autoPlay playsInline preload="metadata" poster={selectedPoster}
                       onLoadedMetadata={event => {
                         if (playback.resumeAt > 0) {
@@ -577,8 +595,7 @@ function MoviePlayerModal({
                       onPlaying={clearRecoveryTimers}
                       onWaiting={event => scheduleCurrentStallRecovery(event.currentTarget)}
                       onStalled={event => scheduleCurrentStallRecovery(event.currentTarget)}
-                      onError={() => advanceStreamSource(activeVideoSource.url)} />
-                  : <MP4BoxPlayer key={activeVideoSource.url} source={activeVideoSource.url} videoRef={videoRef} poster={selectedPoster}
+                      onError={() => setMp4BoxFallbackSource(activeVideoSource.url)} />
                     resumeAt={playback.resumeAt}
                     onLoadedMetadata={event => {
                       if (playback.resumeAt > 0) {
