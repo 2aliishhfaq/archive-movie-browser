@@ -240,6 +240,28 @@ test('rejects non-Archive hosts before making an upstream request', async () => 
   } finally { env.restore(); }
 });
 
+test('allows R2 URLs only on explicit attachment downloads and preserves byte ranges', async () => {
+  const env = setup();
+  try {
+    const target = 'https://pub-a765a50597e84f049b403bb2b72307e5.r2.dev/d49ac3216175009e32ff86e89964819d/The.Odyssey.2026.720p.BluRay.English.Hindi.MSubs.MoviesMod.tw.mkv';
+    const deniedUrl = new URL(PROXY_URL);
+    deniedUrl.searchParams.set('url', target);
+    const denied = await worker.fetch(new Request(deniedUrl), { STREAM_LIMITER: { async limit() { return { success: true }; } } }, {});
+    assert.equal(denied.status, 403);
+    const downloadUrl = new URL(PROXY_URL);
+    downloadUrl.searchParams.set('url', target);
+    downloadUrl.searchParams.set('download', '1');
+    downloadUrl.searchParams.set('filename', 'The.Odyssey.2026.mkv');
+    const response = await worker.fetch(new Request(downloadUrl, { headers: { Range: 'bytes=100-149' } }), {
+      STREAM_LIMITER: { async limit() { return { success: true }; } }
+    }, {});
+    assert.equal(response.status, 206);
+    assert.match(response.headers.get('Content-Disposition') || '', /^attachment;/);
+    assert.equal(response.headers.get('Content-Range'), 'bytes 100-149/' + TOTAL);
+    assert.equal(env.upstreamCalls.at(-1).range, 'bytes=100-149');
+  } finally { env.restore(); }
+});
+
 test('rate-limits stream requests before contacting Archive', async () => {
   const env = setup({ rateLimitSuccess: false });
   try {
