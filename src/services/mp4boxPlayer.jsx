@@ -1,11 +1,46 @@
 import { useEffect, useRef, useState } from 'react';
 import * as MP4Box from 'mp4box';
+import { FMP4_RANGE_CHUNK_BYTES } from './archiveStream.js';
 
-const CHUNK = 1024 * 1024;
+// Larger, 8 MiB byte ranges reduce Worker invocation overhead while remaining
+// small enough to avoid buffering an entire movie in the browser.
+const CHUNK = FMP4_RANGE_CHUNK_BYTES;
 const SAMPLES = 120;
 const MAX_BUFFER_AHEAD_SECONDS = 28;
 const KEEP_BUFFER_BEHIND_SECONDS = 25;
 const BUFFER_POLL_MS = 250;
+
+async function fetchRangeWithRetry(source, start, end, signal) {
+  const maxAttempts = 3;
+  let lastError;
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    if (signal.aborted) throw new DOMException('Playback request cancelled', 'AbortError');
+    try {
+      const response = await fetch(source, {
+        headers: { Range: `bytes=${start}-${end}` },
+        cache: 'no-store',
+        signal
+      });
+      if (response.status === 206) return response;
+      // Retry only transient origin/edge failures; client errors and an origin
+      // ignoring Range should fail promptly instead of repeatedly downloading.
+      if (![408, 425, 429, 500, 502, 503, 504].includes(response.status) || attempt === maxAttempts - 1) {
+        throw new Error(`MP4 range request failed: HTTP ${response.status}`);
+      }
+      lastError = new Error(`Transient MP4 range response: HTTP ${response.status}`);
+      try { await response.body?.cancel(); } catch {}
+    } catch (error) {
+      if (signal.aborted || error?.name === 'AbortError') throw error;
+      lastError = error;
+      if (attempt === maxAttempts - 1) throw error;
+    }
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(resolve, 250 * (2 ** attempt));
+      signal.addEventListener('abort', () => { clearTimeout(timer); reject(new DOMException('Playback request cancelled', 'AbortError')); }, { once: true });
+    });
+  }
+  throw lastError || new Error('MP4 range request exhausted retries');
+}
 
 export function MP4BoxPlayer({ source, poster, videoRef, onTimeUpdate, onPause, onSeeked, onEnded, onReady, onWaiting, onStalled, onError, onLoadedMetadata, onLoadedData, onCanPlay, onPlaying }) {
   const internalRef = useRef(null);
@@ -17,6 +52,7 @@ export function MP4BoxPlayer({ source, poster, videoRef, onTimeUpdate, onPause, 
     const video = videoRef?.current || internalRef.current;
     if (!video || !source) return;
     let alive = true, file, ms, url, ready = false, size = null;
+    const fetchController = new AbortController();
     setAutoplayBlocked(false);
     const sbs = new Map(), queues = new Map(), listeners = [];
     const fail = error => { if (alive) callbacks.current.onError?.(error); };
@@ -112,7 +148,7 @@ export function MP4BoxPlayer({ source, poster, videoRef, onTimeUpdate, onPause, 
           await waitForBufferCapacity();
         }
         const end = size === null ? offset + CHUNK - 1 : Math.min(offset + CHUNK - 1, size - 1);
-        const res = await fetch(source, { headers: { Range: `bytes=${offset}-${end}` }, cache: 'no-store' });
+        const res = await fetchRangeWithRetry(source, offset, end, fetchController.signal);
         if (res.status !== 206) throw Error('MP4 range fetch expected 206, got ' + res.status);
         const match = res.headers.get('content-range')?.match(/\/(\d+)$/);
         if (match) size = Number(match[1]);
@@ -137,7 +173,7 @@ export function MP4BoxPlayer({ source, poster, videoRef, onTimeUpdate, onPause, 
       ms.addEventListener('sourceopen', () => load().catch(fail), { once: true });
     } catch (e) { fail(e); }
     return () => {
-      alive = false; listeners.forEach(fn => fn());
+      alive = false; fetchController.abort(); listeners.forEach(fn => fn());
       try { file?.stop(); } catch {}
       try { if (ms?.readyState === 'open') ms.endOfStream(); } catch {}
       video.pause(); video.removeAttribute('src'); video.load();
