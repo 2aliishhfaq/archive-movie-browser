@@ -1,5 +1,5 @@
 import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ARCHIVE_STREAM_PROXY, addArchiveStreamProxyFallbacks, getArchiveDownloadProxyUrl, prefersEdgeStreamProxy } from './services/archiveStream.js';
+import { ARCHIVE_STREAM_PROXY, addArchiveStreamProxyFallbacks, getArchiveDownloadProxyUrl, isR2VideoUrl, prefersEdgeStreamProxy } from './services/archiveStream.js';
 import { isAdminPath } from './services/appRoutes.js';
 import { normalizeSelectedMovie } from './services/movieSelection.js';
 import { normalizeMovieLinks } from './services/movieLinks.js';
@@ -39,6 +39,7 @@ const VIDEO_MIME_TYPES = {
   mp4: 'video/mp4',
   m4v: 'video/mp4',
   mpeg4: 'video/mp4',
+  mkv: 'video/x-matroska',
 };
 
 function getVideoMimeType(source) {
@@ -58,7 +59,7 @@ const archivePreconnectedOrigins = new Set();
 function preconnectArchiveMedia(source) {
   try {
     const url = new URL(source);
-    if (url.protocol !== 'https:' || !(url.hostname === 'archive.org' || url.hostname.endsWith('.archive.org') || url.hostname === new URL(ARCHIVE_STREAM_PROXY).hostname)) return;
+    if (url.protocol !== 'https:' || !(url.hostname === 'archive.org' || url.hostname.endsWith('.archive.org') || url.hostname.endsWith('.r2.dev') || url.hostname === new URL(ARCHIVE_STREAM_PROXY).hostname)) return;
     if (archivePreconnectedOrigins.has(url.origin)) return;
     archivePreconnectedOrigins.add(url.origin);
     const link = document.createElement('link');
@@ -428,10 +429,10 @@ function MoviePlayerModal({
   const activeVideoSource = playback?.sources?.[playback?.index] || null;
   // Download the exact active MP4/episode, not a details-page URL or old source.
   // This canonical Archive.org URL transfers the file directly, bypassing Worker bytes.
-  const downloadUrl = getArchiveDirectDownloadUrl(
-    selectedVideoLink,
-    activeVideoSource?.fileName || getArchiveItemFileName(selectedVideoLink) || ''
-  );
+  const downloadUrl = isR2VideoUrl(selectedVideoLink)
+    ? selectedVideoLink
+    : getArchiveDirectDownloadUrl(selectedVideoLink,
+        activeVideoSource?.fileName || getArchiveItemFileName(selectedVideoLink) || '');
   // Playback prefers the measured fast Worker edge cache and retains Archive CDN
   // as a source failover. Explicit downloads use the Worker attachment response.
   const downloadTargetUrl = getArchiveDownloadProxyUrl(
