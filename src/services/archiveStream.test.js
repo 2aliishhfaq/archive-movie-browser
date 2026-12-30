@@ -95,7 +95,7 @@ test('prefers Cloudflare Worker and automatically falls back to direct Archive M
   assert.equal(ordered[1].url, direct.url);
   assert.equal(ordered[1].server, 'D1');
   assert.equal(ordered.length, 2);
-  assert.notEqual(ordered[1].url, direct.url);
+  assert.equal(ordered[1].url, direct.url);
   const nonArchive = { server: 'OTHER', url: 'https://example.com/video.mp4' };
   assert.deepEqual(addArchiveStreamProxyFallbacks([nonArchive]), [nonArchive]);
 });
