@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import * as MP4Box from 'mp4box';
-import { getFmp4RangeChunkBytes } from './archiveStream.js';
+import { getFmp4RangeChunkBytes, isR2VideoUrl } from './archiveStream.js';
 
 // Larger, 8 MiB byte ranges reduce Worker invocation overhead while remaining
 // small enough to avoid buffering an entire movie in the browser.
@@ -47,8 +47,17 @@ export function MP4BoxPlayer({ source, poster, videoRef, onTimeUpdate, onPause, 
   const callbacks = useRef({ onReady, onError });
   callbacks.current = { onReady, onError };
 
+  const directR2 = isR2VideoUrl(source);
   useEffect(() => {
     const video = videoRef?.current || internalRef.current;
+    if (directR2) {
+      if (!video || !source) return;
+      video.src = source;
+      video.load();
+      video.play().catch(error => { if (error?.name === 'NotAllowedError') setAutoplayBlocked(true); else callbacks.current.onError?.(error); });
+      callbacks.current.onReady?.();
+      return () => { video.pause(); video.removeAttribute('src'); video.load(); };
+    }
     if (!video || !source) return;
     let alive = true, file, ms, url, ready = false, size = null;
     const fetchController = new AbortController();
@@ -239,7 +248,7 @@ export function MP4BoxPlayer({ source, poster, videoRef, onTimeUpdate, onPause, 
       if (url) URL.revokeObjectURL(url);
       sbs.clear(); queues.clear();
     };
-  }, [source, videoRef]);
+  }, [source, videoRef, directR2]);
 
   return <>
     <video ref={videoRef || internalRef} controls autoPlay playsInline preload="metadata" poster={poster || undefined}
