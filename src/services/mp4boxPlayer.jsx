@@ -1,10 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import * as MP4Box from 'mp4box';
-import { FMP4_INITIAL_RANGE_CHUNK_BYTES, FMP4_RANGE_CHUNK_BYTES } from './archiveStream.js';
+import { getFmp4RangeChunkBytes } from './archiveStream.js';
 
 // Larger, 8 MiB byte ranges reduce Worker invocation overhead while remaining
 // small enough to avoid buffering an entire movie in the browser.
-const CHUNK = FMP4_RANGE_CHUNK_BYTES;
 const SAMPLES = 120;
 const MAX_BUFFER_AHEAD_SECONDS = 28;
 const KEEP_BUFFER_BEHIND_SECONDS = 25;
@@ -53,7 +52,7 @@ export function MP4BoxPlayer({ source, poster, videoRef, onTimeUpdate, onPause, 
     if (!video || !source) return;
     let alive = true, file, ms, url, ready = false, size = null;
     const fetchController = new AbortController();
-    let activeRangeController = null, requestedSeekOffset = null;
+    let activeRangeController = null, requestedSeekOffset = null, nextRangeIsSeekStart = false;
     setAutoplayBlocked(false);
     const sbs = new Map(), queues = new Map(), listeners = [];
     const fail = error => { if (alive) callbacks.current.onError?.(error); };
@@ -110,6 +109,7 @@ export function MP4BoxPlayer({ source, poster, videoRef, onTimeUpdate, onPause, 
         const seek = file.seek(video.currentTime, true);
         if (!Number.isFinite(seek?.offset)) return;
         requestedSeekOffset = seek.offset;
+        nextRangeIsSeekStart = true;
         activeRangeController?.abort(new DOMException('Superseded by a media seek', 'AbortError'));
       } catch (error) { fail(error); }
     };
@@ -185,8 +185,10 @@ export function MP4BoxPlayer({ source, poster, videoRef, onTimeUpdate, onPause, 
         if (requestedSeekOffset !== null) {
           offset = requestedSeekOffset;
           requestedSeekOffset = null;
+          nextRangeIsSeekStart = true;
         }
-        const rangeBytes = offset === 0 ? FMP4_INITIAL_RANGE_CHUNK_BYTES : CHUNK;
+        const rangeBytes = getFmp4RangeChunkBytes(offset, nextRangeIsSeekStart);
+        nextRangeIsSeekStart = false;
         const end = size === null ? offset + rangeBytes - 1 : Math.min(offset + rangeBytes - 1, size - 1);
         const rangeController = new AbortController();
         activeRangeController = rangeController;
@@ -204,6 +206,7 @@ export function MP4BoxPlayer({ source, poster, videoRef, onTimeUpdate, onPause, 
           if (alive && error?.name === 'AbortError' && requestedSeekOffset !== null) {
             offset = requestedSeekOffset;
             requestedSeekOffset = null;
+            nextRangeIsSeekStart = true;
             continue;
           }
           throw error;
