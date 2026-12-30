@@ -6,9 +6,10 @@ function isArchiveUrl(value) {
   try {
     const url = new URL(value);
     const host = url.hostname.toLowerCase();
-    return url.protocol === 'https:' &&
-      (host === 'archive.org' || host.endsWith('.archive.org')) &&
-      !url.username && !url.password;
+    const archive = host === 'archive.org' || host.endsWith('.archive.org');
+    const r2 = host.endsWith('.r2.dev') && host.length > '.r2.dev'.length;
+    return url.protocol === 'https:' && (archive || r2) &&
+      !url.username && !url.password && (!url.port || url.port === '443');
   } catch {
     return false;
   }
@@ -25,7 +26,7 @@ export function normalizeMovieLinks(value, fallbackMovieLink = '') {
     } else entries = trimmed ? [trimmed] : [];
   }
   if (entries === null || entries === undefined) entries = [];
-  if (!Array.isArray(entries)) throw new Error('Video links must be a single Archive.org URL or a JSON array.');
+  if (!Array.isArray(entries)) throw new Error('Video links must be a single HTTPS Archive.org or Cloudflare R2 URL, or a JSON array.');
   if (entries.length > MAX_LINKS) throw new Error('A movie can have at most ' + MAX_LINKS + ' video links.');
 
   const links = [];
@@ -35,7 +36,7 @@ export function normalizeMovieLinks(value, fallbackMovieLink = '') {
       entry && typeof entry === 'object' && !Array.isArray(entry) ? entry.url ?? entry.link ?? entry.movie_link : null;
     const url = typeof urlValue === 'string' ? urlValue.trim() : '';
     if (!url || url.length > MAX_URL_LENGTH || !isArchiveUrl(url)) {
-      throw new Error('Video link ' + (index + 1) + ' must be a valid HTTPS Internet Archive URL.');
+      throw new Error('Video link ' + (index + 1) + ' must be a valid HTTPS Archive.org or Cloudflare R2 URL.');
     }
     if (seen.has(url)) continue;
     seen.add(url);
