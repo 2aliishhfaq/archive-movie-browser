@@ -431,10 +431,10 @@ function MoviePlayerModal({
     selectedVideoLink,
     activeVideoSource?.fileName || getArchiveItemFileName(selectedVideoLink) || ''
   );
-  // Start the file transfer directly from Archive.org on click.
-  // Keep download traffic out of the streaming Worker so attachment delivery
-  // begins without an extra proxy hop. Playback logic is intentionally untouched.
-  const downloadTargetUrl = downloadUrl;
+  // Force downloads through a dedicated Worker attachment response; playback is untouched.
+  const downloadTargetUrl = downloadUrl
+    ? 'https://reelbox-video-download.2aliishhfaq.workers.dev/?url=' + encodeURIComponent(downloadUrl) + '&name=' + encodeURIComponent(selected.movie_name || 'Reelbox Video')
+    : '';
   const watchProgressId = createWatchProgressId({
     movieId: selected?.id,
     movieTitle: selected?.movie_name,
