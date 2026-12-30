@@ -306,5 +306,6 @@ test('explicit download requests force an attachment filename and remain range-c
 test('Worker cache is disabled so Cloudflare preserves incoming Range headers for streaming', async () => {
   const config = JSON.parse(await readFile(new URL('./wrangler.jsonc', import.meta.url), 'utf8'));
   assert.equal(config.cache.enabled, false);
+  assert.deepEqual(config.previews, {});
   assert.equal(config.ratelimits.find(binding => binding.name === 'STREAM_LIMITER').simple.limit, 300);
 });
