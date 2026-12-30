@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import * as MP4Box from 'mp4box';
-import { FMP4_INITIAL_RANGE_CHUNK_BYTES, getFmp4RangeChunkBytes, FMP4_RANGE_CHUNK_BYTES } from './archiveStream.js';
+import { getFmp4RangeChunkBytes, FMP4_RANGE_CHUNK_BYTES } from './archiveStream.js';
 
 // Larger, 8 MiB byte ranges reduce Worker invocation overhead while remaining
 // small enough to avoid buffering an entire movie in the browser.
