@@ -1,5 +1,3 @@
-/mcp.html /mcp 301
-/stats.html /stats 301
 /api/* /api-unavailable.json 410
 /admin / 200
 /admin/ / 200
