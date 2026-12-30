@@ -431,12 +431,10 @@ function MoviePlayerModal({
     selectedVideoLink,
     activeVideoSource?.fileName || getArchiveItemFileName(selectedVideoLink) || ''
   );
-  // Playback prefers the Cloudflare range Worker and retains direct Archive CDN
-  // URLs as automatic failover. Explicit downloads continue using the Worker route.
-  const downloadTargetUrl = getArchiveDownloadProxyUrl(
-    downloadUrl,
-    activeVideoSource?.fileName || getArchiveItemFileName(selectedVideoLink) || ''
-  ) || downloadUrl;
+  // Start the file transfer directly from Archive.org on click.
+  // Keep download traffic out of the streaming Worker so attachment delivery
+  // begins without an extra proxy hop. Playback logic is intentionally untouched.
+  const downloadTargetUrl = downloadUrl;
   const watchProgressId = createWatchProgressId({
     movieId: selected?.id,
     movieTitle: selected?.movie_name,
