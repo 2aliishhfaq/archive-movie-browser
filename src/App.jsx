@@ -1,5 +1,5 @@
 import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ARCHIVE_STREAM_PROXY, addArchiveStreamProxyFallbacks, getArchiveDownloadProxyUrl, prefersEdgeStreamProxy } from './services/archiveStream.js';
+import { ARCHIVE_STREAM_PROXY, addArchiveStreamProxyFallbacks, prefersEdgeStreamProxy } from './services/archiveStream.js';
 import { isAdminPath } from './services/appRoutes.js';
 import { normalizeSelectedMovie } from './services/movieSelection.js';
 import { normalizeMovieLinks } from './services/movieLinks.js';
@@ -431,12 +431,10 @@ function MoviePlayerModal({
     selectedVideoLink,
     activeVideoSource?.fileName || getArchiveItemFileName(selectedVideoLink) || ''
   );
-  // Playback prefers the Cloudflare range Worker and retains direct Archive CDN
-  // URLs as automatic failover. Explicit downloads continue using the Worker route.
-  const downloadTargetUrl = getArchiveDownloadProxyUrl(
-    downloadUrl,
-    activeVideoSource?.fileName || getArchiveItemFileName(selectedVideoLink) || ''
-  ) || downloadUrl;
+  // Force downloads through a dedicated Worker attachment response; playback is untouched.
+  const downloadTargetUrl = downloadUrl
+    ? 'https://reelbox-video-download.2aliishhfaq.workers.dev/?url=' + encodeURIComponent(downloadUrl) + '&name=' + encodeURIComponent(selected.movie_name || 'Reelbox Video')
+    : '';
   const watchProgressId = createWatchProgressId({
     movieId: selected?.id,
     movieTitle: selected?.movie_name,
@@ -588,7 +586,7 @@ function MoviePlayerModal({
         </select>
       </label>
     </div>}
-    <div className="player-info"><div><h2>{selected.movie_name}</h2></div><span className="download-caption">Keep a copy to watch offline</span><a className="download-button" href={downloadTargetUrl || undefined} rel="noopener noreferrer" referrerPolicy="no-referrer" aria-label={'Download ' + selected.movie_name} aria-disabled={!downloadUrl}>DOWNLOAD VIDEO ↓</a></div>
+    <div className="player-info"><div><h2>{selected.movie_name}</h2></div><span className="download-caption">Keep a copy to watch offline</span><a className="download-button" href={downloadTargetUrl || undefined} rel="noopener noreferrer" referrerPolicy="no-referrer" aria-label={'Download ' + selected.movie_name} aria-disabled={!downloadUrl} onClick={(event) => { event.preventDefault(); event.stopPropagation(); if (downloadTargetUrl) window.location.assign(downloadTargetUrl); }}>DOWNLOAD VIDEO ↓</a></div>
   </section>;
 }
 
