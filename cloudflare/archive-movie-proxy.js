@@ -467,7 +467,7 @@ async function fetchWithHeaderTimeout(url, init, timeoutMs) {
 }
 
 function isRetryableArchiveStatus(status) {
-  return status === 408 || status === 500 || status === 502 || status === 503 || status === 504;
+  return status === 408 || status === 425 || status === 429 || status === 500 || status === 502 || status === 503 || status === 504;
 }
 
 export async function fetchArchiveResource(target, init = {}, options = {}) {
@@ -500,12 +500,14 @@ export async function fetchArchiveResource(target, init = {}, options = {}) {
       } catch (error) {
         lastError = error;
         if (attempt + 1 >= maxAttempts) throw error;
+        await new Promise(resolve => setTimeout(resolve, 35 * (attempt + 1)));
         continue;
       }
 
       if (isRetryableArchiveStatus(response.status) && attempt + 1 < maxAttempts) {
         try { await response.body?.cancel(); } catch {}
         response = null;
+        await new Promise(resolve => setTimeout(resolve, 35 * (attempt + 1)));
         continue;
       }
       break;
