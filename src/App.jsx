@@ -11,6 +11,7 @@ import { CATALOG_EDGE_URL, MOVIE_CHANGE_KEY } from './services/catalogClient.js'
 import { advanceArchivePlaybackSource, buildArchivePlaybackSources, getArchiveDirectDownloadUrl, getArchiveItemFileName, getArchiveItemIdentifier, getArchiveVideoCandidates, getLowBandwidthArchiveVideoCandidate, getArchivePlaybackFileCandidates, getAdaptivePlaybackRecoveryDelays, groupArchiveSeasons, getFailoverResumeTime } from './services/archivePlayback.js';
 import { clearWatchProgress, createWatchProgressId, formatWatchTime, readWatchProgress, saveWatchProgress } from './services/watchProgress.js';
 import { MP4BoxPlayer } from './services/mp4boxPlayer.jsx';
+import AdBanner from './components/AdBanner.jsx';
 
 const imageFallback = 'https://placehold.co/480x720/171717/f5f5f5?text=No+Poster';
 const INSTALL_CHECK_INTERVAL = 24 * 60 * 60 * 1000;
@@ -592,72 +593,72 @@ function MoviePlayerModal({
   </section>;
 }
 
-const ADSTERRA_SCRIPT_URLS = {
-  socialBar: 'https://bancadeltempoidea.org/14/10fad009d58c7ec558e405db6bf3466a',
-  popunder: 'https://aarems.org/1/88e66ab7b14641fe6a744cb797541fb9',
-  nativeBanner: 'https://bancadeltempoidea.org/21/58e04f4bf1f5bb00db9df46d9d7008b3',
-};
-
-function appendAdsterraScript(name, src, parent = document.head, before = null) {
-  if (document.querySelector('script[data-reelbox-adsterra="' + name + '"]')) return null;
-  const script = document.createElement('script');
-  script.src = src;
-  script.async = true;
-  script.setAttribute('data-cfasync', 'false');
-  script.dataset.reelboxAdsterra = name;
-  if (before?.parentNode === parent) parent.insertBefore(script, before);
-  else parent.appendChild(script);
-  return script;
-}
-
-function AdsterraGlobalScripts() {
+function AdsterraGlobalScripts({ onMovieIntent }) {
   useEffect(() => {
-    // Popunder remains a single page-view script in <head>; Adsterra owns
-    // impression frequency and browser gesture policy.
-    appendAdsterraScript('popunder', ADSTERRA_SCRIPT_URLS.popunder, document.head);
-  }, []);
-  return null;
-}
-
-function NativeBannerAd() {
-  useEffect(() => {
-    const container = document.getElementById('container-58e04f4bf1f5bb00db9df46d9d7008b3');
-    if (!container) return undefined;
-
+    const socialUrl = import.meta.env.VITE_ADSTERRA_SOCIAL_BAR_SCRIPT_URL;
+    if (!socialUrl) return undefined;
     let cancelled = false;
-    let retryTimer;
-    let attempts = 0;
-    const load = () => {
-      if (cancelled || document.querySelector('script[data-reelbox-adsterra="native-banner"]')) return;
-      const script = document.createElement('script');
-      script.src = ADSTERRA_SCRIPT_URLS.nativeBanner;
-      script.async = true;
-      script.fetchPriority = 'high';
-      script.setAttribute('data-cfasync', 'false');
-      script.dataset.reelboxAdsterra = 'native-banner';
-      script.onerror = () => {
-        script.remove();
-        if (!cancelled && attempts < 2) {
-          attempts += 1;
-          retryTimer = window.setTimeout(load, attempts * 2500);
-        }
-      };
-      // Keep the vendor script directly adjacent to its target element.
-      container.parentElement.insertBefore(script, container);
+    let timer;
+    const mount = () => {
+      if (cancelled || document.querySelector('script[data-reelbox-adsterra="social-bar"]')) return;
+      try {
+        const script = document.createElement('script');
+        script.src = socialUrl;
+        script.async = true;
+        script.defer = true;
+        script.setAttribute('data-cfasync', 'false');
+        script.dataset.reelboxAdsterra = 'social-bar';
+        script.onerror = () => { script.remove(); };
+        document.body.appendChild(script);
+      } catch { /* Ad network failures are isolated from the app. */ }
     };
-
-    load();
+    // Allow React to paint and the catalog/media pipeline to start before third-party code.
+    timer = window.setTimeout(() => {
+      if ('requestIdleCallback' in window) window.requestIdleCallback(mount, { timeout: 2500 });
+      else mount();
+    }, 5000);
+    const fullscreenChanged = () => {
+      document.documentElement.classList.toggle('reelbox-video-fullscreen',
+        Boolean(document.fullscreenElement || document.webkitFullscreenElement));
+    };
+    document.addEventListener('fullscreenchange', fullscreenChanged);
+    document.addEventListener('webkitfullscreenchange', fullscreenChanged);
     return () => {
       cancelled = true;
-      window.clearTimeout(retryTimer);
+      window.clearTimeout(timer);
+      document.removeEventListener('fullscreenchange', fullscreenChanged);
+      document.removeEventListener('webkitfullscreenchange', fullscreenChanged);
+      document.documentElement.classList.remove('reelbox-video-fullscreen');
     };
   }, []);
-  return <aside className="adsterra-native-wrap" aria-label="Advertisement">
-    <span className="adsterra-ad-label">ADVERTISEMENT</span>
-    <div id="container-58e04f4bf1f5bb00db9df46d9d7008b3" />
-  </aside>;
-}
 
+  const tryPopunder = useCallback(() => {
+    const src = import.meta.env.VITE_ADSTERRA_POPUNDER_SCRIPT_URL;
+    if (!src) return;
+    const key = 'reelbox:adsterra:popunder:last';
+    const ttl = Math.max(30, Math.min(60, Number(import.meta.env.VITE_ADSTERRA_POPUNDER_CAP_MINUTES) || 45)) * 60 * 1000;
+    try {
+      const last = Number(window.localStorage.getItem(key) || 0);
+      if (Number.isFinite(last) && Date.now() - last < ttl) return;
+      if (document.querySelector('script[data-reelbox-adsterra="popunder"]')) return;
+      // Mark before injection to avoid repeated attempts during a single navigation burst.
+      window.localStorage.setItem(key, String(Date.now()));
+      const script = document.createElement('script');
+      script.src = src;
+      script.async = true;
+      script.setAttribute('data-cfasync', 'false');
+      script.dataset.reelboxAdsterra = 'popunder';
+      script.onerror = () => { script.remove(); };
+      document.head.appendChild(script);
+    } catch { /* Storage and vendor script failures must never affect playback. */ }
+  }, []);
+
+  useEffect(() => {
+    window.__REELBOX_AD_INTENT__ = tryPopunder;
+    return () => { if (window.__REELBOX_AD_INTENT__ === tryPopunder) delete window.__REELBOX_AD_INTENT__; };
+  }, [tryPopunder]);
+  return null;
+}
 function MovieBrowser() {
   const [initialCatalog] = useState(() => readHomeCatalogSnapshot());
   const compactPosters = typeof window !== 'undefined' && (
@@ -696,6 +697,8 @@ function MovieBrowser() {
   }
 
   function selectMovie(candidate) {
+    // Popunder is eligible only from an explicit movie-card navigation intent, never player controls.
+    try { window.__REELBOX_AD_INTENT__?.(); } catch { /* ads are non-critical */ }
     const movie = normalizeSelectedMovie(candidate);
     if (!movie) return;
     setSelectedEpisodeIndex(0);
@@ -1089,7 +1092,7 @@ function MovieBrowser() {
         </div>
         {category && <button className="category-back-button" type="button" onClick={() => updateCategory('')}>← ALL CATEGORIES</button>}
       </div>
-      <NativeBannerAd />
+      <AdBanner />
       {error && <div className="notice error">{error}. Please try again shortly.</div>}
       {showHomeShelves
         ? <div className="category-shelves">
