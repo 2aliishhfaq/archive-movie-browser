@@ -586,7 +586,7 @@ function MoviePlayerModal({
         </select>
       </label>
     </div>}
-    <div className="player-info"><div><h2>{selected.movie_name}</h2></div><span className="download-caption">Keep a copy to watch offline</span><a className="download-button" href={downloadTargetUrl || undefined} rel="noopener noreferrer" referrerPolicy="no-referrer" aria-label={'Download ' + selected.movie_name} aria-disabled={!downloadUrl}>DOWNLOAD VIDEO ↓</a></div>
+    <div className="player-info"><div><h2>{selected.movie_name}</h2></div><span className="download-caption">Keep a copy to watch offline</span><a className="download-button" href={downloadTargetUrl || undefined} rel="noopener noreferrer" referrerPolicy="no-referrer" aria-label={'Download ' + selected.movie_name} aria-disabled={!downloadUrl} onClick={(event) => { event.preventDefault(); event.stopPropagation(); if (downloadTargetUrl) window.location.assign(downloadTargetUrl); }}>DOWNLOAD VIDEO ↓</a></div>
   </section>;
 }
 
