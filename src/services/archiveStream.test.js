@@ -74,6 +74,21 @@ test('builds a range proxy URL for Archive MP4s without rewriting the origin URL
 
 
 
+test('builds Worker attachment URLs for approved R2 media while preserving direct playback URLs', async () => {
+  const source = 'https://pub-a765a50597e84f049b403bb2b72307e5.r2.dev/d49ac3216175009e32ff86e89964819d/The.Odyssey.2026.720p.BluRay.English.Hindi.MSubs.MoviesMod.tw.mkv';
+  const { isR2VideoUrl, addArchiveStreamProxyFallbacks } = await import('./archiveStream.js');
+  assert.equal(isR2VideoUrl(source), true);
+  assert.deepEqual(addArchiveStreamProxyFallbacks([{ url: source, server: 'R2' }]), [{ url: source, server: 'R2-DIRECT' }]);
+  const proxy = new URL(getArchiveDownloadProxyUrl(source, 'The.Odyssey.2026.mkv'));
+  assert.equal(proxy.origin, ARCHIVE_STREAM_PROXY);
+  assert.equal(proxy.searchParams.get('url'), source);
+  assert.equal(proxy.searchParams.get('download'), '1');
+  assert.equal(proxy.searchParams.get('filename'), 'The.Odyssey.2026.mkv');
+  assert.equal(isR2VideoUrl('https://r2.dev/video.mkv'), false);
+  assert.equal(isR2VideoUrl('http://bucket.r2.dev/video.mkv'), false);
+  assert.equal(getArchiveDownloadProxyUrl('https://bucket.r2.dev/video.txt'), null);
+});
+
 test('builds a streaming attachment URL for one-click downloads', () => {
   const source = 'https://archive.org/download/example-film/feature.ia.mp4';
   const result = new URL(getArchiveDownloadProxyUrl(source, 'feature.ia.mp4'));
