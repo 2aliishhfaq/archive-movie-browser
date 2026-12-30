@@ -79,22 +79,23 @@ export function getArchiveDownloadProxyUrl(source, fileName = '') {
 
 
 /**
- * Prefer the Cloudflare range-stream Worker. Keep the original Archive.org
- * URL immediately after it so HTML5 can fail over when the Worker is limited,
- * rate-limited, unavailable, or out of its plan quota.
+ * Prefer direct Archive storage/CDN URLs for media bytes, avoiding the extra
+ * Worker hop and its per-range invocation/quota cost. Keep Worker routes as
+ * ordered fallbacks in case direct Archive delivery is blocked or unavailable.
  */
 export function addArchiveStreamProxyFallbacks(sources = []) {
-  const result = [];
+  const direct = [];
+  const proxyFallbacks = [];
   const seen = new Set();
-  const add = source => {
+  const add = (target, source) => {
     if (!source || typeof source.url !== 'string' || seen.has(source.url)) return;
     seen.add(source.url);
-    result.push(source);
+    target.push(source);
   };
   for (const source of Array.isArray(sources) ? sources : []) {
+    add(direct, source);
     const proxyUrl = getArchiveStreamProxyUrl(source.url);
-    if (proxyUrl) add({ ...source, server: 'CLOUDFLARE-WORKER', url: proxyUrl });
-    add(source);
+    if (proxyUrl) add(proxyFallbacks, { ...source, server: 'CLOUDFLARE-WORKER', url: proxyUrl });
   }
-  return result;
+  return [...direct, ...proxyFallbacks];
 }

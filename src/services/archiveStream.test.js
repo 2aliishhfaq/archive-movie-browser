@@ -86,16 +86,20 @@ test('builds a streaming attachment URL for one-click downloads', () => {
 });
 
 
-test('prefers Cloudflare Worker and automatically falls back to direct Archive MP4', async () => {
+test('prefers direct Archive CDN sources and keeps Cloudflare Worker as fallback', async () => {
   const { addArchiveStreamProxyFallbacks } = await import('./archiveStream.js');
   const direct = { server: 'D1', fileName: 'film.ia.mp4', url: 'https://ia801.us.archive.org/12/items/id/film.ia.mp4' };
-  const ordered = addArchiveStreamProxyFallbacks([direct]);
-  assert.equal(new URL(ordered[0].url).hostname, 'archive-movie-proxy.2aliishhfaq.workers.dev');
-  assert.equal(ordered[0].server, 'CLOUDFLARE-WORKER');
-  assert.equal(ordered[1].url, direct.url);
-  assert.equal(ordered[1].server, 'D1');
-  assert.equal(ordered.length, 2);
-  assert.equal(ordered[1].url, direct.url);
+  const direct2 = { server: 'D2', fileName: 'film.ia.mp4', url: 'https://ia802.us.archive.org/12/items/id/film.ia.mp4' };
+  const ordered = addArchiveStreamProxyFallbacks([direct, direct2]);
+  assert.equal(ordered[0].url, direct.url);
+  assert.equal(ordered[0].server, 'D1');
+  assert.equal(ordered[1].url, direct2.url);
+  assert.equal(ordered[1].server, 'D2');
+  assert.equal(new URL(ordered[2].url).hostname, 'archive-movie-proxy.2aliishhfaq.workers.dev');
+  assert.equal(ordered[2].server, 'CLOUDFLARE-WORKER');
+  assert.equal(new URL(ordered[3].url).hostname, 'archive-movie-proxy.2aliishhfaq.workers.dev');
+  assert.equal(ordered[3].server, 'CLOUDFLARE-WORKER');
+  assert.equal(ordered.length, 4);
   const nonArchive = { server: 'OTHER', url: 'https://example.com/video.mp4' };
   assert.deepEqual(addArchiveStreamProxyFallbacks([nonArchive]), [nonArchive]);
 });
