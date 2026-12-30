@@ -10,7 +10,6 @@ import { normalizeHomeCatalog } from './services/catalogShelves.js';
 import { CATALOG_EDGE_URL, MOVIE_CHANGE_KEY } from './services/catalogClient.js';
 import { advanceArchivePlaybackSource, buildArchivePlaybackSources, getArchiveDirectDownloadUrl, getArchiveItemFileName, getArchiveItemIdentifier, getArchiveVideoCandidates, getLowBandwidthArchiveVideoCandidate, getArchivePlaybackFileCandidates, getAdaptivePlaybackRecoveryDelays, groupArchiveSeasons, getFailoverResumeTime } from './services/archivePlayback.js';
 import { clearWatchProgress, createWatchProgressId, formatWatchTime, readWatchProgress, saveWatchProgress } from './services/watchProgress.js';
-import { MP4BoxPlayer } from './services/mp4boxPlayer.jsx';
 import AdBanner from './components/AdBanner.jsx';
 
 const imageFallback = 'https://placehold.co/480x720/171717/f5f5f5?text=No+Poster';
