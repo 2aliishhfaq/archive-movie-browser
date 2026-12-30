@@ -2,6 +2,10 @@ export const ARCHIVE_STREAM_PROXY = 'https://archive-movie-proxy.2aliishhfaq.wor
 export const FMP4_INITIAL_RANGE_CHUNK_BYTES = 1024 * 1024;
 export const FMP4_RANGE_CHUNK_BYTES = 8 * 1024 * 1024;
 
+export function getFmp4RangeChunkBytes(offset, isSeekStart = false) {
+  return isSeekStart || offset === 0 ? FMP4_INITIAL_RANGE_CHUNK_BYTES : FMP4_RANGE_CHUNK_BYTES;
+}
+
 const ARCHIVE_HOST = host => host === 'archive.org' || host.endsWith('.archive.org');
 const FMP4_EXTENSION = /\.(?:mp4|m4v|mpeg4)$/i;
 
