@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import * as MP4Box from 'mp4box';
-import { FMP4_RANGE_CHUNK_BYTES } from './archiveStream.js';
+import { FMP4_INITIAL_RANGE_CHUNK_BYTES, FMP4_RANGE_CHUNK_BYTES } from './archiveStream.js';
 
 // Larger, 8 MiB byte ranges reduce Worker invocation overhead while remaining
 // small enough to avoid buffering an entire movie in the browser.
@@ -53,6 +53,7 @@ export function MP4BoxPlayer({ source, poster, videoRef, onTimeUpdate, onPause, 
     if (!video || !source) return;
     let alive = true, file, ms, url, ready = false, size = null;
     const fetchController = new AbortController();
+    let activeRangeController = null, requestedSeekOffset = null;
     setAutoplayBlocked(false);
     const sbs = new Map(), queues = new Map(), listeners = [];
     const fail = error => { if (alive) callbacks.current.onError?.(error); };
@@ -72,7 +73,22 @@ export function MP4BoxPlayer({ source, poster, videoRef, onTimeUpdate, onPause, 
       if (sb.updating) return;
       if (trimBuffer(sb)) return;
       if (q?.length) {
-        try { sb.appendBuffer(q.shift()); } catch (e) { fail(e); }
+        const data = q.shift();
+        try {
+          sb.appendBuffer(data);
+        } catch (error) {
+          if (error?.name === 'QuotaExceededError') {
+            q.unshift(data);
+            const cutoff = video.currentTime - 8;
+            for (let i = 0; i < sb.buffered.length; i += 1) {
+              const start = sb.buffered.start(i), end = sb.buffered.end(i);
+              if (start < cutoff) {
+                try { sb.remove(start, Math.min(end, cutoff)); return; } catch {}
+              }
+            }
+          }
+          fail(error);
+        }
       }
     };
     const trimOnTimeUpdate = () => {
@@ -80,6 +96,25 @@ export function MP4BoxPlayer({ source, poster, videoRef, onTimeUpdate, onPause, 
     };
     video.addEventListener('timeupdate', trimOnTimeUpdate);
     listeners.push(() => video.removeEventListener('timeupdate', trimOnTimeUpdate));
+    const isTimeBuffered = time => {
+      for (const sb of new Set(sbs.values())) {
+        for (let i = 0; i < sb.buffered.length; i += 1) {
+          if (time >= sb.buffered.start(i) && time < sb.buffered.end(i) - 0.05) return true;
+        }
+      }
+      return false;
+    };
+    const onSeeking = () => {
+      if (!alive || !ready || !file?.moov || isTimeBuffered(video.currentTime)) return;
+      try {
+        const seek = file.seek(video.currentTime, true);
+        if (!Number.isFinite(seek?.offset)) return;
+        requestedSeekOffset = seek.offset;
+        activeRangeController?.abort(new DOMException('Superseded by a media seek', 'AbortError'));
+      } catch (error) { fail(error); }
+    };
+    video.addEventListener('seeking', onSeeking);
+    listeners.push(() => video.removeEventListener('seeking', onSeeking));
     const bufferedAhead = () => {
       const time = video.currentTime;
       for (const sb of new Set(sbs.values())) {
@@ -147,14 +182,35 @@ export function MP4BoxPlayer({ source, poster, videoRef, onTimeUpdate, onPause, 
           await drain();
           await waitForBufferCapacity();
         }
-        const end = size === null ? offset + CHUNK - 1 : Math.min(offset + CHUNK - 1, size - 1);
-        const res = await fetchRangeWithRetry(source, offset, end, fetchController.signal);
-        if (res.status !== 206) throw Error('MP4 range fetch expected 206, got ' + res.status);
-        const match = res.headers.get('content-range')?.match(/\/(\d+)$/);
-        if (match) size = Number(match[1]);
-        const data = await res.arrayBuffer();
-        if (!alive || !data.byteLength) break;
-        data.fileStart = offset; file.appendBuffer(data); offset += data.byteLength;
+        if (requestedSeekOffset !== null) {
+          offset = requestedSeekOffset;
+          requestedSeekOffset = null;
+        }
+        const rangeBytes = offset === 0 ? FMP4_INITIAL_RANGE_CHUNK_BYTES : CHUNK;
+        const end = size === null ? offset + rangeBytes - 1 : Math.min(offset + rangeBytes - 1, size - 1);
+        const rangeController = new AbortController();
+        activeRangeController = rangeController;
+        const relayAbort = () => rangeController.abort(fetchController.signal.reason);
+        fetchController.signal.addEventListener('abort', relayAbort, { once: true });
+        try {
+          const res = await fetchRangeWithRetry(source, offset, end, rangeController.signal);
+          if (res.status !== 206) throw Error('MP4 range fetch expected 206, got ' + res.status);
+          const match = res.headers.get('content-range')?.match(/\/(\d+)$/);
+          if (match) size = Number(match[1]);
+          const data = await res.arrayBuffer();
+          if (!alive || !data.byteLength) break;
+          data.fileStart = offset; file.appendBuffer(data); offset += data.byteLength;
+        } catch (error) {
+          if (alive && error?.name === 'AbortError' && requestedSeekOffset !== null) {
+            offset = requestedSeekOffset;
+            requestedSeekOffset = null;
+            continue;
+          }
+          throw error;
+        } finally {
+          fetchController.signal.removeEventListener('abort', relayAbort);
+          if (activeRangeController === rangeController) activeRangeController = null;
+        }
       }
       if (alive) {
         file.flush();
@@ -173,7 +229,7 @@ export function MP4BoxPlayer({ source, poster, videoRef, onTimeUpdate, onPause, 
       ms.addEventListener('sourceopen', () => load().catch(fail), { once: true });
     } catch (e) { fail(e); }
     return () => {
-      alive = false; fetchController.abort(); listeners.forEach(fn => fn());
+      alive = false; fetchController.abort(); activeRangeController?.abort(); listeners.forEach(fn => fn());
       try { file?.stop(); } catch {}
       try { if (ms?.readyState === 'open') ms.endOfStream(); } catch {}
       video.pause(); video.removeAttribute('src'); video.load();
