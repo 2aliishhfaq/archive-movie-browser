@@ -78,7 +78,11 @@ export function getArchiveDownloadProxyUrl(source, fileName = '') {
 }
 
 
-/** Route every MP4 playback candidate through the Cloudflare Worker. */
+/**
+ * Prefer the Cloudflare range-stream Worker. Keep the original Archive.org
+ * URL immediately after it so HTML5 can fail over when the Worker is limited,
+ * rate-limited, unavailable, or out of its plan quota.
+ */
 export function addArchiveStreamProxyFallbacks(sources = []) {
   const result = [];
   const seen = new Set();
@@ -90,6 +94,7 @@ export function addArchiveStreamProxyFallbacks(sources = []) {
   for (const source of Array.isArray(sources) ? sources : []) {
     const proxyUrl = getArchiveStreamProxyUrl(source.url);
     if (proxyUrl) add({ ...source, server: 'CLOUDFLARE-WORKER', url: proxyUrl });
+    add(source);
   }
   return result;
 }

@@ -86,25 +86,30 @@ test('builds a streaming attachment URL for one-click downloads', () => {
 });
 
 
-test('routes MP4 playback through Cloudflare Worker without direct CDN bypass', async () => {
+test('prefers Cloudflare Worker and automatically falls back to direct Archive MP4', async () => {
   const { addArchiveStreamProxyFallbacks } = await import('./archiveStream.js');
   const direct = { server: 'D1', fileName: 'film.ia.mp4', url: 'https://ia801.us.archive.org/12/items/id/film.ia.mp4' };
   const ordered = addArchiveStreamProxyFallbacks([direct]);
   assert.equal(new URL(ordered[0].url).hostname, 'archive-movie-proxy.2aliishhfaq.workers.dev');
   assert.equal(ordered[0].server, 'CLOUDFLARE-WORKER');
-  assert.equal(ordered.length, 1);
-  assert.notEqual(ordered[0].url, direct.url);
+  assert.equal(ordered[1].url, direct.url);
+  assert.equal(ordered[1].server, 'D1');
+  assert.equal(ordered.length, 2);
+  assert.equal(ordered[1].url, direct.url);
   const nonArchive = { server: 'OTHER', url: 'https://example.com/video.mp4' };
-  assert.deepEqual(addArchiveStreamProxyFallbacks([nonArchive]), []);
+  assert.deepEqual(addArchiveStreamProxyFallbacks([nonArchive]), [nonArchive]);
 });
 
 
-test('keeps downloads on Worker and removes HLS/iframe playback branches', async () => {
+test('uses native HTML5 playback with Worker-first and Archive-direct fallback; downloads remain on Worker', async () => {
   const app = await readFile(new URL('../App.jsx', import.meta.url), 'utf8');
   assert.match(app, /getArchiveDownloadProxyUrl/);
   assert.match(app, /const downloadTargetUrl = getArchiveDownloadProxyUrl\(/);
   assert.match(app, /const downloadUrl = getArchiveDirectDownloadUrl\(/);
   assert.match(app, /addArchiveStreamProxyFallbacks/);
+  assert.ok(app.includes("<video key={'html5:'"));
+  assert.ok(app.includes('onError={() => advanceStreamSource(activeVideoSource.url)}'));
+  assert.doesNotMatch(app, /MP4BoxPlayer/);
   assert.doesNotMatch(app, /downloadTargetUrl[^\\n]*target="_blank"/);
   assert.doesNotMatch(app, /HlsVideoPlayer|hls\\.js|<iframe[^>]+fallback player/i);
 });

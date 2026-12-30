@@ -10,7 +10,6 @@ import { normalizeHomeCatalog } from './services/catalogShelves.js';
 import { CATALOG_EDGE_URL, MOVIE_CHANGE_KEY } from './services/catalogClient.js';
 import { advanceArchivePlaybackSource, buildArchivePlaybackSources, getArchiveDirectDownloadUrl, getArchiveItemFileName, getArchiveItemIdentifier, getArchiveVideoCandidates, getLowBandwidthArchiveVideoCandidate, getArchivePlaybackFileCandidates, getAdaptivePlaybackRecoveryDelays, groupArchiveSeasons, getFailoverResumeTime } from './services/archivePlayback.js';
 import { clearWatchProgress, createWatchProgressId, formatWatchTime, readWatchProgress, saveWatchProgress } from './services/watchProgress.js';
-import { MP4BoxPlayer } from './services/mp4boxPlayer.jsx';
 import AdBanner from './components/AdBanner.jsx';
 
 const imageFallback = 'https://placehold.co/480x720/171717/f5f5f5?text=No+Poster';
@@ -432,8 +431,8 @@ function MoviePlayerModal({
     selectedVideoLink,
     activeVideoSource?.fileName || getArchiveItemFileName(selectedVideoLink) || ''
   );
-  // Playback prefers the measured fast Worker edge cache and retains Archive CDN
-  // as a source failover. Explicit downloads use the Worker attachment response.
+  // Playback prefers the Cloudflare range Worker and retains direct Archive CDN
+  // URLs as automatic failover. Explicit downloads continue using the Worker route.
   const downloadTargetUrl = getArchiveDownloadProxyUrl(
     downloadUrl,
     activeVideoSource?.fileName || getArchiveItemFileName(selectedVideoLink) || ''
@@ -555,25 +554,25 @@ function MoviePlayerModal({
                       <button className="watch-resume-restart" type="button" onClick={startFromBeginning}>START FROM BEGINNING</button>
                     </div>
                   </div>
-                : <MP4BoxPlayer key={activeVideoSource.url} source={activeVideoSource.url} videoRef={videoRef} poster={selectedPoster}
-                    resumeAt={playback.resumeAt}
-                    onLoadedMetadata={event => {
-                      if (playback.resumeAt > 0) {
-                        event.currentTarget.currentTime = getFailoverResumeTime(playback.resumeAt, event.currentTarget.duration);
-                        setPlayback(current => ({ ...current, resumeAt: 0 }));
-                      }
-                    }}
-                    onTimeUpdate={event => persistWatchProgress(event.currentTarget)}
-                    onPause={event => persistWatchProgress(event.currentTarget, true)}
-                    onSeeked={event => persistWatchProgress(event.currentTarget, true)}
-                    onEnded={() => clearWatchProgress(watchProgressId)}
-                    onLoadedData={() => { clearRecoveryTimers(); onPlaybackReady?.(); }}
-                    onCanPlay={clearRecoveryTimers}
-                    onPlaying={clearRecoveryTimers}
-                    onWaiting={event => scheduleCurrentStallRecovery(event.currentTarget)}
-                    onStalled={event => scheduleCurrentStallRecovery(event.currentTarget)}
-                    onError={() => advanceStreamSource(activeVideoSource.url)} />
-          : <div className="player-unavailable"><strong>This item does not have a supported MP4 stream.</strong><a href={selectedVideoLink} target="_blank" rel="noreferrer">Open on Internet Archive</a></div>}
+                : <video key={'html5:' + activeVideoSource.url} ref={videoRef} src={activeVideoSource.url}
+                       controls autoPlay playsInline preload="metadata" poster={selectedPoster}
+                       onLoadedMetadata={event => {
+                         if (playback.resumeAt > 0) {
+                           event.currentTarget.currentTime = getFailoverResumeTime(playback.resumeAt, event.currentTarget.duration);
+                           setPlayback(current => ({ ...current, resumeAt: 0 }));
+                         }
+                       }}
+                       onTimeUpdate={event => persistWatchProgress(event.currentTarget)}
+                       onPause={event => persistWatchProgress(event.currentTarget, true)}
+                       onSeeked={event => persistWatchProgress(event.currentTarget, true)}
+                       onEnded={() => clearWatchProgress(watchProgressId)}
+                       onLoadedData={() => { clearRecoveryTimers(); onPlaybackReady?.(); }}
+                       onCanPlay={clearRecoveryTimers}
+                       onPlaying={clearRecoveryTimers}
+                       onWaiting={event => scheduleCurrentStallRecovery(event.currentTarget)}
+                       onStalled={event => scheduleCurrentStallRecovery(event.currentTarget)}
+                       onError={() => advanceStreamSource(activeVideoSource.url)} />
+                  : <div className="player-unavailable"><strong>This item does not have a supported MP4 stream.</strong><a href={selectedVideoLink} target="_blank" rel="noreferrer">Open on Internet Archive</a></div>}
     </div>
     {seasons.length > 0 && activeSeason && <div className="episode-controls" aria-label="Season and episode selection">
       <label>SEASON
@@ -593,7 +592,7 @@ function MoviePlayerModal({
   </section>;
 }
 
-function AdsterraGlobalScripts({ onMovieIntent }) {
+function AdsterraGlobalScripts() {
   useEffect(() => {
     const socialUrl = import.meta.env.VITE_ADSTERRA_SOCIAL_BAR_SCRIPT_URL;
     if (!socialUrl) return undefined;
