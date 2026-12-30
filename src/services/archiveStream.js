@@ -7,6 +7,11 @@ export function getFmp4RangeChunkBytes(offset, isSeekStart = false) {
 }
 
 const ARCHIVE_HOST = host => host === 'archive.org' || host.endsWith('.archive.org');
+const R2_HOST = host => host.endsWith('.r2.dev') && host.length > '.r2.dev'.length;
+export function isR2VideoUrl(source) {
+  try { const url = new URL(source); return url.protocol === 'https:' && R2_HOST(url.hostname.toLowerCase()) && !url.username && !url.password; }
+  catch { return false; }
+}
 const FMP4_EXTENSION = /\.(?:mp4|m4v|mpeg4)$/i;
 
 /**
@@ -64,8 +69,8 @@ export function getArchiveStreamProxyUrl(source) {
 export function getArchiveDownloadProxyUrl(source, fileName = '') {
   try {
     const target = new URL(source);
-    if (target.protocol !== 'https:' || !ARCHIVE_HOST(target.hostname.toLowerCase())) return null;
-    if (!FMP4_EXTENSION.test(target.pathname)) return null;
+    if (target.protocol !== 'https:' || !(ARCHIVE_HOST(target.hostname.toLowerCase()) || R2_HOST(target.hostname.toLowerCase()))) return null;
+    if (!/\.(?:mp4|m4v|mpeg4|mkv|webm)$/i.test(target.pathname)) return null;
     const proxy = new URL('/stream', ARCHIVE_STREAM_PROXY);
     proxy.searchParams.set('url', target.toString());
     proxy.searchParams.set('download', '1');
@@ -90,6 +95,7 @@ export function addArchiveStreamProxyFallbacks(sources = []) {
   for (const source of Array.isArray(sources) ? sources : []) {
     const proxyUrl = getArchiveStreamProxyUrl(source.url);
     if (proxyUrl) add({ ...source, server: 'CLOUDFLARE-WORKER', url: proxyUrl });
+    else if (isR2VideoUrl(source.url)) add({ ...source, server: 'R2-DIRECT' });
   }
   return result;
 }
