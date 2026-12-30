@@ -433,6 +433,18 @@ function safeDownloadName(requestedTitle, finalUrl, contentType) {
 
 const MAX_REDIRECTS = 5;
 
+function isAllowedR2DownloadUrl(value) {
+  try {
+    const url = value instanceof URL ? value : new URL(value);
+    const host = url.hostname.toLowerCase();
+    return url.protocol === 'https:' && host.endsWith('.r2.dev') && host.length > '.r2.dev'.length &&
+      !url.username && !url.password && (!url.port || url.port === '443') &&
+      /\.(?:mkv|mp4|m4v|mpeg4|webm)$/i.test(url.pathname);
+  } catch { return false; }
+}
+
+function isAllowedUpstreamUrl(value) { return isAllowedArchiveUrl(value) || isAllowedR2DownloadUrl(value); }
+
 function isAllowedArchiveUrl(value) {
   try {
     const url = value instanceof URL ? value : new URL(value);
@@ -480,7 +492,7 @@ export async function fetchArchiveResource(target, init = {}, options = {}) {
   const headerTimeoutMs = Math.max(1, Number(options.headerTimeoutMs) || ARCHIVE_RESPONSE_HEADER_TIMEOUT_MS);
 
   for (let redirect = 0; redirect <= MAX_REDIRECTS; redirect += 1) {
-    if (!isAllowedArchiveUrl(current)) throw new Error("Archive URL or redirect is not allowed");
+    if (!isAllowedUpstreamUrl(current)) throw new Error("Upstream URL or redirect is not allowed");
     let response = null;
     let lastError = null;
 
@@ -521,7 +533,7 @@ export async function fetchArchiveResource(target, init = {}, options = {}) {
     if (!location) return { response, finalUrl: current.toString() };
     const next = new URL(location, current);
     try { await response.body?.cancel(); } catch {}
-    if (!isAllowedArchiveUrl(next)) throw new Error("Blocked an upstream redirect outside archive.org");
+    if (!isAllowedUpstreamUrl(next)) throw new Error("Blocked an upstream redirect outside allowed media hosts");
     current = next;
   }
   throw new Error("Too many upstream redirects");
@@ -581,8 +593,9 @@ async function handleStreamProxy(request, _ctx) {
   try { target = new URL(raw); } catch {
     return Response.json({ error: "Invalid URL" }, { status: 400, headers: jsonHeaders });
   }
-  if (!isAllowedArchiveUrl(target)) {
-    return Response.json({ error: "Only HTTPS Internet Archive hosts are allowed" }, {
+  const downloadRequest = url.searchParams.get('download') === '1';
+  if (!(isAllowedArchiveUrl(target) || (downloadRequest && isAllowedR2DownloadUrl(target)))) {
+    return Response.json({ error: "Only HTTPS Internet Archive media, or R2 downloads, are allowed" }, {
       status: 403, headers: jsonHeaders
     });
   }
