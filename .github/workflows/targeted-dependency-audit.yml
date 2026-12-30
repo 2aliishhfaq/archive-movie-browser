@@ -3,6 +3,8 @@ on:
   push:
     branches:
       - fix/dependency-security-audit
+  pull_request:
+    branches: [feat/admin-maintenance-mode]
   workflow_dispatch:
 permissions:
   contents: read
