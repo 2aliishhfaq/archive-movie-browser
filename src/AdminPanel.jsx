@@ -268,17 +268,17 @@ function AdminPanel() {
           <p className="admin-security">Changes apply globally without a redeploy. Public API catalogue reads are also blocked while maintenance is ON. This control requires the existing Upstash Redis connection.</p>
         </section>
         <section className="dashboard-section" id="movie-editor">
-          <div className="dashboard-section-heading"><p className="eyebrow">YOUR MOVIE LIBRARY</p><h2>{editingId ? 'Edit movie' : 'Add your own movie'}</h2><p>Add one Archive.org URL for a single film, or a JSON array for a series with multiple episodes.</p></div>
+          <div className="dashboard-section-heading"><p className="eyebrow">YOUR MOVIE LIBRARY</p><h2>{editingId ? 'Edit movie' : 'Add your own movie'}</h2><p>Add one Archive.org or Cloudflare R2 (.r2.dev) video URL, or a JSON array for a series with multiple episodes.</p></div>
           <form className="admin-form" onSubmit={publishMovie}>
             <label>MOVIE TITLE<input value={manualMovie.movie_name} onChange={e => setManualMovie({...manualMovie, movie_name:e.target.value})} placeholder="Movie title" maxLength={240} required /></label>
             <div className="admin-fields">
               <label>CATEGORY<input list="reelbox-category-options" value={manualMovie.category} onChange={e => setManualMovie({...manualMovie, category:e.target.value})} placeholder="e.g. Action, Romantic, Animation, Kids Cartoon" maxLength={100} /></label>
               <label>POSTER IMAGE URL<input value={manualMovie.poster} onChange={e => setManualMovie({...manualMovie, poster:e.target.value})} placeholder="https://..." type="url" /></label>
             </div>
-            <label>VIDEO LINKS — SINGLE URL OR JSON ARRAY
+            <label>VIDEO LINKS — ARCHIVE.ORG / R2 URL OR JSON ARRAY
               <textarea className="admin-video-links" value={manualMovie.movie_link} onChange={e => setManualMovie({...manualMovie, movie_link:e.target.value})} placeholder={'Single video:\nhttps://archive.org/download/item/video.mp4\n\nOr multiple episodes:\n[\n  { "title": "Episode 1", "url": "https://archive.org/download/item/episode-1.mp4" },\n  { "title": "Episode 2", "url": "https://archive.org/download/item/episode-2.mp4" }\n]'} rows={8} required />
             </label>
-            <p className="admin-security">Add one HTTPS Archive.org URL for a normal movie, or paste a JSON array for multiple episodes. Use title and url for each entry. The first link remains the legacy/default video; multiple links appear as episode tabs under the same poster.</p>
+            <p className="admin-security">Add one HTTPS Archive.org or Cloudflare R2 (.r2.dev) URL, or paste a JSON array for multiple episodes. Archive.org playback/download stays on the Worker; R2 playback is direct and R2 downloads use the Worker. Use title and url for each entry. The first link remains the legacy/default video; multiple links appear as episode tabs under the same poster.</p>
             <button className="admin-submit" type="submit" disabled={manualBusy}>{manualBusy ? 'SAVING…' : editingId ? 'SAVE MOVIE CHANGES ↗' : 'PUBLISH TO USER CATALOG ↗'}</button>
             {editingId && <button className="admin-clear" type="button" onClick={() => { setEditingId(null); setManualMovie({ movie_name: '', category: '', poster: '', movie_link: '' }); }}>CANCEL EDIT</button>}
           </form>
