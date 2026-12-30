@@ -78,7 +78,10 @@ export function getArchiveDownloadProxyUrl(source, fileName = '') {
 }
 
 
-/** Route every MP4 playback candidate through the Cloudflare Worker. */
+/**
+ * Native HTML5 playback should try the original MP4 URL first. Keep the
+ * Cloudflare Worker as a second route for origins/CDNs that need proxying.
+ */
 export function addArchiveStreamProxyFallbacks(sources = []) {
   const result = [];
   const seen = new Set();
@@ -88,6 +91,7 @@ export function addArchiveStreamProxyFallbacks(sources = []) {
     result.push(source);
   };
   for (const source of Array.isArray(sources) ? sources : []) {
+    add(source);
     const proxyUrl = getArchiveStreamProxyUrl(source.url);
     if (proxyUrl) add({ ...source, server: 'CLOUDFLARE-WORKER', url: proxyUrl });
   }
