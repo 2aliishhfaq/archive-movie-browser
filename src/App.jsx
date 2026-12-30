@@ -561,7 +561,42 @@ function MoviePlayerModal({
                   </div>
                 : mp4BoxFallbackSource === activeVideoSource.url
                   ? <MP4BoxPlayer key={'mp4box:' + activeVideoSource.url} source={activeVideoSource.url} videoRef={videoRef} poster={selectedPoster}
-          : <div className="player-unavailable"><strong>This item does not have a supported MP4 stream.</strong><a href={selectedVideoLink} target="_blank" rel="noreferrer">Open on Internet Archive</a></div>}
+                      resumeAt={playback.resumeAt}
+                      onLoadedMetadata={event => {
+                        if (playback.resumeAt > 0) {
+                          event.currentTarget.currentTime = getFailoverResumeTime(playback.resumeAt, event.currentTarget.duration);
+                          setPlayback(current => ({ ...current, resumeAt: 0 }));
+                        }
+                      }}
+                      onTimeUpdate={event => persistWatchProgress(event.currentTarget)}
+                      onPause={event => persistWatchProgress(event.currentTarget, true)}
+                      onSeeked={event => persistWatchProgress(event.currentTarget, true)}
+                      onEnded={() => clearWatchProgress(watchProgressId)}
+                      onLoadedData={() => { clearRecoveryTimers(); onPlaybackReady?.(); }}
+                      onCanPlay={clearRecoveryTimers}
+                      onPlaying={clearRecoveryTimers}
+                      onWaiting={event => scheduleCurrentStallRecovery(event.currentTarget)}
+                      onStalled={event => scheduleCurrentStallRecovery(event.currentTarget)}
+                      onError={() => advanceStreamSource(activeVideoSource.url)} />
+                  : <video key={'html5:' + activeVideoSource.url} ref={videoRef} src={activeVideoSource.url}
+                      controls autoPlay playsInline preload="metadata" poster={selectedPoster}
+                      onLoadedMetadata={event => {
+                        if (playback.resumeAt > 0) {
+                          event.currentTarget.currentTime = getFailoverResumeTime(playback.resumeAt, event.currentTarget.duration);
+                          setPlayback(current => ({ ...current, resumeAt: 0 }));
+                        }
+                      }}
+                      onTimeUpdate={event => persistWatchProgress(event.currentTarget)}
+                      onPause={event => persistWatchProgress(event.currentTarget, true)}
+                      onSeeked={event => persistWatchProgress(event.currentTarget, true)}
+                      onEnded={() => clearWatchProgress(watchProgressId)}
+                      onLoadedData={() => { clearRecoveryTimers(); onPlaybackReady?.(); }}
+                      onCanPlay={clearRecoveryTimers}
+                      onPlaying={clearRecoveryTimers}
+                      onWaiting={event => scheduleCurrentStallRecovery(event.currentTarget)}
+                      onStalled={event => scheduleCurrentStallRecovery(event.currentTarget)}
+                      onError={() => setMp4BoxFallbackSource(activeVideoSource.url)} />
+                  : <div className="player-unavailable"><strong>This item does not have a supported MP4 stream.</strong><a href={selectedVideoLink} target="_blank" rel="noreferrer">Open on Internet Archive</a></div>}
     </div>
     {seasons.length > 0 && activeSeason && <div className="episode-controls" aria-label="Season and episode selection">
       <label>SEASON
