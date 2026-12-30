@@ -1,5 +1,5 @@
 import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ARCHIVE_STREAM_PROXY, addArchiveStreamProxyFallbacks, getArchiveDownloadProxyUrl, prefersEdgeStreamProxy } from './services/archiveStream.js';
+import { ARCHIVE_STREAM_PROXY, addArchiveStreamProxyFallbacks, prefersEdgeStreamProxy } from './services/archiveStream.js';
 import { isAdminPath } from './services/appRoutes.js';
 import { normalizeSelectedMovie } from './services/movieSelection.js';
 import { normalizeMovieLinks } from './services/movieLinks.js';
