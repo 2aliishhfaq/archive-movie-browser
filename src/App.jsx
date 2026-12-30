@@ -616,7 +616,7 @@ function MoviePlayerModal({
   </section>;
 }
 
-function AdsterraGlobalScripts({ onMovieIntent }) {
+function AdsterraGlobalScripts() {
   useEffect(() => {
     const socialUrl = import.meta.env.VITE_ADSTERRA_SOCIAL_BAR_SCRIPT_URL;
     if (!socialUrl) return undefined;
