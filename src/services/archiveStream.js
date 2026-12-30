@@ -79,8 +79,9 @@ export function getArchiveDownloadProxyUrl(source, fileName = '') {
 
 
 /**
- * Native HTML5 playback should try the original MP4 URL first. Keep the
- * Cloudflare Worker as a second route for origins/CDNs that need proxying.
+ * Prefer the Cloudflare range-stream Worker. Keep the original Archive.org
+ * URL immediately after it so HTML5 can fail over when the Worker is limited,
+ * rate-limited, unavailable, or out of its plan quota.
  */
 export function addArchiveStreamProxyFallbacks(sources = []) {
   const result = [];
@@ -91,9 +92,9 @@ export function addArchiveStreamProxyFallbacks(sources = []) {
     result.push(source);
   };
   for (const source of Array.isArray(sources) ? sources : []) {
-    add(source);
     const proxyUrl = getArchiveStreamProxyUrl(source.url);
     if (proxyUrl) add({ ...source, server: 'CLOUDFLARE-WORKER', url: proxyUrl });
+    add(source);
   }
   return result;
 }
