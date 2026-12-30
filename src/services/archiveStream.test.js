@@ -1,12 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { ARCHIVE_STREAM_PROXY, FMP4_INITIAL_RANGE_CHUNK_BYTES, FMP4_RANGE_CHUNK_BYTES, getArchiveStreamUrl, getArchiveDownloadProxyUrl, isFmp4FileName } from './archiveStream.js';
+import { ARCHIVE_STREAM_PROXY, FMP4_INITIAL_RANGE_CHUNK_BYTES, FMP4_RANGE_CHUNK_BYTES, getFmp4RangeChunkBytes, getArchiveStreamUrl, getArchiveDownloadProxyUrl, isFmp4FileName } from './archiveStream.js';
 
 test('stages small startup ranges and retains high-throughput steady-state chunks', () => {
   assert.equal(FMP4_INITIAL_RANGE_CHUNK_BYTES, 1024 * 1024);
   assert.equal(FMP4_RANGE_CHUNK_BYTES, 8 * 1024 * 1024);
   assert.ok(FMP4_INITIAL_RANGE_CHUNK_BYTES < FMP4_RANGE_CHUNK_BYTES);
+  assert.equal(getFmp4RangeChunkBytes(0), FMP4_INITIAL_RANGE_CHUNK_BYTES);
+  assert.equal(getFmp4RangeChunkBytes(41075664, true), FMP4_INITIAL_RANGE_CHUNK_BYTES);
+  assert.equal(getFmp4RangeChunkBytes(1048576), FMP4_RANGE_CHUNK_BYTES);
 });
 
 test('routes Archive.org MP4 playback through the Dec 5 range-cached Worker', () => {
