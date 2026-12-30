@@ -107,9 +107,9 @@ test('keeps downloads on Worker and removes HLS/iframe playback branches', async
   assert.match(app, /const downloadTargetUrl = getArchiveDownloadProxyUrl\(/);
   assert.match(app, /const downloadUrl = getArchiveDirectDownloadUrl\(/);
   assert.match(app, /addArchiveStreamProxyFallbacks/);
-  assert.match(app, /mp4BoxFallbackSource === activeVideoSource\\.url/);
-  assert.match(app, /<video key=\\{'html5:'/);
-  assert.match(app, /onError=\\{\\(\\) => setMp4BoxFallbackSource\\(activeVideoSource\\.url\\)\\}/);
+  assert.ok(app.includes('mp4BoxFallbackSource === activeVideoSource.url'));
+  assert.ok(app.includes("<video key={'html5:'"));
+  assert.ok(app.includes('onError={() => setMp4BoxFallbackSource(activeVideoSource.url)}'));
   assert.doesNotMatch(app, /downloadTargetUrl[^\\n]*target="_blank"/);
   assert.doesNotMatch(app, /HlsVideoPlayer|hls\\.js|<iframe[^>]+fallback player/i);
 });
