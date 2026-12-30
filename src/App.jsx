@@ -1031,11 +1031,18 @@ function MovieBrowser() {
             setPlayback(current => {
               const retained = current.sources.slice(0, current.index + 1);
               const currentFileName = current.sources?.[current.index]?.fileName;
-              const lowFirst = preferLow && lowBandwidthAlternatives.length > 0 &&
-                !playbackReadyRef.current && currentFileName === fileName;
+              const beforeFirstFrame = !playbackReadyRef.current && currentFileName === fileName;
+              const lowFirst = preferLow && lowBandwidthAlternatives.length > 0 && beforeFirstFrame;
+              // Metadata reveals Archive's actual ia*.us.archive.org storage nodes.
+              // Before the first frame, move those Worker/direct datanode routes ahead
+              // of archive.org/download, which can return 403 for the same media file.
+              // Once playback has rendered, retain the active source first to avoid
+              // interrupting a healthy stream; recovery can still advance through nodes.
               const ordered = lowFirst
-                ? [...lowBandwidthAlternatives, ...retained, ...alternatives]
-                : [...retained, ...alternatives, ...lowBandwidthAlternatives];
+                ? [...lowBandwidthAlternatives, ...alternatives, ...retained]
+                : beforeFirstFrame
+                  ? [...alternatives, ...retained, ...lowBandwidthAlternatives]
+                  : [...retained, ...alternatives, ...lowBandwidthAlternatives];
               const unique = [];
               const seen = new Set();
               for (const option of ordered) {
@@ -1048,7 +1055,7 @@ function MovieBrowser() {
                 ...current,
                 status: 'ready',
                 sources: unique.slice(0, 10),
-                index: lowFirst ? 0 : (retained.length ? current.index : 0),
+                index: lowFirst || beforeFirstFrame ? 0 : (retained.length ? current.index : 0),
               };
             });
           });
