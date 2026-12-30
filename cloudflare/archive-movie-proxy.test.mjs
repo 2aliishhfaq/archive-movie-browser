@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import worker from './archive-movie-proxy.js';
 
 const TOTAL = 16 * 1024 * 1024 + 100;
@@ -115,6 +116,9 @@ test('streams a bounded seek immediately instead of prefetching an aligned 8 MiB
     assert.equal(response.headers.get('Content-Length'), '100');
     assert.equal(response.headers.get('Content-Type'), 'video/mp4');
     assert.equal(response.headers.get('Accept-Ranges'), 'bytes');
+    assert.match(response.headers.get('Access-Control-Expose-Headers') || '', /Content-Range/);
+    assert.match(response.headers.get('Access-Control-Expose-Headers') || '', /Content-Length/);
+    assert.match(response.headers.get('Access-Control-Expose-Headers') || '', /Accept-Ranges/);
     assert.equal(response.headers.get('X-Stream-Proxy'), 'archive-range');
     assert.equal(env.bodyFinished, false, 'response headers must be returned before the media body finishes');
     assert.equal(env.upstreamCalls.length, 1);
@@ -154,6 +158,17 @@ test('preserves exact Range and identity encoding across Archive storage redirec
     assert.equal(env.upstreamCalls.length, 2);
     assert.deepEqual(env.upstreamCalls.map(call => call.range), ['bytes=20-39', 'bytes=20-39']);
     assert.equal(env.upstreamCalls[1].acceptEncoding, 'identity');
+  } finally { env.restore(); }
+});
+
+test('retries a transient Archive 429 with short backoff and preserves Range', async () => {
+  const env = setup({ failFirstStatus: 429 });
+  try {
+    const response = await env.request('bytes=200-249');
+    assert.equal(response.status, 206);
+    assert.equal(response.headers.get('Content-Range'), 'bytes 200-249/' + TOTAL);
+    assert.equal(env.upstreamCalls.length, 2);
+    assert.deepEqual(env.upstreamCalls.map(call => call.range), ['bytes=200-249', 'bytes=200-249']);
   } finally { env.restore(); }
 });
 
@@ -285,4 +300,11 @@ test('explicit download requests force an attachment filename and remain range-c
     assert.equal(env.upstreamCalls[0].range, 'bytes=100-149');
     assert.deepEqual(new Uint8Array(await response.arrayBuffer()), makeBytes(100, 50));
   } finally { env.restore(); }
+});
+
+
+test('Worker cache is disabled so Cloudflare preserves incoming Range headers for streaming', async () => {
+  const config = JSON.parse(await readFile(new URL('./wrangler.jsonc', import.meta.url), 'utf8'));
+  assert.equal(config.cache.enabled, false);
+  assert.equal(config.ratelimits.find(binding => binding.name === 'STREAM_LIMITER').simple.limit, 300);
 });
