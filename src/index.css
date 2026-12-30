@@ -985,12 +985,17 @@
 .watch-resume-restart{background:transparent;color:#e9e6dd;border-color:#55564c}
 .watch-resume-restart:hover{border-color:#d9e75d;color:#d9e75d}
 
-/* Adsterra native placement: clearly labelled, responsive, and outside the video player. */
-.adsterra-native-wrap{display:grid;gap:7px;width:100%;max-width:100%;min-width:0;min-height:118px;margin:20px 0 26px;padding:12px;border:1px solid #30302e;background:#151514}
-.adsterra-ad-label{color:#888;font:9px 'DM Mono',monospace;letter-spacing:.16em}
-.adsterra-native-wrap #container-58e04f4bf1f5bb00db9df46d9d7008b3{display:block;width:100%;max-width:100%;min-width:0;min-height:90px}
-.adsterra-native-wrap iframe{display:block;max-width:100%;border:0}
-@media(max-width:650px){.adsterra-native-wrap{min-height:108px;margin:15px 0 20px;padding:9px}}
+/* Ad banners reserve space and remain outside the media player surface. */
+.ad-banner{display:grid;gap:7px;width:100%;max-width:100%;min-width:0;min-height:118px;aspect-ratio: auto;margin:20px 0 26px;padding:12px;border:1px solid #30302e;background:#151514;overflow:hidden}
+.ad-banner-label{color:#888;font:9px 'DM Mono',monospace;letter-spacing:.16em}
+.ad-banner-slot{display:block;width:100%;max-width:100%;min-width:0;min-height:90px;overflow:hidden}
+.ad-banner-slot iframe{display:block;max-width:100%;border:0}
+.ad-banner-slot ins,.ad-banner-slot div{max-width:100%}
+html.reelbox-video-fullscreen [data-reelbox-adsterra="social-bar"],
+html.reelbox-video-fullscreen script[data-reelbox-adsterra="social-bar"]{display:none!important}
+html.reelbox-video-fullscreen body iframe[src*="bancadeltempoidea.org"],
+html.reelbox-video-fullscreen body iframe[src*="aarems.org"]{display:none!important}
+@media(max-width:650px){.ad-banner{min-height:108px;margin:15px 0 20px;padding:9px}}
 
 
 /* Explicit user-gesture recovery when browsers block delayed audible autoplay. */
