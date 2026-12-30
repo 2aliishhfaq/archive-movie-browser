@@ -431,8 +431,8 @@ function MoviePlayerModal({
     selectedVideoLink,
     activeVideoSource?.fileName || getArchiveItemFileName(selectedVideoLink) || ''
   );
-  // Playback prefers the measured fast Worker edge cache and retains Archive CDN
-  // as a source failover. Explicit downloads use the Worker attachment response.
+  // Playback prefers the Cloudflare range Worker and retains direct Archive CDN
+  // URLs as automatic failover. Explicit downloads continue using the Worker route.
   const downloadTargetUrl = getArchiveDownloadProxyUrl(
     downloadUrl,
     activeVideoSource?.fileName || getArchiveItemFileName(selectedVideoLink) || ''
