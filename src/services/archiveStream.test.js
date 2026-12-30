@@ -86,16 +86,18 @@ test('builds a streaming attachment URL for one-click downloads', () => {
 });
 
 
-test('routes MP4 playback through Cloudflare Worker without direct CDN bypass', async () => {
+test('keeps direct MP4 playback first and provides Cloudflare Worker as fallback', async () => {
   const { addArchiveStreamProxyFallbacks } = await import('./archiveStream.js');
   const direct = { server: 'D1', fileName: 'film.ia.mp4', url: 'https://ia801.us.archive.org/12/items/id/film.ia.mp4' };
   const ordered = addArchiveStreamProxyFallbacks([direct]);
-  assert.equal(new URL(ordered[0].url).hostname, 'archive-movie-proxy.2aliishhfaq.workers.dev');
-  assert.equal(ordered[0].server, 'CLOUDFLARE-WORKER');
-  assert.equal(ordered.length, 1);
-  assert.notEqual(ordered[0].url, direct.url);
+  assert.equal(ordered[0].url, direct.url);
+  assert.equal(ordered[0].server, 'D1');
+  assert.equal(new URL(ordered[1].url).hostname, 'archive-movie-proxy.2aliishhfaq.workers.dev');
+  assert.equal(ordered[1].server, 'CLOUDFLARE-WORKER');
+  assert.equal(ordered.length, 2);
+  assert.notEqual(ordered[1].url, direct.url);
   const nonArchive = { server: 'OTHER', url: 'https://example.com/video.mp4' };
-  assert.deepEqual(addArchiveStreamProxyFallbacks([nonArchive]), []);
+  assert.deepEqual(addArchiveStreamProxyFallbacks([nonArchive]), [nonArchive]);
 });
 
 
@@ -105,9 +107,9 @@ test('keeps downloads on Worker and removes HLS/iframe playback branches', async
   assert.match(app, /const downloadTargetUrl = getArchiveDownloadProxyUrl\(/);
   assert.match(app, /const downloadUrl = getArchiveDirectDownloadUrl\(/);
   assert.match(app, /addArchiveStreamProxyFallbacks/);
-  assert.match(app, /nativeFallbackSource === activeVideoSource\\.url/);
-  assert.match(app, /<video key=\\{'native:'/);
-  assert.match(app, /onError=\\{\\(\\) => setNativeFallbackSource\\(activeVideoSource\\.url\\)\\}/);
+  assert.match(app, /mp4BoxFallbackSource === activeVideoSource\\.url/);
+  assert.match(app, /<video key=\\{'html5:'/);
+  assert.match(app, /onError=\\{\\(\\) => setMp4BoxFallbackSource\\(activeVideoSource\\.url\\)\\}/);
   assert.doesNotMatch(app, /downloadTargetUrl[^\\n]*target="_blank"/);
   assert.doesNotMatch(app, /HlsVideoPlayer|hls\\.js|<iframe[^>]+fallback player/i);
 });
