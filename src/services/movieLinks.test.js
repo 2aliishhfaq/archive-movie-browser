@@ -25,6 +25,14 @@ test('deduplicates repeated episode URLs without reordering the first occurrence
   assert.deepEqual(normalizeMovieLinks([first, { title: 'Duplicate', url: first }, second]), [{ title: 'Episode 1', url: first }, { title: 'Episode 2', url: second }]);
 });
 
+test('accepts secure R2 object links for movies and episode lists', () => {
+  const r2 = 'https://bucket.r2.dev/path/movie.mkv';
+  assert.deepEqual(parseMovieLinksInput(r2), [{ title: 'Episode 1', url: r2 }]);
+  assert.deepEqual(normalizeMovieLinks([{ title: 'R2 version', url: r2 }]), [{ title: 'R2 version', url: r2 }]);
+  assert.throws(() => normalizeMovieLinks(['https://r2.dev/path/movie.mkv']), /valid HTTPS Archive.org or Cloudflare R2 URL/);
+  assert.throws(() => normalizeMovieLinks(['https://bucket.r2.dev.evil.test/movie.mkv']), /valid HTTPS Archive.org or Cloudflare R2 URL/);
+});
+
 test('rejects malformed JSON, empty lists, invalid hosts and insecure URLs', () => {
   assert.throws(() => parseMovieLinksInput('[broken'), /JSON is invalid/);
   assert.throws(() => parseMovieLinksInput('[]'), /at least one/);
