@@ -416,7 +416,7 @@ function MoviePlayerModal({
       : 'No MediaError object (startup/stall recovery timeout)';
     const diagnosticBase = `${browserFailure}; route=${failedSource?.server || 'UNKNOWN'}; URL=${sourceUrl}; readyState=${video?.readyState ?? 'n/a'}; networkState=${video?.networkState ?? 'n/a'}`;
     setMediaErrorDetails(diagnosticBase + '; HTTP diagnostic pending…');
-    if (/\\/stream\\//.test(sourceUrl)) {
+    if (sourceUrl.includes('/stream/')) {
       (async () => {
         const controller = new AbortController();
         const timeoutId = window.setTimeout(() => controller.abort(), 9000);
