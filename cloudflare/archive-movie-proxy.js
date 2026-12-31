@@ -4,7 +4,7 @@ const cors = {
   "Access-Control-Allow-Headers": "Content-Type,Range,If-Range,If-None-Match,If-Modified-Since",
   "Access-Control-Expose-Headers": "Content-Length,Content-Range,Accept-Ranges,ETag,Last-Modified,Content-Disposition,X-Cache,X-Data-Source,X-Origin-Cache,X-Stream-Proxy,X-Range-Cache,X-Range-Chunk-Bytes,X-Range-First-Chunk-Bytes"
 };
-const allowed = host => host === "archive.org" || host.endsWith(".archive.org") || /^ia[a-z0-9-]*\\.us$/i.test(host);
+const allowed = host => host === "archive.org" || host.endsWith(".archive.org") || /^ia[a-z0-9-]*\.us$/i.test(host);
 const jsonHeaders = { ...cors, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
 
 
