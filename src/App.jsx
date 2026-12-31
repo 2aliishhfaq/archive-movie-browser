@@ -601,7 +601,7 @@ function MoviePlayerModal({
                        onPlaying={() => { clearRecoveryTimers(); setPlayerStatus('ready'); setMediaErrorDetails(''); }}
                        onWaiting={event => { setPlayerStatus('buffering'); scheduleCurrentStallRecovery(event.currentTarget); }}
                        onStalled={event => { setPlayerStatus('buffering'); scheduleCurrentStallRecovery(event.currentTarget); }}
-                       onError={event => advanceStreamSource(activeVideoSource.url)} />
+                       onError={() => advanceStreamSource(activeVideoSource.url)} />
                   {playerStatus !== 'ready' && <div className="player-stream-overlay" role={playerStatus === 'error' ? 'alert' : 'status'} aria-live="polite" style={{ position: 'absolute', inset: 0, zIndex: 2, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '12px', padding: '24px', textAlign: 'center', color: '#fff', background: 'rgba(0,0,0,0.78)', pointerEvents: playerStatus === 'error' ? 'auto' : 'none' }}>
                     {playerStatus !== 'error' && <span className="player-spinner" aria-hidden="true" />}
                     <strong>{playerStatus === 'buffering' ? 'Buffering video…' : playerStatus === 'error' ? 'Playback failed' : 'Connecting to video source…'}</strong>
