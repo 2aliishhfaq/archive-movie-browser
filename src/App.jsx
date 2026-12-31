@@ -1139,9 +1139,31 @@ function MovieBrowser() {
   useEffect(() => {
     if (!selected) return undefined;
     const previousOverflow = document.body.style.overflow;
+    const suppressedAds = new Map();
     document.body.style.overflow = 'hidden';
     document.documentElement.classList.add('reelbox-player-open');
+    const suppressFloatingAds = () => {
+      document.body.querySelectorAll('*').forEach(element => {
+        if (element.closest('#root') || element.closest('.modal-backdrop') || element.tagName === 'SCRIPT') return;
+        if (suppressedAds.has(element)) return;
+        const position = window.getComputedStyle(element).position;
+        if (position !== 'fixed' && position !== 'sticky') return;
+        suppressedAds.set(element, {
+          display: element.style.getPropertyValue('display'),
+          priority: element.style.getPropertyPriority('display'),
+        });
+        element.style.setProperty('display', 'none', 'important');
+      });
+    };
+    suppressFloatingAds();
+    const adObserver = new MutationObserver(suppressFloatingAds);
+    adObserver.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'class'] });
     return () => {
+      adObserver.disconnect();
+      suppressedAds.forEach((previous, element) => {
+        if (previous.display) element.style.setProperty('display', previous.display, previous.priority);
+        else element.style.removeProperty('display');
+      });
       document.body.style.overflow = previousOverflow;
       document.documentElement.classList.remove('reelbox-player-open');
     };
