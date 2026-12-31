@@ -14,7 +14,7 @@ function makeBytes(start, length) {
   return bytes;
 }
 
-function setup({ ignoreRange = false, redirect = false, failFirstStatus = 0, delayedBody = false, totalBytes = TOTAL, rateLimitSuccess = true } = {}) {
+function setup({ ignoreRange = false, redirect = false, failFirstStatus = 0, delayedBody = false, totalBytes = TOTAL, rateLimitSuccess = true, upstreamContentType = 'video/mp4' } = {}) {
   const upstreamCalls = [];
   const originalFetch = globalThis.fetch;
   let bodyFinished = false;
@@ -32,7 +32,7 @@ function setup({ ignoreRange = false, redirect = false, failFirstStatus = 0, del
     }
     if (init.method === 'HEAD') {
       return new Response(null, { status: 200, headers: {
-        'Content-Length': String(totalBytes), 'Accept-Ranges': 'bytes', 'Content-Type': 'video/mp4'
+        'Content-Length': String(totalBytes), 'Accept-Ranges': 'bytes', 'Content-Type': upstreamContentType
       } });
     }
     if (ignoreRange) {
@@ -188,11 +188,35 @@ test('passes through a full 200 when Archive ignores Range rather than fabricati
   const env = setup({ ignoreRange: true });
   try {
     const response = await env.request('bytes=10-19');
-    assert.equal(response.status, 200);
-    assert.equal(response.headers.get('Content-Range'), null);
-    assert.equal(response.headers.get('Content-Length'), String(TOTAL));
-    assert.deepEqual(new Uint8Array(await response.arrayBuffer()), makeBytes(0, 128));
+    assert.equal(response.status, 502);
+    assert.equal(response.headers.get('X-Stream-Error'), 'range-not-honored');
+    assert.match(await response.text(), /did not honor the requested byte range/);
   } finally { env.restore(); }
+});
+
+
+test('normalizes Archive octet-stream headers to video/mp4 for MP4 URLs', async () => {
+  const env = setup({ upstreamContentType: 'application/octet-stream' });
+  try {
+    const response = await env.request('bytes=40-59');
+    assert.equal(response.status, 206);
+    assert.equal(response.headers.get('Content-Type'), 'video/mp4');
+    assert.equal(response.headers.get('Content-Range'), 'bytes 40-59/' + TOTAL);
+    assert.deepEqual(new Uint8Array(await response.arrayBuffer()), makeBytes(40, 20));
+  } finally { env.restore(); }
+});
+
+test('rejects a mismatched upstream Content-Range instead of passing corrupt byte offsets', async () => {
+  const env = setup();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(makeBytes(5, 10), { status: 206, headers: {
+    'Content-Type': 'video/mp4', 'Content-Length': '10', 'Content-Range': 'bytes 5-14/' + TOTAL, 'Accept-Ranges': 'bytes'
+  } });
+  try {
+    const response = await env.request('bytes=10-19');
+    assert.equal(response.status, 502);
+    assert.equal(response.headers.get('X-Stream-Error'), 'invalid-content-range');
+  } finally { globalThis.fetch = originalFetch; env.restore(); }
 });
 
 test('passes unsatisfiable ranges through as 416 with Content-Range and Accept-Ranges', async () => {
