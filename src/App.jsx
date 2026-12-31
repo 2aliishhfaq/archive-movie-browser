@@ -338,7 +338,7 @@ function CategoryShelf({ shelf, shelfIndex, eagerPosterCount, compactPosters, on
     <div className="category-shelf-heading">
       <div className="category-shelf-title">
         <h3>{shelf.category}</h3>
-        <span>{shelf.total} FILMS</span>
+        <span>{shelf.total} {Number(shelf.total) === 1 ? 'FILM' : 'FILMS'}</span>
       </div>
       <div className="category-shelf-actions">
         <button className="shelf-scroll-button" type="button" onClick={() => scroll(-1)} aria-label={'Scroll ' + shelf.category + ' left'}>‹</button>
