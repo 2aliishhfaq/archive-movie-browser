@@ -527,6 +527,50 @@ export async function fetchArchiveResource(target, init = {}, options = {}) {
   throw new Error("Too many upstream redirects");
 }
 
+function archiveMediaMimeType(finalUrl, upstreamContentType = "") {
+  const supplied = String(upstreamContentType || "").split(";")[0].trim().toLowerCase();
+  if (supplied && supplied !== "application/octet-stream" && supplied !== "binary/octet-stream") return supplied;
+  try {
+    const pathname = new URL(finalUrl).pathname.toLowerCase();
+    if (/\\.(?:mp4|m4v|mpeg4)$/.test(pathname)) return "video/mp4";
+    if (/\\.webm$/.test(pathname)) return "video/webm";
+    if /\\.(?:ogv|ogg)$/.test(pathname) return "video/ogg";
+  } catch {}
+  return supplied || "application/octet-stream";
+}
+
+function validateRangeResponse(request, upstream) {
+  const requested = request.headers.get("Range");
+  if (!requested || upstream.status === 416) return null;
+  if (upstream.status !== 206) {
+    try { upstream.body?.cancel(); } catch {}
+    return Response.json({ error: "Archive origin did not honor the requested byte range" }, {
+      status: 502, headers: { ...jsonHeaders, "X-Stream-Error": "range-not-honored" }
+    });
+  }
+  // For a single byte range, never pass a malformed or mismatched Content-Range
+  // to HTML5 media. Multipart ranges are passed through transparently.
+  if (requested.includes(",")) return null;
+  const wanted = /^bytes=(\\d+)-(\\d*)$/.exec(requested.trim());
+  const actual = /^bytes (\\d+)-(\\d+)\\/(\\d+|\\*)$/i.exec(upstream.headers.get("Content-Range") || "");
+  if (!wanted || !actual || Number(actual[1]) !== Number(wanted[1]) ||
+      Number(actual[2]) < Number(actual[1]) ||
+      (wanted[2] !== "" && Number(actual[2]) > Number(wanted[2]))) {
+    try { upstream.body?.cancel(); } catch {}
+    return Response.json({ error: "Archive origin returned an invalid Content-Range" }, {
+      status: 502, headers: { ...jsonHeaders, "X-Stream-Error": "invalid-content-range" }
+    });
+  }
+  const length = upstream.headers.get("Content-Length");
+  if (length !== null && Number(length) !== Number(actual[2]) - Number(actual[1]) + 1) {
+    try { upstream.body?.cancel(); } catch {}
+    return Response.json({ error: "Archive origin returned an inconsistent range length" }, {
+      status: 502, headers: { ...jsonHeaders, "X-Stream-Error": "invalid-range-length" }
+    });
+  }
+  return null;
+}
+
 function streamingHeaders(upstream, request, extra = {}) {
   const headers = new Headers();
   for (const name of [
@@ -601,7 +645,11 @@ async function handleStreamProxy(request, _ctx) {
     });
   }
   const upstream = fetched.response;
-  const responseHeaders = streamingHeaders(upstream, request);
+  const rangeValidationError = validateRangeResponse(request, upstream);
+  if (rangeValidationError) return rangeValidationError;
+  const responseHeaders = streamingHeaders(upstream, request, {
+    "Content-Type": archiveMediaMimeType(fetched.finalUrl, upstream.headers.get("Content-Type"))
+  });
   if (url.searchParams.get("download") === "1" && upstream.ok) {
     responseHeaders.set("Content-Disposition", safeDownloadName(
       url.searchParams.get("filename"), fetched.finalUrl, responseHeaders.get("Content-Type")
