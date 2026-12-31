@@ -353,6 +353,13 @@ function CategoryShelf({ shelf, shelfIndex, eagerPosterCount, compactPosters, on
         role="listitem"
         key={movie.id}
         onClick={() => onMovieClick(movie)}
+        onKeyDown={event => {
+          if (!['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+          const cards = Array.from(event.currentTarget.parentElement?.querySelectorAll('.shelf-movie-card') || []);
+          const index = cards.indexOf(event.currentTarget);
+          const next = cards[index + (event.key === 'ArrowRight' ? 1 : -1)];
+          if (next) { event.preventDefault(); next.focus(); }
+        }}
         aria-label={'Play ' + movie.movie_name}
       >
         <span className="poster-wrap">
@@ -604,6 +611,52 @@ function MoviePlayerModal({
     }, startupDelay);
     return clearRecoveryTimers;
   }, [activeVideoSource?.url, advanceStreamSource, clearRecoveryTimers, showProgressLookup, showResumePrompt]);
+
+  useEffect(() => {
+    const modal = document.querySelector('.player-modal');
+    if (!modal) return undefined;
+    const root = document.documentElement;
+    const previousFocus = document.activeElement;
+    root.classList.add('reelbox-player-open');
+    const focusableSelector = 'button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), video[controls], [tabindex]:not([tabindex="-1"])';
+    const getFocusable = () => Array.from(modal.querySelectorAll(focusableSelector))
+      .filter(element => element.getClientRects().length > 0);
+    const closeButton = modal.querySelector('.player-modal-top .close');
+    closeButton?.focus({ preventScroll: true });
+    const onKeyDown = event => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        closePlayer();
+        return;
+      }
+      if (event.key === 'Tab') {
+        const items = getFocusable();
+        if (!items.length) { event.preventDefault(); modal.focus(); return; }
+        const first = items[0];
+        const last = items[items.length - 1];
+        if (event.shiftKey && (document.activeElement === first || !modal.contains(document.activeElement))) {
+          event.preventDefault(); last.focus();
+        } else if (!event.shiftKey && (document.activeElement === last || !modal.contains(document.activeElement))) {
+          event.preventDefault(); first.focus();
+        }
+      }
+      if (event.target.matches?.('.episode-tab') && ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) {
+        const tabs = Array.from(modal.querySelectorAll('.episode-tab'));
+        const current = tabs.indexOf(event.target);
+        const next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1
+          : (current + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
+        event.preventDefault();
+        tabs[next]?.focus();
+        tabs[next]?.click();
+      }
+    };
+    document.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown, true);
+      root.classList.remove('reelbox-player-open');
+      if (previousFocus?.isConnected) previousFocus.focus({ preventScroll: true });
+    };
+  }, [selected?.id, selected?.movie_link]);
 
   return <section className="player-modal" role="dialog" aria-modal="true" aria-label={selected.movie_name} onClick={event => event.stopPropagation()}>
     <div className="player-modal-top player-modal-top-clean">
@@ -1246,7 +1299,7 @@ function MovieBrowser() {
             />)}
           </div>
         : loading ? <div className="grid">{Array.from({length:12},(_,i)=><div className="skeleton-card" key={i}/>)}</div>
-        : movies.length ? <div className="grid">{movies.map((movie,index)=><button className="movie-card" key={movie.id} onClick={()=>selectMovie(movie)}>
+        : movies.length ? <div className="grid">{movies.map((movie,index)=><button className="movie-card" key={movie.id} onClick={()=>selectMovie(movie)} onKeyDown={event => { if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) return; const cards = Array.from(event.currentTarget.parentElement?.querySelectorAll(".movie-card") || []); const columns = Math.max(1, Math.floor(event.currentTarget.parentElement?.clientWidth / (event.currentTarget.offsetWidth + 16))); const index = cards.indexOf(event.currentTarget); const delta = event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : event.key === "ArrowUp" ? -columns : columns; const next = cards[index + delta]; if (next) { event.preventDefault(); next.focus(); } }}>
           <span className="poster-wrap"><img src={getOptimizedPosterUrl(movie.poster, { compact: compactPosters }) || imageFallback} alt="" width="480" height="720" loading={index < eagerPosterCount ? 'eager' : 'lazy'} fetchPriority={index < 2 ? 'high' : 'auto'} decoding="async" onError={e=>{e.currentTarget.src=imageFallback}}/><span className="play-badge">▶</span></span>
           <span className="movie-meta"><strong>{movie.movie_name}</strong><small>{movie.category || 'UNCATEGORIZED'}</small></span>
         </button>)}</div>
