@@ -2225,3 +2225,10 @@ html.reelbox-player-open body > :is(iframe, .adsbygoogle, [id*="adsterra" i], [c
   .download-caption { font-size: clamp(18px, .62vw, 28px); }
   .player-info > .download-action > .download-button { min-height: clamp(76px, 4.5vh, 120px); font-size: clamp(20px, .7vw, 32px); }
 }
+
+@media (min-width: 0px) {
+  html.reelbox-player-open body > *:not(#root) {
+    visibility: hidden !important;
+    pointer-events: none !important;
+  }
+}
