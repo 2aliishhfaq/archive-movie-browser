@@ -660,7 +660,17 @@ function MoviePlayerModal({
         </select>
       </label>
     </div>}
-    <div className="player-info"><div><h2>{selected.movie_name}</h2></div><span className="download-caption">Keep a copy to watch offline</span><a className="download-button" href={downloadTargetUrl || undefined} rel="noopener noreferrer" referrerPolicy="no-referrer" aria-label={'Download ' + selected.movie_name} aria-disabled={!downloadUrl} onClick={(event) => { event.preventDefault(); event.stopPropagation(); if (downloadTargetUrl) window.location.assign(downloadTargetUrl); }}>DOWNLOAD VIDEO ↓</a></div>
+    <div className="player-info">
+      <div className="download-prompt">
+        <span className="download-eyebrow">TAKE IT OFFLINE</span>
+        <span className="download-caption">Save this video and watch anytime.</span>
+      </div>
+      <a className="download-button" href={downloadTargetUrl || undefined} rel="noopener noreferrer" referrerPolicy="no-referrer" aria-label={'Download ' + selected.movie_name} aria-disabled={!downloadUrl} onClick={(event) => { event.preventDefault(); event.stopPropagation(); if (downloadTargetUrl) window.location.assign(downloadTargetUrl); }}>
+        <svg className="download-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3.75v10.5m0 0 4-4m-4 4-4-4M4.75 16.25v2A2 2 0 0 0 6.75 20.25h10.5a2 2 0 0 0 2-2v-2" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/></svg>
+        <span>DOWNLOAD VIDEO</span>
+        <span className="download-format">MP4</span>
+      </a>
+    </div>
   </section>;
 }
 
