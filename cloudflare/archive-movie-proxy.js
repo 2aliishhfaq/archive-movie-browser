@@ -532,9 +532,9 @@ function archiveMediaMimeType(finalUrl, upstreamContentType = "") {
   if (supplied && supplied !== "application/octet-stream" && supplied !== "binary/octet-stream") return supplied;
   try {
     const pathname = new URL(finalUrl).pathname.toLowerCase();
-    if (/\\.(?:mp4|m4v|mpeg4)$/.test(pathname)) return "video/mp4";
-    if (/\\.webm$/.test(pathname)) return "video/webm";
-    if /\\.(?:ogv|ogg)$/.test(pathname) return "video/ogg";
+    if (/\.(?:mp4|m4v|mpeg4)$/.test(pathname)) return "video/mp4";
+    if (/\.webm$/.test(pathname)) return "video/webm";
+    if (/\.(?:ogv|ogg)$/.test(pathname)) return "video/ogg";
   } catch {}
   return supplied || "application/octet-stream";
 }
@@ -551,8 +551,8 @@ function validateRangeResponse(request, upstream) {
   // For a single byte range, never pass a malformed or mismatched Content-Range
   // to HTML5 media. Multipart ranges are passed through transparently.
   if (requested.includes(",")) return null;
-  const wanted = /^bytes=(\\d+)-(\\d*)$/.exec(requested.trim());
-  const actual = /^bytes (\\d+)-(\\d+)\\/(\\d+|\\*)$/i.exec(upstream.headers.get("Content-Range") || "");
+  const wanted = /^bytes=(\d+)-(\d*)$/.exec(requested.trim());
+  const actual = /^bytes (\d+)-(\d+)\/(\d+|\*)$/i.exec(upstream.headers.get("Content-Range") || "");
   if (!wanted || !actual || Number(actual[1]) !== Number(wanted[1]) ||
       Number(actual[2]) < Number(actual[1]) ||
       (wanted[2] !== "" && Number(actual[2]) > Number(wanted[2]))) {
