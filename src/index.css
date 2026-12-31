@@ -1245,3 +1245,73 @@ html.reelbox-player-open iframe[src*="aarems.org"]{
 @media(prefers-reduced-motion:reduce){
   .player-info>.download-button{transition:none}
 }
+
+
+/* Final cross-device player sizing: phone, tablet, laptop and large desktop. */
+.player-modal{
+  width:min(92vw,1120px);
+  max-width:1120px;
+  max-height:94dvh;
+  overflow-x:hidden;
+  overflow-y:auto;
+  overscroll-behavior:contain;
+  scrollbar-width:thin;
+}
+.player-modal-top{min-width:0}
+.player-modal-title{min-width:0;max-width:calc(100% - 54px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.video-frame{width:100%;aspect-ratio:16/9;min-width:0;overflow:hidden}
+.video-frame video{display:block;width:100%;height:100%;max-width:100%;object-fit:contain;background:#000}
+.player-info{min-width:0;flex-wrap:wrap}
+.download-prompt{flex:1 1 180px}
+.player-info>.download-button{max-width:100%;touch-action:manipulation}
+@media(min-width:761px) and (max-width:1100px){
+  .modal-backdrop{padding:24px}
+  .player-modal{width:min(94vw,960px);max-height:92dvh}
+  .player-modal-top{min-height:54px;padding-inline:18px}
+  .video-frame{max-height:68dvh}
+  .player-info{gap:16px;padding:16px 18px}
+  .player-info>.download-button{min-width:200px}
+}
+@media(max-width:760px){
+  .modal-backdrop{
+    align-items:center;
+    padding:max(6px,env(safe-area-inset-top)) max(6px,env(safe-area-inset-right)) max(6px,env(safe-area-inset-bottom)) max(6px,env(safe-area-inset-left));
+  }
+  .player-modal{
+    width:100%;
+    max-width:100%;
+    max-height:calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 12px);
+    border-radius:10px;
+  }
+  .player-modal-top{min-height:48px;flex-basis:48px;padding:0 10px 0 14px;gap:10px}
+  .player-modal-title{font-size:clamp(12px,3.4vw,15px)}
+  .player-modal-top .close{width:36px;height:36px;flex-basis:36px}
+  .video-frame{width:100%;height:auto;max-height:58dvh;aspect-ratio:16/9}
+  .player-info{flex-direction:column;align-items:stretch;gap:12px;padding:16px}
+  .download-prompt{flex:0 1 auto}
+  .player-info>.download-button{width:100%;min-width:0;min-height:52px}
+}
+@media(max-width:380px){
+  .modal-backdrop{padding:5px}
+  .player-modal{border-radius:8px;max-height:calc(100dvh - 10px)}
+  .player-modal-top{min-height:44px;flex-basis:44px;padding-inline:10px}
+  .player-modal-title{font-size:12px}
+  .player-info{padding:13px;gap:10px}
+  .player-info>.download-button{min-height:48px;gap:8px;font-size:10px}
+}
+@media(orientation:landscape) and (max-height:520px){
+  .modal-backdrop{align-items:center;padding:4px}
+  .player-modal{
+    width:min(96vw,calc((100dvh - 112px)*16/9));
+    max-width:1200px;
+    max-height:calc(100dvh - 8px);
+  }
+  .player-modal-top{min-height:36px;flex-basis:36px}
+  .video-frame{max-height:calc(100dvh - 112px);aspect-ratio:16/9}
+  .player-info{flex-direction:row;align-items:center;gap:10px;min-height:58px;padding:7px 12px}
+  .download-prompt{display:none}
+  .player-info>.download-button{width:auto;min-width:180px;min-height:40px}
+}
+@media(min-width:1600px){
+  .player-modal{width:min(88vw,1200px);max-width:1200px}
+}
