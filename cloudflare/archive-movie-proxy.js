@@ -2,7 +2,7 @@ const cors = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET,HEAD,OPTIONS",
   "Access-Control-Allow-Headers": "Content-Type,Range,If-Range,If-None-Match,If-Modified-Since",
-  "Access-Control-Expose-Headers": "Content-Length,Content-Range,Accept-Ranges,ETag,Last-Modified,Content-Disposition,X-Cache,X-Data-Source,X-Origin-Cache,X-Stream-Proxy,X-Range-Cache,X-Range-Chunk-Bytes,X-Range-First-Chunk-Bytes"
+  "Access-Control-Expose-Headers": "Content-Length,Content-Range,Accept-Ranges,ETag,Last-Modified,Content-Disposition,X-Cache,X-Data-Source,X-Origin-Cache,X-Stream-Proxy,X-Range-Cache,X-Range-Chunk-Bytes,X-Range-First-Chunk-Bytes,X-Proxy-Error"
 };
 const allowed = host => host === "archive.org" || host.endsWith(".archive.org") || /^ia[a-z0-9-]*\.us$/i.test(host);
 const jsonHeaders = { ...cors, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
@@ -593,6 +593,13 @@ function streamingHeaders(upstream, request, extra = {}) {
   return headers;
 }
 
+function proxyErrorResponse(status, code, message, extraHeaders = {}) {
+  return Response.json({ error: message, code }, {
+    status,
+    headers: { ...jsonHeaders, "X-Proxy-Error": code, ...extraHeaders }
+  });
+}
+
 function decodeStreamKey(value) {
   if (!/^[A-Za-z0-9_-]{1,12000}$/.test(value || "")) return null;
   try {
@@ -636,16 +643,24 @@ async function handleStreamProxy(request, _ctx) {
   let fetched;
   try {
     fetched = await fetchArchiveResource(target, { method: request.method, headers });
-  } catch {
-    return Response.json({ error: "Archive stream could not be reached safely" }, {
-      status: 502, headers: { ...jsonHeaders, "X-Stream-Error": "upstream" }
-    });
+  } catch (error) {
+    const timedOut = /timed out|timeout|aborted/i.test(String(error?.message || ""));
+    return proxyErrorResponse(502, timedOut ? "UPSTREAM_TIMEOUT" : "UPSTREAM_FETCH_FAILED",
+      timedOut ? "Archive response headers timed out" : "Archive stream could not be reached safely",
+      { "X-Stream-Error": timedOut ? "timeout" : "upstream" });
   }
   const upstream = fetched.response;
+  const declaredLength = upstream.headers.get("Content-Length");
+  if (request.method === "GET" && upstream.ok &&
+      (declaredLength === "0" || (!upstream.body && upstream.status !== 204 && upstream.status !== 304))) {
+    try { await upstream.body?.cancel(); } catch {}
+    return proxyErrorResponse(502, "UPSTREAM_EMPTY_BODY", "Archive origin returned an empty media body");
+  }
   const rangeValidationError = validateRangeResponse(request, upstream);
   if (rangeValidationError) return rangeValidationError;
   const responseHeaders = streamingHeaders(upstream, request, {
-    "Content-Type": archiveMediaMimeType(fetched.finalUrl, upstream.headers.get("Content-Type"))
+    "Content-Type": archiveMediaMimeType(fetched.finalUrl, upstream.headers.get("Content-Type")),
+    ...(!upstream.ok ? { "X-Proxy-Error": "UPSTREAM_HTTP_ERROR" } : {})
   });
   if (url.searchParams.get("download") === "1" && upstream.ok) {
     responseHeaders.set("Content-Disposition", safeDownloadName(
@@ -685,8 +700,11 @@ export default {
         return Response.json({ error: "Method not allowed" }, { status: 405, headers: { ...jsonHeaders, Allow: "GET, HEAD, OPTIONS" } });
       }
       const streamKey = decodeStreamKey(streamKeyMatch[1]);
-      if (!streamKey || !isAllowedArchiveUrl(streamKey.directUrl)) {
-        return Response.json({ error: "Invalid stream key or unsupported media host" }, { status: 400, headers: jsonHeaders });
+      if (!streamKey) {
+        return proxyErrorResponse(400, "TOKEN_DECODE_FAILED", "Invalid or unreadable stream token");
+      }
+      if (!isAllowedArchiveUrl(streamKey.directUrl)) {
+        return proxyErrorResponse(403, "TOKEN_URL_REJECTED", "Stream token URL is not an allowed Archive.org host");
       }
       const limited = await enforceRateLimit(request, env, "stream");
       if (limited) return limited;
