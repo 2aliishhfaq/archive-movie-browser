@@ -704,7 +704,7 @@ export default {
         return proxyErrorResponse(400, "TOKEN_DECODE_FAILED", "Invalid or unreadable stream token");
       }
       if (!isAllowedArchiveUrl(streamKey.directUrl)) {
-        return proxyErrorResponse(403, "TOKEN_URL_REJECTED", "Stream token URL is not an allowed Archive.org host");
+        return proxyErrorResponse(400, "TOKEN_URL_REJECTED", "Stream token URL is not an allowed Archive.org host");
       }
       const limited = await enforceRateLimit(request, env, "stream");
       if (limited) return limited;
