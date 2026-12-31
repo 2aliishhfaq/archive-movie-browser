@@ -409,27 +409,37 @@ function MoviePlayerModal({
     const video = videoRef.current;
     const failedSource = playback?.sources?.find(source => source?.url === sourceUrl);
     const mediaError = video?.error || null;
-    const code = mediaError?.code || 0;
-    const labels = { 1: 'MEDIA_ERR_ABORTED', 2: 'MEDIA_ERR_NETWORK', 3: 'MEDIA_ERR_DECODE', 4: 'MEDIA_ERR_SRC_NOT_SUPPORTED' };
-    const browserFailure = mediaError
-      ? `MediaError code ${code} (${labels[code] || 'UNKNOWN'}): message="${mediaError.message || 'Browser supplied no message'}"`
-      : 'No MediaError object (startup/stall recovery timeout)';
-    const diagnosticBase = `${browserFailure}; route=${failedSource?.server || 'UNKNOWN'}; URL=${sourceUrl}; readyState=${video?.readyState ?? 'n/a'}; networkState=${video?.networkState ?? 'n/a'}`;
-    setMediaErrorDetails(diagnosticBase + '; HTTP diagnostic pending…');
+    const diagnostics = {
+      mediaError: mediaError ? { code: mediaError.code, message: mediaError.message || '' } : null,
+      readyState: video?.readyState ?? null,
+      networkState: video?.networkState ?? null,
+      route: failedSource?.server || 'UNKNOWN',
+      url: sourceUrl,
+      proxyError: null,
+    };
+    const debugPlayback = new URLSearchParams(window.location.search).get('debug') === '1';
+    console.warn('[ReelBox playback recovery]', diagnostics);
+    setMediaErrorDetails('');
     if (sourceUrl.includes('/stream/')) {
       (async () => {
         const controller = new AbortController();
         const timeoutId = window.setTimeout(() => controller.abort(), 9000);
         try {
           const response = await fetch(sourceUrl, { method: 'GET', headers: { Range: 'bytes=0-1' }, cache: 'no-store', mode: 'cors', signal: controller.signal });
-          const details = 'HTTP=' + response.status + '; X-Proxy-Error=' + (response.headers.get('X-Proxy-Error') || 'none') + '; Content-Type=' + (response.headers.get('Content-Type') || 'not provided');
+          diagnostics.httpStatus = response.status;
+          diagnostics.proxyError = response.headers.get('X-Proxy-Error') || null;
+          diagnostics.contentType = response.headers.get('Content-Type') || null;
+          console.warn('[ReelBox stream probe]', diagnostics);
+          if (debugPlayback) setMediaErrorDetails(JSON.stringify(diagnostics, null, 2));
           try { await response.body?.cancel(); } catch { /* Diagnostic only. */ }
-          setMediaErrorDetails(current => current.startsWith(diagnosticBase) ? diagnosticBase + '; ' + details : current);
         } catch (error) {
-          const message = error?.name === 'AbortError' ? 'diagnostic fetch timed out after 9s' : (error?.message || String(error));
-          setMediaErrorDetails(current => current.startsWith(diagnosticBase) ? diagnosticBase + '; HTTP diagnostic fetch failed: ' + message : current);
+          diagnostics.probeError = error?.name === 'AbortError' ? 'Probe timed out after 9 seconds' : (error?.message || String(error));
+          console.warn('[ReelBox stream probe failed]', diagnostics);
+          if (debugPlayback) setMediaErrorDetails(JSON.stringify(diagnostics, null, 2));
         } finally { window.clearTimeout(timeoutId); }
       })();
+    } else if (debugPlayback) {
+      setMediaErrorDetails(JSON.stringify(diagnostics, null, 2));
     }
     const hasNextSource = (playback?.index || 0) + 1 < (playback?.sources?.length || 0);
     setPlayerStatus(hasNextSource ? 'loading' : 'error');
@@ -571,6 +581,7 @@ function MoviePlayerModal({
 
   return <section className="player-modal" role="dialog" aria-modal="true" aria-label={selected.movie_name} onClick={event => event.stopPropagation()}>
     <div className="player-modal-top player-modal-top-clean">
+      <span className="player-modal-title">{selected.movie_name}</span>
       <button className="close" onClick={closePlayer} aria-label="Close player">×</button>
     </div>
     {videoLinks.length > 1 && <div className="episode-tabs" role="tablist" aria-label="Movie episodes">
@@ -620,12 +631,16 @@ function MoviePlayerModal({
                        onError={() => advanceStreamSource(activeVideoSource.url)} />
                   {playerStatus !== 'ready' && <div className="player-stream-overlay" role={playerStatus === 'error' ? 'alert' : 'status'} aria-live="polite" style={{ position: 'absolute', inset: 0, zIndex: 2, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '12px', padding: '24px', textAlign: 'center', color: '#fff', background: 'rgba(0,0,0,0.78)', pointerEvents: playerStatus === 'error' ? 'auto' : 'none' }}>
                     {playerStatus !== 'error' && <span className="player-spinner" aria-hidden="true" />}
-                    <strong>{playerStatus === 'buffering' ? 'Buffering video…' : playerStatus === 'error' ? 'Playback failed' : 'Connecting to video source…'}</strong>
-                    <small>{playerStatus === 'buffering' ? 'Waiting for enough video data. Automatic recovery is active.' : playerStatus === 'error' ? mediaErrorDetails : 'Loading the MP4 stream. Trying available routes if this source fails.'}</small>
-                    {playerStatus === 'error' && <button type="button" className="watch-resume-continue" onClick={retryPlayback}>RETRY PLAYBACK</button>}
+                    <strong>{playerStatus === 'buffering' ? 'Buffering video…' : playerStatus === 'error' ? 'We couldn’t load this video right now' : 'Connecting to video source…'}</strong>
+                    <small>{playerStatus === 'buffering' ? 'Waiting for the next moment of playback.' : playerStatus === 'error' ? 'Please try again or switch to another link.' : 'Preparing your film. This may take a moment.'}</small>
+                    {playerStatus === 'error' && <div className="player-error-actions">
+                      <button type="button" className="player-retry-button" onClick={retryPlayback}>TRY AGAIN</button>
+                      <a className="player-archive-link" href={selectedVideoLink} target="_blank" rel="noreferrer">OPEN ON ARCHIVE</a>
+                    </div>}
+                    {playerStatus === 'error' && new URLSearchParams(window.location.search).get('debug') === '1' && mediaErrorDetails && <details className="player-debug-details"><summary>Playback diagnostics</summary><pre>{mediaErrorDetails}</pre></details>}
                   </div>}
                 </>
-                  : <div className="player-unavailable" role="alert"><strong>Playback could not start from the available stream routes.</strong>{mediaErrorDetails && <small>{mediaErrorDetails}</small>}{lastPlayableSourcesRef.current.sources.length > 0 && <button type="button" className="watch-resume-continue" onClick={retryPlayback}>RETRY STREAM</button>}<a href={selectedVideoLink} target="_blank" rel="noreferrer">Open on Internet Archive</a></div>}
+                  : <div className="player-unavailable player-error-state" role="alert"><span className="player-error-mark" aria-hidden="true">!</span><strong>We couldn’t load this video right now</strong><p>Please try again or switch to another link.</p><div className="player-error-actions">{lastPlayableSourcesRef.current.sources.length > 0 && <button type="button" className="player-retry-button" onClick={retryPlayback}>TRY AGAIN</button>}<a className="player-archive-link" href={selectedVideoLink} target="_blank" rel="noreferrer">OPEN ON ARCHIVE</a></div>{new URLSearchParams(window.location.search).get('debug') === '1' && mediaErrorDetails && <details className="player-debug-details"><summary>Playback diagnostics</summary><pre>{mediaErrorDetails}</pre></details>}</div>}
     </div>
     {seasons.length > 0 && activeSeason && <div className="episode-controls" aria-label="Season and episode selection">
       <label>SEASON
@@ -652,7 +667,7 @@ function AdsterraGlobalScripts() {
     let cancelled = false;
     let timer;
     const mount = () => {
-      if (cancelled || document.querySelector('script[data-reelbox-adsterra="social-bar"]')) return;
+      if (cancelled || document.documentElement.classList.contains('reelbox-player-open') || document.querySelector('script[data-reelbox-adsterra="social-bar"]')) return;
       try {
         const script = document.createElement('script');
         script.src = socialUrl;
@@ -749,8 +764,6 @@ function MovieBrowser() {
   }
 
   function selectMovie(candidate) {
-    // Popunder is eligible only from an explicit movie-card navigation intent, never player controls.
-    try { window.__REELBOX_AD_INTENT__?.(); } catch { /* ads are non-critical */ }
     const movie = normalizeSelectedMovie(candidate);
     if (!movie) return;
     setSelectedEpisodeIndex(0);
@@ -1127,7 +1140,11 @@ function MovieBrowser() {
     if (!selected) return undefined;
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
-    return () => { document.body.style.overflow = previousOverflow; };
+    document.documentElement.classList.add('reelbox-player-open');
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      document.documentElement.classList.remove('reelbox-player-open');
+    };
   }, [selected]);
 
   useEffect(() => {
