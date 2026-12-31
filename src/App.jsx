@@ -585,7 +585,7 @@ function MoviePlayerModal({
 
   return <section className="player-modal" role="dialog" aria-modal="true" aria-label={selected.movie_name} onClick={event => event.stopPropagation()}>
     <div className="player-modal-top player-modal-top-clean">
-      <span className="player-modal-title">{selected.movie_name}</span>
+      <span className="player-modal-kicker">NOW PLAYING</span>
       <button className="close" onClick={closePlayer} aria-label="Close player">×</button>
     </div>
     {videoLinks.length > 1 && <div className="episode-tabs" role="tablist" aria-label="Movie episodes">
@@ -662,14 +662,18 @@ function MoviePlayerModal({
     </div>}
     <div className="player-info">
       <div className="download-prompt">
-        <span className="download-eyebrow">TAKE IT OFFLINE</span>
-        <span className="download-caption">Save this video and watch anytime.</span>
+        <span className="download-eyebrow">NOW PLAYING</span>
+        <strong className="download-title">{selected.movie_name}</strong>
+        <span className="download-caption">{videoLinks[selectedEpisodeIndex]?.title || selected.category || 'Movie'} · Save a copy to watch offline.</span>
       </div>
-      <a className="download-button" href={downloadTargetUrl || undefined} rel="noopener noreferrer" referrerPolicy="no-referrer" aria-label={'Download ' + selected.movie_name} aria-disabled={!downloadUrl} onClick={(event) => { event.preventDefault(); event.stopPropagation(); if (downloadTargetUrl) window.location.assign(downloadTargetUrl); }}>
-        <svg className="download-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3.75v10.5m0 0 4-4m-4 4-4-4M4.75 16.25v2A2 2 0 0 0 6.75 20.25h10.5a2 2 0 0 0 2-2v-2" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/></svg>
-        <span>DOWNLOAD VIDEO</span>
-        <span className="download-format">MP4</span>
-      </a>
+      <div className="download-action">
+        <a className="download-button" href={downloadTargetUrl || undefined} rel="noopener noreferrer" referrerPolicy="no-referrer" aria-label={'Download ' + selected.movie_name} aria-disabled={!downloadUrl} onClick={(event) => { event.preventDefault(); event.stopPropagation(); if (downloadTargetUrl) window.location.assign(downloadTargetUrl); }}>
+          <svg className="download-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3.75v10.5m0 0 4-4m-4 4-4-4M4.75 16.25v2A2 2 0 0 0 6.75 20.25h10.5a2 2 0 0 0 2-2v-2" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/></svg>
+          <span>DOWNLOAD VIDEO</span>
+          <span className="download-format">MP4</span>
+        </a>
+        {!downloadUrl && <span className="download-error" role="status">Download link is not available for this item.</span>}
+      </div>
     </div>
   </section>;
 }
