@@ -14,6 +14,9 @@ import AdBanner from './components/AdBanner.jsx';
 
 const imageFallback = 'https://placehold.co/480x720/171717/f5f5f5?text=No+Poster';
 const INSTALL_CHECK_INTERVAL = 24 * 60 * 60 * 1000;
+// Archive MP4s can have large front-loaded moov indexes; allow slow but healthy
+// metadata reads to finish before treating a route as stalled.
+const LARGE_MP4_STARTUP_BUDGET_MS = 90_000;
 
 function revealAppShell() {
   document.documentElement.classList.add('reelbox-app-ready');
@@ -455,13 +458,14 @@ function MoviePlayerModal({
     const { stall } = getAdaptivePlaybackRecoveryDelays(connection);
     // Initial metadata/first-frame buffering for multi-GB files needs a generous
     // budget; after playback starts, allow a slower-network stall window too.
-    const stallBudget = video.readyState < 2 ? 45_000 : Math.max(stall, 30_000);
+    const stallBudget = video.readyState < 2
+      ? LARGE_MP4_STARTUP_BUDGET_MS
+      : Math.max(stall, 30_000);
     stallRecoveryTimerRef.current = window.setTimeout(() => advanceStreamSource(sourceUrl), stallBudget);
   }, [advanceStreamSource]);
 
-  // MP4Box progressively reads 1 MiB edge Ranges and caps buffered-ahead media,
-  // while trimming old SourceBuffer data to bound memory. If the first frame never
-  // arrives, try the next route/quality; later stalls get a separate recovery budget.
+  // Native HTML5 media owns Range requests and buffering. Startup and stall
+  // recovery are bounded so a slow but progressing MP4 index is not mistaken for failure.
 
   // Keep every movie-specific calculation inside the player boundary. A malformed
   // legacy item or an unexpected player state must not crash the catalogue screen.
@@ -568,9 +572,9 @@ function MoviePlayerModal({
     const sourceUrl = activeVideoSource.url;
     const connection = typeof navigator !== 'undefined' ? navigator.connection : null;
     const { startup } = getAdaptivePlaybackRecoveryDelays(connection);
-    // The adaptive service defaults to 12–24s, too short for first-byte/metadata
-    // latency on large Archive MP4s. Keep route failover, but wait at least 45s.
-    const startupDelay = Math.max(startup, 45_000);
+    // Large front-loaded MP4 indexes can take over a minute on throttled Archive
+    // storage nodes. Do not abandon a healthy source before its metadata can arrive.
+    const startupDelay = Math.max(startup, LARGE_MP4_STARTUP_BUDGET_MS);
     startupRecoveryTimerRef.current = window.setTimeout(() => {
       const video = videoRef.current;
       if (video && video.readyState >= 2) return;
