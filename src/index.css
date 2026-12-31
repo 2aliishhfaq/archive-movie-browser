@@ -1315,3 +1315,128 @@ html.reelbox-player-open iframe[src*="aarems.org"]{
 @media(min-width:1600px){
   .player-modal{width:min(88vw,1200px);max-width:1200px}
 }
+
+
+/* Viewport-first player composition: keep every control visible without modal scrolling. */
+.player-modal{
+  display:grid;
+  grid-template-rows:auto auto minmax(0,1fr) auto auto;
+  width:min(94vw,1240px);
+  height:min(92dvh,900px);
+  max-height:92dvh;
+  overflow:hidden;
+  overscroll-behavior:contain;
+}
+.player-modal-top{min-width:0}
+.player-modal-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.episode-tabs{
+  min-width:0;
+  max-width:100%;
+  overflow-x:auto;
+  overflow-y:hidden;
+  scrollbar-width:thin;
+}
+.video-frame{
+  width:100%;
+  height:100%;
+  min-width:0;
+  min-height:0;
+  max-height:none;
+  aspect-ratio:auto;
+  overflow:hidden;
+  background:#000;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+}
+.video-frame video{
+  display:block;
+  width:100%;
+  height:100%;
+  max-width:100%;
+  max-height:100%;
+  object-fit:contain;
+  background:#000;
+}
+.player-loading,.watch-resume-prompt,.player-unavailable{
+  max-height:100%;
+  overflow:auto;
+}
+.episode-controls{
+  min-width:0;
+  display:flex;
+  flex-wrap:wrap;
+}
+.player-info{
+  min-width:0;
+  flex-wrap:nowrap;
+  padding:clamp(10px,1.5vh,18px) clamp(12px,2vw,24px);
+}
+.download-prompt{min-width:0}
+.player-info>.download-button{min-width:min(218px,38%);max-width:100%}
+@media(min-width:761px) and (max-height:700px){
+  .player-modal{height:94dvh;max-height:94dvh}
+  .player-modal-top{min-height:42px;flex-basis:42px}
+  .player-info{min-height:62px;padding:8px 16px}
+  .player-info>.download-button{min-height:42px}
+  .episode-tabs{padding-block:5px}
+  .episode-controls{padding:7px 12px}
+}
+@media(max-width:760px){
+  .modal-backdrop{
+    align-items:center;
+    padding:max(5px,env(safe-area-inset-top)) max(5px,env(safe-area-inset-right)) max(5px,env(safe-area-inset-bottom)) max(5px,env(safe-area-inset-left));
+  }
+  .player-modal{
+    display:grid;
+    grid-template-rows:auto auto minmax(0,1fr) auto auto;
+    width:100%;
+    height:calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 10px);
+    max-height:calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 10px);
+    border-radius:10px;
+  }
+  .player-modal-top{min-height:46px;flex-basis:46px;padding:0 10px 0 14px}
+  .player-modal-title{font-size:clamp(12px,3.5vw,15px)}
+  .player-modal-top .close{width:36px;height:36px;flex-basis:36px}
+  .episode-tabs{padding:7px 10px;gap:7px}
+  .episode-tab{flex:0 0 auto;min-height:34px;padding-inline:11px}
+  .video-frame{height:100%;min-height:0;max-height:none;aspect-ratio:auto}
+  .video-frame video{width:100%;height:100%;object-fit:contain}
+  .episode-controls{padding:8px 12px;gap:8px}
+  .episode-controls label{flex:1 1 110px;min-width:0}
+  .episode-controls select{width:100%;min-width:0}
+  .player-info{flex-direction:column;align-items:stretch;gap:9px;padding:12px 14px max(12px,env(safe-area-inset-bottom))}
+  .download-prompt{display:grid;gap:3px}
+  .download-eyebrow{font-size:8px}
+  .download-caption{font-size:11px}
+  .player-info>.download-button{width:100%;min-width:0;min-height:46px}
+}
+@media(max-width:380px){
+  .player-modal-top{min-height:42px;flex-basis:42px}
+  .player-info{padding:9px 11px max(9px,env(safe-area-inset-bottom));gap:7px}
+  .player-info>.download-button{min-height:42px;font-size:10px}
+  .download-caption{font-size:10px}
+  .episode-controls{padding:6px 9px}
+}
+@media(orientation:landscape) and (max-height:520px){
+  .modal-backdrop{align-items:center;padding:4px}
+  .player-modal{
+    width:min(96vw,1240px);
+    height:calc(100dvh - 8px);
+    max-height:calc(100dvh - 8px);
+    grid-template-rows:auto auto minmax(0,1fr) auto auto;
+  }
+  .player-modal-top{min-height:34px;flex-basis:34px;padding-inline:12px}
+  .player-modal-top .close{width:28px;height:28px;flex-basis:28px}
+  .episode-tabs{padding:3px 8px}
+  .episode-tab{min-height:27px;padding-inline:9px}
+  .video-frame{height:100%;max-height:none;aspect-ratio:auto}
+  .episode-controls{padding:4px 9px;gap:6px}
+  .episode-controls select{min-height:28px}
+  .player-info{flex-direction:row;align-items:center;gap:8px;min-height:44px;padding:5px 10px}
+  .download-prompt{display:none}
+  .player-info>.download-button{width:auto;min-width:160px;min-height:34px}
+}
+@media(prefers-reduced-motion:reduce){
+  .player-info>.download-button{transition:none}
+}
