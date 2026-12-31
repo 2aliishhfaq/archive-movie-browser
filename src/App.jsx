@@ -407,13 +407,16 @@ function MoviePlayerModal({
   const advanceStreamSource = useCallback(sourceUrl => {
     clearRecoveryTimers();
     const video = videoRef.current;
-    if (video?.error) {
-      const code = video.error.code || 0;
-      const labels = { 1: 'MEDIA_ERR_ABORTED', 2: 'MEDIA_ERR_NETWORK', 3: 'MEDIA_ERR_DECODE', 4: 'MEDIA_ERR_SRC_NOT_SUPPORTED' };
-      setMediaErrorDetails(`MediaError ${code} (${labels[code] || 'UNKNOWN'}): ${video.error.message || 'No browser message'}; readyState=${video.readyState}; networkState=${video.networkState}`);
-      const hasNextSource = (playback?.index || 0) + 1 < (playback?.sources?.length || 0);
-      setPlayerStatus(hasNextSource ? 'loading' : 'error');
-    }
+    const failedSource = playback?.sources?.find(source => source?.url === sourceUrl);
+    const mediaError = video?.error || null;
+    const code = mediaError?.code || 0;
+    const labels = { 1: 'MEDIA_ERR_ABORTED', 2: 'MEDIA_ERR_NETWORK', 3: 'MEDIA_ERR_DECODE', 4: 'MEDIA_ERR_SRC_NOT_SUPPORTED' };
+    const browserFailure = mediaError
+      ? `MediaError code ${code} (${labels[code] || 'UNKNOWN'}): message="${mediaError.message || 'Browser supplied no message'}"`
+      : 'No MediaError object (startup/stall recovery timeout)';
+    setMediaErrorDetails(`${browserFailure}; route=${failedSource?.server || 'UNKNOWN'}; URL=${sourceUrl}; readyState=${video?.readyState ?? 'n/a'}; networkState=${video?.networkState ?? 'n/a'}`);
+    const hasNextSource = (playback?.index || 0) + 1 < (playback?.sources?.length || 0);
+    setPlayerStatus(hasNextSource ? 'loading' : 'error');
     setPlayback(current => advanceArchivePlaybackSource(
       current, sourceUrl, video?.currentTime, video?.duration
     ));
@@ -424,7 +427,10 @@ function MoviePlayerModal({
     if (stallRecoveryTimerRef.current !== null) window.clearTimeout(stallRecoveryTimerRef.current);
     const connection = typeof navigator !== 'undefined' ? navigator.connection : null;
     const { stall } = getAdaptivePlaybackRecoveryDelays(connection);
-    stallRecoveryTimerRef.current = window.setTimeout(() => advanceStreamSource(sourceUrl), stall);
+    // Initial metadata/first-frame buffering for multi-GB files needs a generous
+    // budget; after playback starts, allow a slower-network stall window too.
+    const stallBudget = video.readyState < 2 ? 45_000 : Math.max(stall, 30_000);
+    stallRecoveryTimerRef.current = window.setTimeout(() => advanceStreamSource(sourceUrl), stallBudget);
   }, [advanceStreamSource]);
 
   // MP4Box progressively reads 1 MiB edge Ranges and caps buffered-ahead media,
@@ -535,7 +541,10 @@ function MoviePlayerModal({
     if (showResumePrompt || showProgressLookup || !activeVideoSource) return undefined;
     const sourceUrl = activeVideoSource.url;
     const connection = typeof navigator !== 'undefined' ? navigator.connection : null;
-    const { startup: startupDelay } = getAdaptivePlaybackRecoveryDelays(connection);
+    const { startup } = getAdaptivePlaybackRecoveryDelays(connection);
+    // The adaptive service defaults to 12–24s, too short for first-byte/metadata
+    // latency on large Archive MP4s. Keep route failover, but wait at least 45s.
+    const startupDelay = Math.max(startup, 45_000);
     startupRecoveryTimerRef.current = window.setTimeout(() => {
       const video = videoRef.current;
       if (video && video.readyState >= 2) return;
@@ -592,7 +601,7 @@ function MoviePlayerModal({
                        onPlaying={() => { clearRecoveryTimers(); setPlayerStatus('ready'); setMediaErrorDetails(''); }}
                        onWaiting={event => { setPlayerStatus('buffering'); scheduleCurrentStallRecovery(event.currentTarget); }}
                        onStalled={event => { setPlayerStatus('buffering'); scheduleCurrentStallRecovery(event.currentTarget); }}
-                       onError={() => advanceStreamSource(activeVideoSource.url)} />
+                       onError={event => advanceStreamSource(activeVideoSource.url)} />
                   {playerStatus !== 'ready' && <div className="player-stream-overlay" role={playerStatus === 'error' ? 'alert' : 'status'} aria-live="polite" style={{ position: 'absolute', inset: 0, zIndex: 2, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '12px', padding: '24px', textAlign: 'center', color: '#fff', background: 'rgba(0,0,0,0.78)', pointerEvents: playerStatus === 'error' ? 'auto' : 'none' }}>
                     {playerStatus !== 'error' && <span className="player-spinner" aria-hidden="true" />}
                     <strong>{playerStatus === 'buffering' ? 'Buffering video…' : playerStatus === 'error' ? 'Playback failed' : 'Connecting to video source…'}</strong>
