@@ -414,7 +414,23 @@ function MoviePlayerModal({
     const browserFailure = mediaError
       ? `MediaError code ${code} (${labels[code] || 'UNKNOWN'}): message="${mediaError.message || 'Browser supplied no message'}"`
       : 'No MediaError object (startup/stall recovery timeout)';
-    setMediaErrorDetails(`${browserFailure}; route=${failedSource?.server || 'UNKNOWN'}; URL=${sourceUrl}; readyState=${video?.readyState ?? 'n/a'}; networkState=${video?.networkState ?? 'n/a'}`);
+    const diagnosticBase = `${browserFailure}; route=${failedSource?.server || 'UNKNOWN'}; URL=${sourceUrl}; readyState=${video?.readyState ?? 'n/a'}; networkState=${video?.networkState ?? 'n/a'}`;
+    setMediaErrorDetails(diagnosticBase + '; HTTP diagnostic pending…');
+    if (/\\/stream\\//.test(sourceUrl)) {
+      (async () => {
+        const controller = new AbortController();
+        const timeoutId = window.setTimeout(() => controller.abort(), 9000);
+        try {
+          const response = await fetch(sourceUrl, { method: 'GET', headers: { Range: 'bytes=0-1' }, cache: 'no-store', mode: 'cors', signal: controller.signal });
+          const details = 'HTTP=' + response.status + '; X-Proxy-Error=' + (response.headers.get('X-Proxy-Error') || 'none') + '; Content-Type=' + (response.headers.get('Content-Type') || 'not provided');
+          try { await response.body?.cancel(); } catch { /* Diagnostic only. */ }
+          setMediaErrorDetails(current => current.startsWith(diagnosticBase) ? diagnosticBase + '; ' + details : current);
+        } catch (error) {
+          const message = error?.name === 'AbortError' ? 'diagnostic fetch timed out after 9s' : (error?.message || String(error));
+          setMediaErrorDetails(current => current.startsWith(diagnosticBase) ? diagnosticBase + '; HTTP diagnostic fetch failed: ' + message : current);
+        } finally { window.clearTimeout(timeoutId); }
+      })();
+    }
     const hasNextSource = (playback?.index || 0) + 1 < (playback?.sources?.length || 0);
     setPlayerStatus(hasNextSource ? 'loading' : 'error');
     setPlayback(current => advanceArchivePlaybackSource(
