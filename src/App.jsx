@@ -497,31 +497,22 @@ function MoviePlayerModal({
   useEffect(() => {
     setDownloadState('idle');
   }, [downloadTargetUrl]);
-  const startVideoDownload = async event => {
+  // Start the attachment navigation synchronously inside the trusted click event.
+  // A HEAD/fetch preflight introduces latency and can lose transient user activation
+  // on mobile Safari/Chrome, causing the browser to block or delay the download.
+  const startVideoDownload = event => {
     event.preventDefault();
     event.stopPropagation();
-    if (!downloadTargetUrl || downloadState === 'checking') return;
-    setDownloadState('checking');
-    const controller = new AbortController();
-    const timeoutId = window.setTimeout(() => controller.abort(), 10_000);
+    if (!downloadTargetUrl || downloadState === 'started') return;
     try {
-      const response = await fetch(downloadTargetUrl, {
-        method: 'HEAD',
-        mode: 'cors',
-        cache: 'no-store',
-        signal: controller.signal,
-      });
-      if (!response.ok) throw new Error('Download service returned HTTP ' + response.status);
-      window.location.assign(downloadTargetUrl);
       setDownloadState('started');
+      window.location.assign(downloadTargetUrl);
     } catch (error) {
-      console.warn('[ReelBox download check failed]', {
+      console.warn('[ReelBox download start failed]', {
         name: error?.name || 'Error',
         message: error?.message || String(error),
       });
       setDownloadState('error');
-    } finally {
-      window.clearTimeout(timeoutId);
     }
   };
   const watchProgressId = createWatchProgressId({
@@ -700,7 +691,7 @@ function MoviePlayerModal({
       <div className="download-action">
         <button className="download-button" type="button" disabled={!downloadTargetUrl || downloadState === 'checking'} aria-label={'Download ' + selected.movie_name} onClick={startVideoDownload}>
           <svg className="download-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3.75v10.5m0 0 4-4m-4 4-4-4M4.75 16.25v2A2 2 0 0 0 6.75 20.25h10.5a2 2 0 0 0 2-2v-2" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/></svg>
-          <span>{downloadState === 'checking' ? 'CHECKING DOWNLOAD…' : 'DOWNLOAD VIDEO'}</span>
+          <span>{downloadState === 'started' ? 'DOWNLOAD STARTED' : 'DOWNLOAD VIDEO'}</span>
           <span className="download-format">MP4</span>
         </button>
         {!downloadTargetUrl && <span className="download-error" role="status">Download link is not available for this item.</span>}
