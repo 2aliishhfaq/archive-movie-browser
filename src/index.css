@@ -2236,3 +2236,36 @@ html.reelbox-player-open body > :is(iframe, .adsbygoogle, [id*="adsterra" i], [c
 /* Keep the download/action strip immediately adjacent to the video stage. */
 .player-modal > .player-info { order: 4; }
 .player-modal > .episode-controls { order: 5; }
+
+/* Derive the dialog width from the remaining viewport height so 16:9 media and actions coexist. */
+.player-modal {
+  width: min(94vw, max(320px, calc((100dvh - 240px) * 16 / 9)), 1120px);
+  height: auto;
+  grid-template-rows: auto auto auto auto auto;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+.video-frame {
+  width: 100%;
+  height: auto;
+  min-height: 0;
+  max-height: calc(100dvh - 240px);
+  aspect-ratio: 16 / 9;
+  align-self: center;
+  justify-self: center;
+}
+@media (max-width: 760px) {
+  .player-modal {
+    width: min(100%, max(320px, calc((100dvh - 230px - var(--reelbox-safe-top) - var(--reelbox-safe-bottom)) * 16 / 9)));
+    grid-template-rows: auto auto auto auto auto;
+  }
+  .video-frame { max-height: calc(100dvh - 230px - var(--reelbox-safe-top) - var(--reelbox-safe-bottom)); }
+}
+@media (min-width: 1920px) {
+  .player-modal { width: min(88vw, max(320px, calc((100dvh - 320px) * 16 / 9)), 1800px); }
+  .video-frame { max-height: calc(100dvh - 320px); }
+}
+@media (min-width: 3000px) {
+  .player-modal { width: min(88vw, max(320px, calc((100dvh - 420px) * 16 / 9)), 3000px); }
+  .video-frame { max-height: calc(100dvh - 420px); }
+}
