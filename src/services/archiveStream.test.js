@@ -97,13 +97,27 @@ test('prefers direct Archive CDN sources and keeps Cloudflare Worker as fallback
   assert.equal(ordered[1].server, 'D2');
   assert.equal(new URL(ordered[2].url).hostname, 'archive-movie-proxy.2aliishhfaq.workers.dev');
   assert.equal(ordered[2].server, 'CLOUDFLARE-WORKER');
-  assert.equal(new URL(ordered[3].url).hostname, 'archive-movie-proxy.2aliishhfaq.workers.dev');
-  assert.equal(ordered[3].server, 'CLOUDFLARE-WORKER');
-  assert.equal(ordered.length, 4);
+  assert.equal(JSON.parse(Buffer.from(new URL(ordered[2].url).pathname.split('/').pop(), 'base64url').toString('utf8')).directUrl, direct.url);
+  assert.equal(ordered.length, 3, 'one Worker fallback is enough for the exact file');
   const nonArchive = { server: 'OTHER', url: 'https://example.com/video.mp4' };
   assert.deepEqual(addArchiveStreamProxyFallbacks([nonArchive]), [nonArchive]);
 });
 
+
+
+test('creates only one Worker fallback when an item exposes several direct storage URLs', async () => {
+  const { addArchiveStreamProxyFallbacks } = await import('./archiveStream.js');
+  const sources = [
+    { server: 'D1', fileName: 'feature.mp4', url: 'https://ia801.us.archive.org/12/items/id/feature.mp4' },
+    { server: 'D2', fileName: 'feature.mp4', url: 'https://ia802.us.archive.org/12/items/id/feature.mp4' },
+    { server: 'ARCHIVE', fileName: 'feature.mp4', url: 'https://archive.org/download/id/feature.mp4' },
+  ];
+  const ordered = addArchiveStreamProxyFallbacks(sources);
+  assert.deepEqual(ordered.slice(0, 3), sources);
+  assert.equal(ordered.length, 4);
+  assert.equal(ordered[3].server, 'CLOUDFLARE-WORKER');
+  assert.equal(JSON.parse(Buffer.from(new URL(ordered[3].url).pathname.split('/').pop(), 'base64url').toString('utf8')).directUrl, sources[0].url);
+});
 
 test('uses native HTML5 playback with Archive-direct and Worker fallback; downloads use the attachment Worker', async () => {
   const app = await readFile(new URL('../App.jsx', import.meta.url), 'utf8');

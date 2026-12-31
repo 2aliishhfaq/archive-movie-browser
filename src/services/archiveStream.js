@@ -85,17 +85,24 @@ export function getArchiveDownloadProxyUrl(source, fileName = '') {
  */
 export function addArchiveStreamProxyFallbacks(sources = []) {
   const direct = [];
-  const proxyFallbacks = [];
   const seen = new Set();
-  const add = (target, source) => {
+  let workerFallback = null;
+  const addDirect = source => {
     if (!source || typeof source.url !== 'string' || seen.has(source.url)) return;
     seen.add(source.url);
-    target.push(source);
+    direct.push(source);
   };
+
   for (const source of Array.isArray(sources) ? sources : []) {
-    add(direct, source);
-    const proxyUrl = getArchiveStreamProxyUrl(source.url);
-    if (proxyUrl) add(proxyFallbacks, { ...source, server: 'CLOUDFLARE-WORKER', url: proxyUrl });
+    addDirect(source);
+    // One Worker fallback per resolved file is sufficient. D1, D2 and /download
+    // are direct origin alternatives; proxying each one multiplies Worker range
+    // invocations if the browser walks the entire failover list.
+    if (!workerFallback && source?.url) {
+      const proxyUrl = getArchiveStreamProxyUrl(source.url);
+      if (proxyUrl) workerFallback = { ...source, server: 'CLOUDFLARE-WORKER', url: proxyUrl };
+    }
   }
-  return [...direct, ...proxyFallbacks];
+  if (workerFallback && !seen.has(workerFallback.url)) direct.push(workerFallback);
+  return direct;
 }
