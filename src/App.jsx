@@ -407,10 +407,17 @@ function MoviePlayerModal({
   const advanceStreamSource = useCallback(sourceUrl => {
     clearRecoveryTimers();
     const video = videoRef.current;
+    if (video?.error) {
+      const code = video.error.code || 0;
+      const labels = { 1: 'MEDIA_ERR_ABORTED', 2: 'MEDIA_ERR_NETWORK', 3: 'MEDIA_ERR_DECODE', 4: 'MEDIA_ERR_SRC_NOT_SUPPORTED' };
+      setMediaErrorDetails(`MediaError ${code} (${labels[code] || 'UNKNOWN'}): ${video.error.message || 'No browser message'}; readyState=${video.readyState}; networkState=${video.networkState}`);
+      const hasNextSource = (playback?.index || 0) + 1 < (playback?.sources?.length || 0);
+      setPlayerStatus(hasNextSource ? 'loading' : 'error');
+    }
     setPlayback(current => advanceArchivePlaybackSource(
       current, sourceUrl, video?.currentTime, video?.duration
     ));
-  }, [clearRecoveryTimers, setPlayback]);
+  }, [clearRecoveryTimers, playback?.index, playback?.sources, setMediaErrorDetails, setPlayerStatus, setPlayback]);
 
   const scheduleStallRecovery = useCallback((video, sourceUrl) => {
     if (!video || video.paused || video.ended || !sourceUrl) return;
@@ -431,16 +438,6 @@ function MoviePlayerModal({
   if (Array.isArray(playback?.sources) && playback.sources.length > 0) {
     lastPlayableSourcesRef.current = { sources: playback.sources, index: playback.index || 0 };
   }
-  const handleMediaError = event => {
-    const mediaError = event.currentTarget.error;
-    const code = mediaError?.code || 0;
-    const labels = { 1: 'MEDIA_ERR_ABORTED', 2: 'MEDIA_ERR_NETWORK', 3: 'MEDIA_ERR_DECODE', 4: 'MEDIA_ERR_SRC_NOT_SUPPORTED' };
-    const details = `MediaError ${code} (${labels[code] || 'UNKNOWN'}): ${mediaError?.message || 'No browser message'}; readyState=${event.currentTarget.readyState}; networkState=${event.currentTarget.networkState}`;
-    setMediaErrorDetails(details);
-    const hasNextSource = (playback?.index || 0) + 1 < (playback?.sources?.length || 0);
-    setPlayerStatus(hasNextSource ? 'loading' : 'error');
-    advanceStreamSource(activeVideoSource?.url);
-  };
   const retryPlayback = () => {
     clearRecoveryTimers();
     const saved = lastPlayableSourcesRef.current;
@@ -595,7 +592,7 @@ function MoviePlayerModal({
                        onPlaying={() => { clearRecoveryTimers(); setPlayerStatus('ready'); setMediaErrorDetails(''); }}
                        onWaiting={event => { setPlayerStatus('buffering'); scheduleCurrentStallRecovery(event.currentTarget); }}
                        onStalled={event => { setPlayerStatus('buffering'); scheduleCurrentStallRecovery(event.currentTarget); }}
-                       onError={handleMediaError} />
+                       onError={() => advanceStreamSource(activeVideoSource.url)} />
                   {playerStatus !== 'ready' && <div className="player-stream-overlay" role={playerStatus === 'error' ? 'alert' : 'status'} aria-live="polite" style={{ position: 'absolute', inset: 0, zIndex: 2, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '12px', padding: '24px', textAlign: 'center', color: '#fff', background: 'rgba(0,0,0,0.78)', pointerEvents: playerStatus === 'error' ? 'auto' : 'none' }}>
                     {playerStatus !== 'error' && <span className="player-spinner" aria-hidden="true" />}
                     <strong>{playerStatus === 'buffering' ? 'Buffering video…' : playerStatus === 'error' ? 'Playback failed' : 'Connecting to video source…'}</strong>
