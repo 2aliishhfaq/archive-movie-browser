@@ -2232,3 +2232,7 @@ html.reelbox-player-open body > :is(iframe, .adsbygoogle, [id*="adsterra" i], [c
     pointer-events: none !important;
   }
 }
+
+/* Keep the download/action strip immediately adjacent to the video stage. */
+.player-modal > .player-info { order: 4; }
+.player-modal > .episode-controls { order: 5; }
