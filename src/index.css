@@ -1688,3 +1688,163 @@ html.reelbox-player-open iframe[src*="aarems.org"]{
   box-shadow:none;
 }
 .player-info>.download-action>.download-button:disabled:hover{transform:none;filter:grayscale(.65)}
+
+
+/* Responsive player refinement: size the stage by its 16:9 content, not leftover viewport height. */
+.player-modal{
+  display:flex;
+  flex-direction:column;
+  align-items:stretch;
+  width:min(94vw,1120px);
+  height:auto;
+  max-height:92dvh;
+  min-height:0;
+  overflow-x:hidden;
+  overflow-y:auto;
+  overscroll-behavior:contain;
+  scrollbar-width:thin;
+}
+.player-modal-top{
+  display:flex;
+  flex:0 0 auto;
+  align-items:center;
+  justify-content:space-between;
+  min-height:48px;
+  padding:6px 16px 6px 20px;
+}
+.player-modal-kicker{
+  display:block;
+  min-width:0;
+  color:#b9c0ca;
+  font:700 9px/1.2 'DM Mono',monospace;
+  letter-spacing:.18em;
+}
+.episode-tabs,.episode-controls{flex:0 0 auto}
+.video-frame{
+  position:relative;
+  display:block;
+  flex:0 1 auto;
+  width:100%;
+  height:auto;
+  min-height:0;
+  max-height:min(58dvh,680px);
+  aspect-ratio:16/9;
+  overflow:hidden;
+  background:#000;
+}
+.video-frame video,.video-frame iframe{
+  position:absolute;
+  inset:0;
+  display:block;
+  width:100%;
+  height:100%;
+  max-width:100%;
+  max-height:100%;
+  object-fit:contain;
+  background:#000;
+}
+.player-loading,.watch-resume-prompt,.player-unavailable{
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  width:100%;
+  height:100%;
+  min-height:0;
+  max-height:100%;
+  overflow:auto;
+}
+.player-info{
+  display:flex;
+  flex:0 0 auto;
+  flex-direction:row;
+  align-items:center;
+  justify-content:space-between;
+  flex-wrap:nowrap;
+  gap:18px;
+  min-width:0;
+  padding:clamp(12px,2vw,20px);
+}
+.download-prompt{flex:1 1 auto;min-width:0}
+.download-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.download-action{flex:0 0 auto;min-width:0}
+.player-info>.download-action>.download-button{
+  min-width:210px;
+  min-height:48px;
+  touch-action:manipulation;
+}
+@media(min-width:761px) and (max-height:760px){
+  .player-modal{max-height:94dvh}
+  .video-frame{max-height:48dvh}
+  .player-modal-top{min-height:40px}
+  .player-info{padding:10px 16px}
+  .player-info>.download-action>.download-button{min-height:42px}
+  .episode-tabs{padding-block:5px}
+  .episode-controls{padding-block:6px}
+}
+@media(max-width:760px){
+  .modal-backdrop{
+    align-items:center;
+    padding:max(6px,env(safe-area-inset-top)) max(6px,env(safe-area-inset-right)) max(6px,env(safe-area-inset-bottom)) max(6px,env(safe-area-inset-left));
+  }
+  .player-modal{
+    width:100%;
+    max-width:100%;
+    height:auto;
+    max-height:calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 12px);
+    border-radius:10px;
+  }
+  .player-modal-top{min-height:44px;padding:5px 10px 5px 14px}
+  .player-modal-kicker{font-size:8px}
+  .episode-tabs{gap:6px;padding:6px 9px}
+  .episode-tab{flex:0 0 auto;min-height:34px}
+  .video-frame{
+    flex:0 1 auto;
+    width:100%;
+    height:auto;
+    max-height:52dvh;
+    aspect-ratio:16/9;
+  }
+  .player-info{
+    flex-direction:column;
+    align-items:stretch;
+    gap:10px;
+    padding:12px 14px max(12px,env(safe-area-inset-bottom));
+  }
+  .download-prompt{gap:4px}
+  .download-title{font-size:clamp(13px,3.8vw,16px)}
+  .download-caption{font-size:11px}
+  .download-action{width:100%;justify-items:stretch}
+  .player-info>.download-action>.download-button{width:100%;min-width:0;min-height:48px}
+  .download-error{text-align:left}
+  .episode-controls{gap:7px;padding:7px 10px}
+  .episode-controls label{flex:1 1 120px;min-width:0}
+  .episode-controls select{width:100%;min-width:0}
+}
+@media(max-width:380px){
+  .player-modal-top{min-height:40px}
+  .player-info{gap:8px;padding:10px 11px max(10px,env(safe-area-inset-bottom))}
+  .player-info>.download-action>.download-button{min-height:46px;font-size:10px}
+  .download-caption{font-size:10px}
+}
+@media(orientation:landscape) and (max-height:520px){
+  .modal-backdrop{align-items:center;padding:4px}
+  .player-modal{
+    width:min(96vw,1180px);
+    max-height:calc(100dvh - 8px);
+    height:auto;
+    overflow-y:auto;
+  }
+  .player-modal-top{min-height:32px;padding:3px 10px}
+  .episode-tabs{padding:3px 8px}
+  .episode-tab{min-height:26px}
+  .video-frame{max-height:42dvh;aspect-ratio:16/9}
+  .episode-controls{padding:4px 8px;gap:5px}
+  .player-info{flex-direction:row;gap:10px;padding:6px 10px}
+  .download-prompt{display:grid}
+  .download-title{font-size:12px}
+  .download-caption{display:none}
+  .player-info>.download-action>.download-button{width:auto;min-width:160px;min-height:36px}
+}
+@media(prefers-reduced-motion:reduce){
+  .player-info>.download-action>.download-button{transition:none}
+}
