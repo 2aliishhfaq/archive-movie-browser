@@ -568,6 +568,8 @@ function MoviePlayerModal({
     persistWatchProgress(videoRef.current, true);
     onClose();
   };
+  const closePlayerRef = useRef(closePlayer);
+  closePlayerRef.current = closePlayer;
 
   const scheduleCurrentStallRecovery = video => scheduleStallRecovery(video, activeVideoSource?.url);
   useEffect(() => {
@@ -626,7 +628,7 @@ function MoviePlayerModal({
     const onKeyDown = event => {
       if (event.key === 'Escape') {
         event.preventDefault();
-        closePlayer();
+        closePlayerRef.current();
         return;
       }
       if (event.key === 'Tab') {
