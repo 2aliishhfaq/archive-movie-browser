@@ -395,6 +395,9 @@ function MoviePlayerModal({
   const activeWatchContextRef = useRef({ progressId: '' });
   const lastProgressWriteRef = useRef({ progressId: '', at: 0 });
   const [resumeOffer, setResumeOffer] = useState({ progressId: '', record: null, checked: false });
+  const [playerStatus, setPlayerStatus] = useState('loading');
+  const [mediaErrorDetails, setMediaErrorDetails] = useState('');
+  const lastPlayableSourcesRef = useRef({ sources: [], index: 0 });
   const clearRecoveryTimers = useCallback(() => {
     if (startupRecoveryTimerRef.current !== null) window.clearTimeout(startupRecoveryTimerRef.current);
     if (stallRecoveryTimerRef.current !== null) window.clearTimeout(stallRecoveryTimerRef.current);
@@ -425,6 +428,28 @@ function MoviePlayerModal({
   // legacy item or an unexpected player state must not crash the catalogue screen.
   const selectedVideoLink = videoLinks[selectedEpisodeIndex]?.url || selected?.movie_link || '';
   const activeVideoSource = playback?.sources?.[playback?.index] || null;
+  if (Array.isArray(playback?.sources) && playback.sources.length > 0) {
+    lastPlayableSourcesRef.current = { sources: playback.sources, index: playback.index || 0 };
+  }
+  const handleMediaError = event => {
+    const mediaError = event.currentTarget.error;
+    const code = mediaError?.code || 0;
+    const labels = { 1: 'MEDIA_ERR_ABORTED', 2: 'MEDIA_ERR_NETWORK', 3: 'MEDIA_ERR_DECODE', 4: 'MEDIA_ERR_SRC_NOT_SUPPORTED' };
+    const details = `MediaError ${code} (${labels[code] || 'UNKNOWN'}): ${mediaError?.message || 'No browser message'}; readyState=${event.currentTarget.readyState}; networkState=${event.currentTarget.networkState}`;
+    setMediaErrorDetails(details);
+    const hasNextSource = (playback?.index || 0) + 1 < (playback?.sources?.length || 0);
+    setPlayerStatus(hasNextSource ? 'loading' : 'error');
+    advanceStreamSource(activeVideoSource?.url);
+  };
+  const retryPlayback = () => {
+    clearRecoveryTimers();
+    const saved = lastPlayableSourcesRef.current;
+    if (!saved.sources.length) return;
+    const video = videoRef.current;
+    setMediaErrorDetails('');
+    setPlayerStatus('loading');
+    setPlayback(current => ({ ...current, status: 'ready', sources: saved.sources, index: 0, resumeAt: Number.isFinite(video?.currentTime) ? video.currentTime : current.resumeAt || 0 }));
+  };
   // Download the exact active MP4/episode, not a details-page URL or old source.
   // This canonical Archive.org URL transfers the file directly, bypassing Worker bytes.
   const downloadUrl = getArchiveDirectDownloadUrl(
@@ -536,7 +561,7 @@ function MoviePlayerModal({
         onClick={() => onSelectEpisode(index)}
       >{link.title || 'Episode ' + (index + 1)}</button>)}
     </div>}
-    <div className="video-frame">
+    <div className="video-frame" style={{ position: 'relative' }}>
       {playback.status === 'idle' || playback.status === 'resolving'
         ? <div className="player-loading" role="status"><span className="player-spinner" /><strong>Starting playback…</strong><small>Connecting to your video source. This may take a moment.</small></div>
         : activeVideoSource
@@ -552,7 +577,7 @@ function MoviePlayerModal({
                       <button className="watch-resume-restart" type="button" onClick={startFromBeginning}>START FROM BEGINNING</button>
                     </div>
                   </div>
-                : <video key={'html5:' + activeVideoSource.url} ref={videoRef} src={activeVideoSource.url}
+                : <><video key={'html5:' + activeVideoSource.url} ref={videoRef} src={activeVideoSource.url}
                        controls autoPlay playsInline preload="metadata" poster={selectedPoster}
                        onLoadedMetadata={event => {
                          if (playback.resumeAt > 0) {
@@ -564,13 +589,21 @@ function MoviePlayerModal({
                        onPause={event => persistWatchProgress(event.currentTarget, true)}
                        onSeeked={event => persistWatchProgress(event.currentTarget, true)}
                        onEnded={() => clearWatchProgress(watchProgressId)}
-                       onLoadedData={() => { clearRecoveryTimers(); onPlaybackReady?.(); }}
-                       onCanPlay={clearRecoveryTimers}
-                       onPlaying={clearRecoveryTimers}
-                       onWaiting={event => scheduleCurrentStallRecovery(event.currentTarget)}
-                       onStalled={event => scheduleCurrentStallRecovery(event.currentTarget)}
-                       onError={() => advanceStreamSource(activeVideoSource.url)} />
-                  : <div className="player-unavailable"><strong>This item does not have a supported MP4 stream.</strong><a href={selectedVideoLink} target="_blank" rel="noreferrer">Open on Internet Archive</a></div>}
+                       onLoadStart={() => setPlayerStatus('loading')}
+                       onLoadedData={() => { clearRecoveryTimers(); setPlayerStatus('ready'); setMediaErrorDetails(''); onPlaybackReady?.(); }}
+                       onCanPlay={() => { clearRecoveryTimers(); setPlayerStatus('ready'); }}
+                       onPlaying={() => { clearRecoveryTimers(); setPlayerStatus('ready'); setMediaErrorDetails(''); }}
+                       onWaiting={event => { setPlayerStatus('buffering'); scheduleCurrentStallRecovery(event.currentTarget); }}
+                       onStalled={event => { setPlayerStatus('buffering'); scheduleCurrentStallRecovery(event.currentTarget); }}
+                       onError={handleMediaError} />
+                  {playerStatus !== 'ready' && <div className="player-stream-overlay" role={playerStatus === 'error' ? 'alert' : 'status'} aria-live="polite" style={{ position: 'absolute', inset: 0, zIndex: 2, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '12px', padding: '24px', textAlign: 'center', color: '#fff', background: 'rgba(0,0,0,0.78)', pointerEvents: playerStatus === 'error' ? 'auto' : 'none' }}>
+                    {playerStatus !== 'error' && <span className="player-spinner" aria-hidden="true" />}
+                    <strong>{playerStatus === 'buffering' ? 'Buffering video…' : playerStatus === 'error' ? 'Playback failed' : 'Connecting to video source…'}</strong>
+                    <small>{playerStatus === 'buffering' ? 'Waiting for enough video data. Automatic recovery is active.' : playerStatus === 'error' ? mediaErrorDetails : 'Loading the MP4 stream. Trying available routes if this source fails.'}</small>
+                    {playerStatus === 'error' && <button type="button" className="watch-resume-continue" onClick={retryPlayback}>RETRY PLAYBACK</button>}
+                  </div>}
+                </>
+                  : <div className="player-unavailable" role="alert"><strong>Playback could not start from the available stream routes.</strong>{mediaErrorDetails && <small>{mediaErrorDetails}</small>}{lastPlayableSourcesRef.current.sources.length > 0 && <button type="button" className="watch-resume-continue" onClick={retryPlayback}>RETRY STREAM</button>}<a href={selectedVideoLink} target="_blank" rel="noreferrer">Open on Internet Archive</a></div>}
     </div>
     {seasons.length > 0 && activeSeason && <div className="episode-controls" aria-label="Season and episode selection">
       <label>SEASON
