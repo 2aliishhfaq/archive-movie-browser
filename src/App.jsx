@@ -400,6 +400,7 @@ function MoviePlayerModal({
   const [resumeOffer, setResumeOffer] = useState({ progressId: '', record: null, checked: false });
   const [playerStatus, setPlayerStatus] = useState('loading');
   const [mediaErrorDetails, setMediaErrorDetails] = useState('');
+  const [downloadState, setDownloadState] = useState('idle');
   const lastPlayableSourcesRef = useRef({ sources: [], index: 0 });
   const clearRecoveryTimers = useCallback(() => {
     if (startupRecoveryTimerRef.current !== null) window.clearTimeout(startupRecoveryTimerRef.current);
@@ -493,6 +494,36 @@ function MoviePlayerModal({
   const downloadTargetUrl = downloadUrl
     ? 'https://reelbox-video-download.2aliishhfaq.workers.dev/?url=' + encodeURIComponent(downloadUrl) + '&name=' + encodeURIComponent(selected.movie_name || 'Reelbox Video')
     : '';
+  useEffect(() => {
+    setDownloadState('idle');
+  }, [downloadTargetUrl]);
+  const startVideoDownload = async event => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (!downloadTargetUrl || downloadState === 'checking') return;
+    setDownloadState('checking');
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort(), 10_000);
+    try {
+      const response = await fetch(downloadTargetUrl, {
+        method: 'HEAD',
+        mode: 'cors',
+        cache: 'no-store',
+        signal: controller.signal,
+      });
+      if (!response.ok) throw new Error('Download service returned HTTP ' + response.status);
+      window.location.assign(downloadTargetUrl);
+      setDownloadState('started');
+    } catch (error) {
+      console.warn('[ReelBox download check failed]', {
+        name: error?.name || 'Error',
+        message: error?.message || String(error),
+      });
+      setDownloadState('error');
+    } finally {
+      window.clearTimeout(timeoutId);
+    }
+  };
   const watchProgressId = createWatchProgressId({
     movieId: selected?.id,
     movieTitle: selected?.movie_name,
@@ -667,12 +698,13 @@ function MoviePlayerModal({
         <span className="download-caption">{videoLinks[selectedEpisodeIndex]?.title || selected.category || 'Movie'} · Save a copy to watch offline.</span>
       </div>
       <div className="download-action">
-        <a className="download-button" href={downloadTargetUrl || undefined} rel="noopener noreferrer" referrerPolicy="no-referrer" aria-label={'Download ' + selected.movie_name} aria-disabled={!downloadUrl} onClick={(event) => { event.preventDefault(); event.stopPropagation(); if (downloadTargetUrl) window.location.assign(downloadTargetUrl); }}>
+        <button className="download-button" type="button" disabled={!downloadTargetUrl || downloadState === 'checking'} aria-label={'Download ' + selected.movie_name} onClick={startVideoDownload}>
           <svg className="download-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3.75v10.5m0 0 4-4m-4 4-4-4M4.75 16.25v2A2 2 0 0 0 6.75 20.25h10.5a2 2 0 0 0 2-2v-2" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/></svg>
-          <span>DOWNLOAD VIDEO</span>
+          <span>{downloadState === 'checking' ? 'CHECKING DOWNLOAD…' : 'DOWNLOAD VIDEO'}</span>
           <span className="download-format">MP4</span>
-        </a>
-        {!downloadUrl && <span className="download-error" role="status">Download link is not available for this item.</span>}
+        </button>
+        {!downloadTargetUrl && <span className="download-error" role="status">Download link is not available for this item.</span>}
+        {downloadState === 'error' && <span className="download-error" role="alert">Download service is temporarily unavailable. Please try again.</span>}
       </div>
     </div>
   </section>;
