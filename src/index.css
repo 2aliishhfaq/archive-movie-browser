@@ -1680,3 +1680,11 @@ html.reelbox-player-open iframe[src*="aarems.org"]{
 @media(prefers-reduced-motion:reduce){
   .player-info>.download-action>.download-button{transition:none}
 }
+
+.player-info>.download-action>.download-button:disabled{
+  opacity:.5;
+  filter:grayscale(.65);
+  cursor:not-allowed;
+  box-shadow:none;
+}
+.player-info>.download-action>.download-button:disabled:hover{transform:none;filter:grayscale(.65)}
