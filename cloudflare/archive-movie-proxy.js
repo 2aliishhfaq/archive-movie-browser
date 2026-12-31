@@ -542,12 +542,9 @@ function archiveMediaMimeType(finalUrl, upstreamContentType = "") {
 function validateRangeResponse(request, upstream) {
   const requested = request.headers.get("Range");
   if (!requested || upstream.status === 416) return null;
-  if (upstream.status !== 206) {
-    try { upstream.body?.cancel(); } catch {}
-    return Response.json({ error: "Archive origin did not honor the requested byte range" }, {
-      status: 502, headers: { ...jsonHeaders, "X-Stream-Error": "range-not-honored" }
-    });
-  }
+  // If Archive ignores Range, preserve its full 200 response rather than fabricating
+  // a false 206. Native media may still consume it sequentially; seeking is origin-dependent.
+  if (upstream.status !== 206) return null;
   // For a single byte range, never pass a malformed or mismatched Content-Range
   // to HTML5 media. Multipart ranges are passed through transparently.
   if (requested.includes(",")) return null;
