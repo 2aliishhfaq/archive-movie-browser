@@ -185,5 +185,7 @@ test('keeps banner slots persistent, social bar singleton, and popunder on an ex
   assert.match(banner, /if \(!hasPayload\)/);
 
   assert.match(styles, /z-index: 9000 !important/);
-  assert.doesNotMatch(styles, /html\.reelbox-video-fullscreen body iframe\[src\*="bancadeltempoidea\.org"\]\{display:none/);
+  assert.match(styles, /body > \\*:not\\(#root\\):not\\(\\[data-reelbox-social-surface\\]\\)/);
+  assert.doesNotMatch(styles, /\\.ad-banner-modal\\s*\\{\\s*display:\\s*none/);
+  assert.doesNotMatch(styles, /html\\.reelbox-video-fullscreen body iframe\\[src\\*="bancadeltempoidea\\.org"\\]\\{display:none/);
 });
