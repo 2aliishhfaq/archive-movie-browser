@@ -2505,3 +2505,97 @@ html.reelbox-player-open body > :is(iframe, .adsbygoogle, [id*="adsterra" i], [c
   outline-offset: 3px;
   border-radius: 2px;
 }
+
+
+/* Context-aware ad inventory: stable banner geometry, clean empty-state collapse. */
+.ad-banner {
+  min-width: 0;
+  min-height: 122px;
+  contain: layout paint;
+}
+.ad-banner-label {
+  display: block;
+  color: #858783;
+  font: 9px 'DM Mono', monospace;
+  letter-spacing: .14em;
+}
+.ad-banner-slot {
+  min-width: 0;
+  min-height: 90px;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+.ad-banner-slot > iframe,
+.ad-banner-slot > ins,
+.ad-banner-slot img {
+  display: block;
+  max-width: 100%;
+  border: 0;
+}
+.ad-banner.is-empty {
+  display: none !important;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.ad-banner-shelf,
+.ad-banner-footer {
+  margin: 22px 0 30px;
+}
+.ad-banner-modal {
+  flex: 0 0 auto;
+  width: calc(100% - 40px);
+  margin: 0 20px 20px;
+  min-height: 118px;
+}
+.site-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 58px;
+  padding: 18px 0 24px;
+  border-top: 1px solid #30302e;
+  color: #858783;
+  font: 9px 'DM Mono', monospace;
+  letter-spacing: .1em;
+}
+html.reelbox-video-active body > iframe,
+html.reelbox-video-active body > div[style*="position: fixed"],
+html.reelbox-video-active body > div[style*="position:fixed"],
+html.reelbox-video-active body > a[style*="position: fixed"],
+html.reelbox-video-active body > a[style*="position:fixed"],
+html.reelbox-video-active body iframe[src*="bancadeltempoidea.org"],
+html.reelbox-video-active body a[href*="bancadeltempoidea.org"],
+html.reelbox-video-active body [data-reelbox-adsterra="social-bar"] {
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+html.reelbox-player-open body > iframe,
+html.reelbox-player-open body > div[style*="position: fixed"],
+html.reelbox-player-open body > div[style*="position:fixed"],
+html.reelbox-player-open body > a[style*="position: fixed"],
+html.reelbox-player-open body > a[style*="position:fixed"],
+html.reelbox-player-open body iframe[src*="bancadeltempoidea.org"],
+html.reelbox-player-open body a[href*="bancadeltempoidea.org"] {
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+/* The modal banner is the only ad allowed inside the player scroll surface. */
+html.reelbox-player-open body #root .player-modal .ad-banner-modal {
+  display: grid !important;
+  visibility: visible !important;
+  pointer-events: auto !important;
+}
+@media (max-width: 650px) {
+  .site-footer { align-items: flex-start; flex-direction: column; gap: 8px; }
+  .ad-banner-shelf, .ad-banner-footer { margin: 16px 0 22px; }
+  .ad-banner-modal { width: calc(100% - 28px); margin: 0 14px 16px; min-height: 108px; }
+}
+@media (max-height: 759px) {
+  .ad-banner-modal { display: none !important; }
+}
