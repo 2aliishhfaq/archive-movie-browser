@@ -114,7 +114,7 @@ test('uses native HTML5 playback with Archive-direct and Worker fallback; downlo
   assert.match(app, /const downloadUrl = getArchiveDirectDownloadUrl\(/);
   assert.match(app, /addArchiveStreamProxyFallbacks/);
   assert.ok(app.includes("<video key={'html5:'"));
-  assert.ok(app.includes('onError={() => advanceStreamSource(activeVideoSource.url)}'));
+  assert.ok(app.includes('onError={() => { setIsBuffering(false); advanceStreamSource(activeVideoSource.url); }}'));
   assert.doesNotMatch(app, /MP4BoxPlayer/);
   assert.doesNotMatch(app, /downloadTargetUrl[^\\n]*target="_blank"/);
   assert.doesNotMatch(app, /HlsVideoPlayer|hls\\.js|<iframe[^>]+fallback player/i);
