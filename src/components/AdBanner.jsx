@@ -1,11 +1,11 @@
-import React, { useEffect, useId, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 
 const scriptUrl = import.meta.env.VITE_ADSTERRA_DISPLAY_BANNER_SCRIPT_URL;
 const containerId = import.meta.env.VITE_ADSTERRA_DISPLAY_BANNER_CONTAINER_ID || 'reelbox-adsterra-banner-slot';
 
 export default function AdBanner({ className = '' }) {
-  const reactId = useId().replace(/:/g, '');
-  const slotId = containerId + '-' + reactId;
+  const isModalSlot = className.split(/\\s+/).includes('ad-banner-modal');
+  const slotId = isModalSlot ? containerId + '-modal' : containerId;
   const [empty, setEmpty] = useState(false);
 
   useEffect(() => {
