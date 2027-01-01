@@ -841,10 +841,21 @@ function AdsterraGlobalScripts() {
       if (debug) console.info('[ReelBox ads]', message, details || '');
     };
     const markSocialSurfaces = () => {
+      const socialSelector = 'iframe[src*="bancadeltempoidea.org"], a[href*="bancadeltempoidea.org"]';
       Array.from(document.body.children).forEach(element => {
-        const socialContent = element.matches?.('iframe[src*="bancadeltempoidea.org"], a[href*="bancadeltempoidea.org"]') ||
-          element.querySelector?.('iframe[src*="bancadeltempoidea.org"], a[href*="bancadeltempoidea.org"]');
-        if (socialContent) element.setAttribute('data-reelbox-social-surface', 'true');
+        const socialNodes = [
+          ...(element.matches?.(socialSelector) ? [element] : []),
+          ...Array.from(element.querySelectorAll?.(socialSelector) || []),
+        ];
+        socialNodes.forEach(node => {
+          // Mark the full ancestor chain: older player CSS suppresses generic
+          // fixed/ad containers, and every Social Bar wrapper must be exempt.
+          let surface = node;
+          while (surface && surface !== document.body) {
+            surface.setAttribute('data-reelbox-social-surface', 'true');
+            surface = surface.parentElement;
+          }
+        });
       });
     };
 
