@@ -803,6 +803,30 @@ function AdsterraGlobalScripts() {
         else mountSocial();
       }, delay);
     };
+    const markPopunderGesture = event => {
+      const target = event.target instanceof Element ? event.target : null;
+      const allowed = Boolean(target?.closest('.view-all-button, .category-back-button, .pagination button'));
+      const critical = Boolean(target?.closest('.player-modal, video, .shelf-movie-card, .movie-card, .download-button, .close, .episode-tab'));
+      window.__REELBOX_POPUNDER_GESTURE_ALLOWED__ = allowed && !critical && !isSuppressed();
+      if (window.__REELBOX_POPUNDER_GESTURE_ALLOWED__) {
+        window.setTimeout(() => { window.__REELBOX_POPUNDER_GESTURE_ALLOWED__ = false; }, 0);
+      }
+    };
+    const armPopunderOpenGuard = () => {
+      if (window.__REELBOX_POPUNDER_OPEN_GUARD__) return;
+      const originalOpen = window.open;
+      window.open = function guardedPopunderOpen(...args) {
+        if (window.__REELBOX_POPUNDER_SCRIPT_ACTIVE__ &&
+            window.__REELBOX_POPUNDER_GESTURE_ALLOWED__ !== true) {
+          log('popunder blocked outside eligible browse click');
+          return null;
+        }
+        return originalOpen.apply(window, args);
+      };
+      window.__REELBOX_POPUNDER_OPEN_GUARD__ = true;
+    };
+    window.__REELBOX_ARM_POPUNDER_GUARD__ = armPopunderOpenGuard;
+    document.addEventListener('click', markPopunderGesture, true);
     const fullscreenChanged = () => {
       root.classList.toggle('reelbox-video-fullscreen',
         Boolean(document.fullscreenElement || document.webkitFullscreenElement));
@@ -830,6 +854,8 @@ function AdsterraGlobalScripts() {
       document.removeEventListener('playing', onMediaState, true);
       document.removeEventListener('pause', onMediaState, true);
       document.removeEventListener('ended', onMediaState, true);
+      document.removeEventListener('click', markPopunderGesture, true);
+      if (window.__REELBOX_ARM_POPUNDER_GUARD__ === armPopunderOpenGuard) delete window.__REELBOX_ARM_POPUNDER_GUARD__;
       document.removeEventListener('fullscreenchange', fullscreenChanged);
       document.removeEventListener('webkitfullscreenchange', fullscreenChanged);
       root.classList.remove('reelbox-video-fullscreen', 'reelbox-video-active');
@@ -853,7 +879,7 @@ function AdsterraGlobalScripts() {
     try {
       const now = Date.now();
       const last = Number(window.localStorage.getItem(lastKey) || 0);
-      const sessionCount = Number(window.sessionStorage.getItem(countKey) || 0);
+      const sessionCount = Math.max(0, Number.parseInt(window.sessionStorage.getItem(countKey) || '0', 10) || 0);
       if (last > 0 && now - last < cooldownMs) {
         log('popunder skipped: 15-minute cooldown', { reason });
         return;
@@ -869,11 +895,14 @@ function AdsterraGlobalScripts() {
       // Fail closed if storage is unavailable: never bypass the frequency cap.
       window.localStorage.setItem(lastKey, String(now));
       window.sessionStorage.setItem(countKey, String(sessionCount + 1));
+      window.__REELBOX_ARM_POPUNDER_GUARD__?.();
+      window.__REELBOX_POPUNDER_SCRIPT_ACTIVE__ = true;
       const script = document.createElement('script');
       script.src = src;
       script.async = true;
       script.setAttribute('data-cfasync', 'false');
       script.dataset.reelboxAdsterra = 'popunder';
+      script.onload = () => { script.remove(); };
       script.onerror = () => {
         log('popunder blocked or HTTP 403', { reason });
         script.remove();
