@@ -751,6 +751,10 @@ function MoviePlayerModal({
                          setIsBuffering(false);
                          persistWatchProgress(event.currentTarget, true);
                        }}
+                       onSeeking={event => {
+                         const video = event.currentTarget;
+                         if (!video.paused && hasPlayedFrame) setIsBuffering(true);
+                       }}
                        onSeeked={event => { setIsBuffering(false); persistWatchProgress(event.currentTarget, true); }}
                        onEnded={() => { setIsBuffering(false); clearWatchProgress(watchProgressId); }}
                        onLoadStart={() => setPlayerStatus('loading')}
@@ -769,20 +773,19 @@ function MoviePlayerModal({
                          scheduleCurrentStallRecovery(video);
                        }}
                        onError={() => { setIsBuffering(false); advanceStreamSource(activeVideoSource.url); }} />
-                  {!hasPlayedFrame && playerStatus === 'loading' && <div className="player-stream-overlay" role="status" aria-label="Loading video" style={{ position: 'absolute', inset: 0, zIndex: 2, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(0,0,0,0.78)', pointerEvents: 'none' }}>
-                    <span className="player-snake-loader" aria-label="Loading video" role="img">{Array.from({ length: 8 }, (_, index) => <i key={index} />)}</span>
-                  </div>}
-                  {hasPlayedFrame && isBuffering && <div className="player-buffering-overlay" role="status" aria-label="Buffering video" style={{ position: 'absolute', inset: 0, zIndex: 2, display: 'flex', alignItems: 'center', justifyContent: 'center', pointerEvents: 'none' }}>
-                    <span aria-hidden="true" style={{ width: '42px', height: '42px', display: 'grid', placeItems: 'center', borderRadius: '9999px', background: 'rgba(0,0,0,0.20)', pointerEvents: 'none' }}>
-                      <svg viewBox="0 0 40 40" width="24" height="24" fill="none" style={{ display: 'block' }}>
-                        <circle cx="20" cy="20" r="14" stroke="rgba(255,255,255,0.25)" strokeWidth="3" />
-                        <path d="M20 6a14 14 0 0 1 14 14" stroke="#fff" strokeWidth="3" strokeLinecap="round">
-                          <animateTransform attributeName="transform" type="rotate" from="0 20 20" to="360 20 20" dur="0.8s" repeatCount="indefinite" />
-                        </path>
-                      </svg>
-                    </span>
-                  </div>}
-                  {playerStatus === 'error' && <div className="player-stream-overlay" role="alert" aria-live="polite" style={{ position: 'absolute', inset: 0, zIndex: 3, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '12px', padding: '24px', textAlign: 'center', color: '#fff', background: 'rgba(0,0,0,0.78)' }}>
+                  {(!hasPlayedFrame && playerStatus === 'loading' || hasPlayedFrame && isBuffering) && <div className="player-stream-overlay" role="status" aria-label={hasPlayedFrame ? 'Buffering video' : 'Loading video'} style={{ position: 'absolute', inset: 0, zIndex: 2, display: 'flex', alignItems: 'center', justifyContent: 'center', background: hasPlayedFrame ? 'transparent' : 'rgba(0,0,0,0.78)', pointerEvents: 'none' }}>
+                     {!hasPlayedFrame
+                       ? <span className="player-snake-loader" aria-label="Loading video" role="img">{Array.from({ length: 8 }, (_, index) => <i key={index} />)}</span>
+                       : <span aria-hidden="true" style={{ width: '36px', height: '36px', display: 'grid', placeItems: 'center', borderRadius: '9999px', background: 'rgba(0,0,0,0.20)', pointerEvents: 'none' }}>
+                           <svg viewBox="0 0 40 40" width="24" height="24" fill="none" style={{ display: 'block' }}>
+                             <circle cx="20" cy="20" r="14" stroke="rgba(255,255,255,0.25)" strokeWidth="2" />
+                             <path d="M20 6a14 14 0 0 1 14 14" stroke="#fff" strokeWidth="2" strokeLinecap="round">
+                               <animateTransform attributeName="transform" type="rotate" from="0 20 20" to="360 20 20" dur="0.8s" repeatCount="indefinite" />
+                             </path>
+                           </svg>
+                         </span>}
+                   </div>}
+                   {playerStatus === 'error' && <div className="player-stream-overlay" role="alert" aria-live="polite" style={{ position: 'absolute', inset: 0, zIndex: 3, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '12px', padding: '24px', textAlign: 'center', color: '#fff', background: 'rgba(0,0,0,0.78)' }}>
                     <strong>We couldn’t load this video right now</strong><small>Please try again or switch to another link.</small>
                     <div className="player-error-actions">
                       <button type="button" className="player-retry-button" onClick={retryPlayback}>TRY AGAIN</button>
