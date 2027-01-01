@@ -807,10 +807,26 @@ function AdsterraGlobalScripts() {
       const target = event.target instanceof Element ? event.target : null;
       const allowed = Boolean(target?.closest('.view-all-button, .category-back-button, .pagination button'));
       const critical = Boolean(target?.closest('.player-modal, video, .shelf-movie-card, .movie-card, .download-button, .close, .episode-tab'));
-      window.__REELBOX_POPUNDER_GESTURE_ALLOWED__ = allowed && !critical && !isSuppressed();
-      if (window.__REELBOX_POPUNDER_GESTURE_ALLOWED__) {
-        window.setTimeout(() => { window.__REELBOX_POPUNDER_GESTURE_ALLOWED__ = false; }, 0);
+      let gestureAllowed = allowed && !critical && !isSuppressed();
+      if (gestureAllowed && window.__REELBOX_POPUNDER_SCRIPT_ACTIVE__) {
+        try {
+          const now = Date.now();
+          const last = Number(window.localStorage.getItem('reelbox:adsterra:popunder:last') || 0);
+          const count = Math.max(0, Number.parseInt(window.sessionStorage.getItem('reelbox:adsterra:popunder:session-count') || '0', 10) || 0);
+          if ((last > 0 && now - last < 15 * 60 * 1000) || count >= 2) {
+            gestureAllowed = false;
+            log('popunder gesture skipped: frequency cap', { sessionCount: count });
+          } else {
+            window.localStorage.setItem('reelbox:adsterra:popunder:last', String(now));
+            window.sessionStorage.setItem('reelbox:adsterra:popunder:session-count', String(count + 1));
+          }
+        } catch {
+          gestureAllowed = false;
+          log('popunder gesture skipped: safe storage unavailable');
+        }
       }
+      window.__REELBOX_POPUNDER_GESTURE_ALLOWED__ = gestureAllowed;
+      if (gestureAllowed) window.setTimeout(() => { window.__REELBOX_POPUNDER_GESTURE_ALLOWED__ = false; }, 0);
     };
     const armPopunderOpenGuard = () => {
       if (window.__REELBOX_POPUNDER_OPEN_GUARD__) return;
@@ -826,7 +842,7 @@ function AdsterraGlobalScripts() {
       window.__REELBOX_POPUNDER_OPEN_GUARD__ = true;
     };
     window.__REELBOX_ARM_POPUNDER_GUARD__ = armPopunderOpenGuard;
-    document.addEventListener('click', markPopunderGesture, true);
+    window.addEventListener('click', markPopunderGesture, true);
     const fullscreenChanged = () => {
       root.classList.toggle('reelbox-video-fullscreen',
         Boolean(document.fullscreenElement || document.webkitFullscreenElement));
@@ -854,7 +870,7 @@ function AdsterraGlobalScripts() {
       document.removeEventListener('playing', onMediaState, true);
       document.removeEventListener('pause', onMediaState, true);
       document.removeEventListener('ended', onMediaState, true);
-      document.removeEventListener('click', markPopunderGesture, true);
+      window.removeEventListener('click', markPopunderGesture, true);
       if (window.__REELBOX_ARM_POPUNDER_GUARD__ === armPopunderOpenGuard) delete window.__REELBOX_ARM_POPUNDER_GUARD__;
       document.removeEventListener('fullscreenchange', fullscreenChanged);
       document.removeEventListener('webkitfullscreenchange', fullscreenChanged);
@@ -904,6 +920,7 @@ function AdsterraGlobalScripts() {
       script.dataset.reelboxAdsterra = 'popunder';
       script.onload = () => { script.remove(); };
       script.onerror = () => {
+        window.__REELBOX_POPUNDER_SCRIPT_ACTIVE__ = false;
         log('popunder blocked or HTTP 403', { reason });
         script.remove();
       };
