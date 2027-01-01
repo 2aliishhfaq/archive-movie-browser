@@ -773,6 +773,7 @@ test('the upload-date guard is compact enough that the current year never falls 
   for (const options of [{ collection: 'all', dated: true }, { collection: 'all', decade: 2020, dated: true }, { collection: 'all', genre: 'Drama', decade: 2020 }]) {
     const query = archiveService.buildQuery(options);
     assert.match(query, new RegExp(`year:${thisYear}\\b`), JSON.stringify(options));
+    assert.match(query, new RegExp(`publicdate:${thisYear}\\*`), 'same-year uploads use the compact date prefix');
     // Measured: Archive.org applied a 2,133-character query to its last clause; the old long-form
     // guard (about 2,300) lost its tail, which let 2026-dated uploads top 'newest'
     assert.ok(encodeURIComponent(query).length < 2200, `${encodeURIComponent(query).length} chars: Archive.org truncates long queries`);
