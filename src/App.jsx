@@ -950,7 +950,6 @@ function AdsterraGlobalScripts() {
       if (!stored) {
         try {
           window.sessionStorage.setItem(storageKey, String(timestamp));
-          stored = true;
         } catch { /* Private mode can block both storage APIs. */ }
       }
       window.__REELBOX_POPUNDER_LAST_TS__ = timestamp;
