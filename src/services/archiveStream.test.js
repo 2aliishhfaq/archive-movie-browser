@@ -136,23 +136,31 @@ test('routes downloads through the canonical proxy attachment endpoint', async (
 });
 
 
-test('keeps the last rendered video frame visible during mid-playback buffering', async () => {
+test('keeps the last rendered video frame visible and renders one compact seek/buffering spinner', async () => {
   const app = await readFile(new URL('../App.jsx', import.meta.url), 'utf8');
-  assert.match(app, /const \[hasPlayedFrame, setHasPlayedFrame\] = useState\(false\)/);
-  assert.match(app, /if \(event\.currentTarget\.currentTime > 0\) setHasPlayedFrame\(true\)/);
-  assert.match(app, /onLoadedData=\{\(\) => \{ setHasPlayedFrame\(true\)/);
-  assert.match(app, /onPlaying=\{\(\) => \{ setHasPlayedFrame\(true\); setIsBuffering\(false\)/);
-  assert.match(app, /onPause=\{event => \{\s*\/\/ A user pause is not a buffering event\.\s*setIsBuffering\(false\)/);
-  assert.match(app, /onCanPlayThrough=\{\(\) => \{ setIsBuffering\(false\)/);
-  assert.match(app, /onSeeked=\{event => \{ setIsBuffering\(false\)/);
+  assert.match(app, /const \\[hasPlayedFrame, setHasPlayedFrame\\] = useState\\(false\\)/);
+  assert.match(app, /if \\(event\\.currentTarget\\.currentTime > 0\\) setHasPlayedFrame\\(true\\)/);
+  assert.match(app, /onLoadedData=\\{\\(\\) => \\{ setHasPlayedFrame\\(true\\)/);
+  assert.match(app, /onPlaying=\\{\\(\\) => \\{ setHasPlayedFrame\\(true\\); setIsBuffering\\(false\\)/);
+  assert.match(app, /onPause=\\{event => \\{\\s*\\/\\/ A user pause is not a buffering event\\.\\s*setIsBuffering\\(false\\)/);
+  assert.match(app, /onSeeking=\\{event => \\{[\\s\\S]*?if \\(!video\\.paused && hasPlayedFrame\\) setIsBuffering\\(true\\)/);
+  assert.match(app, /onWaiting=\\{event => \\{/);
+  assert.match(app, /onStalled=\\{event => \\{/);
+  assert.match(app, /onCanPlay=\\{\\(\\) => \\{ setIsBuffering\\(false\\)/);
+  assert.match(app, /onCanPlayThrough=\\{\\(\\) => \\{ setIsBuffering\\(false\\)/);
+  assert.match(app, /onSeeked=\\{event => \\{ setIsBuffering\\(false\\)/);
+  assert.match(app, /onLoadStart=\\{\\(\\) => setPlayerStatus\\('loading'\\)/);
   assert.match(app, /!hasPlayedFrame && playerStatus === 'loading'/);
   assert.match(app, /hasPlayedFrame && isBuffering/);
-  const bufferingOverlay = app.match(/\{hasPlayedFrame && isBuffering && <div className="player-buffering-overlay"[\s\S]*?<\/div>\}/)?.[0] || '';
-  assert.ok(bufferingOverlay, 'mid-playback buffering spinner should render');
-  assert.match(bufferingOverlay, /pointerEvents: 'none'/);
-  assert.match(bufferingOverlay, /rgba\(0,0,0,0\.20\)/);
-  assert.doesNotMatch(bufferingOverlay, /background: 'rgba\(0,0,0,0\.78\)'|opacity-0|bg-black/);
-  assert.match(app, /\[selected\?\.id, selectedVideoLink\]/);
+  const spinnerOverlay = app.match(/\\{\\(!hasPlayedFrame && playerStatus === 'loading' \\|\\| hasPlayedFrame && isBuffering\\) && <div className="player-stream-overlay"[\\s\\S]*?<\\/div>\\}/)?.[0] || '';
+  assert.ok(spinnerOverlay, 'one shared loading/buffering spinner overlay should render');
+  assert.equal((app.match(/className="player-buffering-overlay"/g) || []).length, 0, 'secondary buffering overlay must be removed');
+  assert.match(spinnerOverlay, /pointerEvents: 'none'/);
+  assert.match(spinnerOverlay, /width: '36px', height: '36px'/);
+  assert.match(spinnerOverlay, /rgba\\(0,0,0,0\\.20\\)/);
+  assert.match(spinnerOverlay, /background: hasPlayedFrame \\? 'transparent'/);
+  assert.doesNotMatch(spinnerOverlay, /bg-black/);
+  assert.match(app, /\\[selected\\?\\.id, selectedVideoLink\\]/);
 });
 
 
