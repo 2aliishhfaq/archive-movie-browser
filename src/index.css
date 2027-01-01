@@ -2587,9 +2587,6 @@ html.reelbox-player-open body #root .player-modal .ad-banner-modal {
   .ad-banner-shelf, .ad-banner-footer { margin: 16px 0 22px; }
   .ad-banner-modal { width: calc(100% - 28px); margin: 0 14px 16px; min-height: 108px; }
 }
-@media (max-height: 759px) {
-  .ad-banner-modal { display: none !important; }
-}
 
 
 /* Persistent banner inventory: reserve responsive space on every browse view. */
