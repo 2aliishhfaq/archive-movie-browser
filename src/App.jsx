@@ -497,10 +497,11 @@ function MoviePlayerModal({
     selectedVideoLink,
     activeVideoSource?.fileName || getArchiveItemFileName(selectedVideoLink) || ''
   );
-  // Force downloads through a dedicated Worker attachment response; playback is untouched.
-  const downloadTargetUrl = downloadUrl
-    ? 'https://reelbox-video-download.2aliishhfaq.workers.dev/?url=' + encodeURIComponent(downloadUrl) + '&name=' + encodeURIComponent(selected.movie_name || 'Reelbox Video')
-    : '';
+  // Use Archive.org's canonical attachment endpoint directly for downloads.
+  // The dedicated download Worker is deployed, but its workers.dev QUIC path has
+  // failed on some mobile networks. Bypassing that extra hop keeps the download
+  // independent of Worker transport while leaving the playback proxy untouched.
+  const downloadTargetUrl = downloadUrl || '';
   useEffect(() => {
     setDownloadState('idle');
   }, [downloadTargetUrl]);
