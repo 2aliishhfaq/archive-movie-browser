@@ -406,6 +406,8 @@ function MoviePlayerModal({
   const lastProgressWriteRef = useRef({ progressId: '', at: 0 });
   const [resumeOffer, setResumeOffer] = useState({ progressId: '', record: null, checked: false });
   const [playerStatus, setPlayerStatus] = useState('loading');
+  const [hasPlayedFrame, setHasPlayedFrame] = useState(false);
+  const [isBuffering, setIsBuffering] = useState(false);
   const [mediaErrorDetails, setMediaErrorDetails] = useState('');
   const [downloadState, setDownloadState] = useState('idle');
   const lastPlayableSourcesRef = useRef({ sources: [], index: 0 });
@@ -479,6 +481,12 @@ function MoviePlayerModal({
   // legacy item or an unexpected player state must not crash the catalogue screen.
   const selectedVideoLink = videoLinks[selectedEpisodeIndex]?.url || selected?.movie_link || '';
   const activeVideoSource = playback?.sources?.[playback?.index] || null;
+  useEffect(() => {
+    // A new movie or episode starts a fresh first-frame lifecycle. Source failovers
+    // for the same item deliberately retain the last-frame visibility state.
+    setHasPlayedFrame(false);
+    setIsBuffering(false);
+  }, [selected?.id, selectedVideoLink]);
   if (Array.isArray(playback?.sources) && playback.sources.length > 0) {
     lastPlayableSourcesRef.current = { sources: playback.sources, index: playback.index || 0 };
   }
@@ -734,25 +742,53 @@ function MoviePlayerModal({
                            setPlayback(current => ({ ...current, resumeAt: 0 }));
                          }
                        }}
-                       onTimeUpdate={event => persistWatchProgress(event.currentTarget)}
-                       onPause={event => persistWatchProgress(event.currentTarget, true)}
-                       onSeeked={event => persistWatchProgress(event.currentTarget, true)}
-                       onEnded={() => clearWatchProgress(watchProgressId)}
+                       onTimeUpdate={event => {
+                         if (event.currentTarget.currentTime > 0) setHasPlayedFrame(true);
+                         persistWatchProgress(event.currentTarget);
+                       }}
+                       onPause={event => {
+                         // A user pause is not a buffering event.
+                         setIsBuffering(false);
+                         persistWatchProgress(event.currentTarget, true);
+                       }}
+                       onSeeked={event => { setIsBuffering(false); persistWatchProgress(event.currentTarget, true); }}
+                       onEnded={() => { setIsBuffering(false); clearWatchProgress(watchProgressId); }}
                        onLoadStart={() => setPlayerStatus('loading')}
-                       onLoadedData={() => { clearRecoveryTimers(); setPlayerStatus('ready'); setMediaErrorDetails(''); onPlaybackReady?.(); }}
-                       onCanPlay={() => { clearRecoveryTimers(); setPlayerStatus('ready'); }}
-                       onPlaying={() => { clearRecoveryTimers(); setPlayerStatus('ready'); setMediaErrorDetails(''); }}
-                       onWaiting={event => { setPlayerStatus('buffering'); scheduleCurrentStallRecovery(event.currentTarget); }}
-                       onStalled={event => { setPlayerStatus('buffering'); scheduleCurrentStallRecovery(event.currentTarget); }}
-                       onError={() => advanceStreamSource(activeVideoSource.url)} />
-                  {playerStatus !== 'ready' && <div className="player-stream-overlay" role={playerStatus === 'error' ? 'alert' : 'status'} aria-live="polite" style={{ position: 'absolute', inset: 0, zIndex: 2, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '12px', padding: '24px', textAlign: 'center', color: '#fff', background: 'rgba(0,0,0,0.78)', pointerEvents: playerStatus === 'error' ? 'auto' : 'none' }}>
-                    {playerStatus !== 'error' && <span className="player-snake-loader" aria-label="Loading video" role="img">{Array.from({ length: 8 }, (_, index) => <i key={index} />)}</span>}
-                    {playerStatus === 'error' && <><strong>We couldn’t load this video right now</strong><small>Please try again or switch to another link.</small></>}
-                    {playerStatus === 'error' && <div className="player-error-actions">
+                       onLoadedData={() => { setHasPlayedFrame(true); setIsBuffering(false); clearRecoveryTimers(); setPlayerStatus('ready'); setMediaErrorDetails(''); onPlaybackReady?.(); }}
+                       onCanPlay={() => { setIsBuffering(false); clearRecoveryTimers(); setPlayerStatus('ready'); }}
+                       onCanPlayThrough={() => { setIsBuffering(false); clearRecoveryTimers(); setPlayerStatus('ready'); }}
+                       onPlaying={() => { setHasPlayedFrame(true); setIsBuffering(false); clearRecoveryTimers(); setPlayerStatus('ready'); setMediaErrorDetails(''); }}
+                       onWaiting={event => {
+                         const video = event.currentTarget;
+                         if (!video.paused && video.readyState < 3 && hasPlayedFrame) setIsBuffering(true);
+                         scheduleCurrentStallRecovery(video);
+                       }}
+                       onStalled={event => {
+                         const video = event.currentTarget;
+                         if (!video.paused && video.readyState < 3 && hasPlayedFrame) setIsBuffering(true);
+                         scheduleCurrentStallRecovery(video);
+                       }}
+                       onError={() => { setIsBuffering(false); advanceStreamSource(activeVideoSource.url); }} />
+                  {!hasPlayedFrame && playerStatus === 'loading' && <div className="player-stream-overlay" role="status" aria-label="Loading video" style={{ position: 'absolute', inset: 0, zIndex: 2, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(0,0,0,0.78)', pointerEvents: 'none' }}>
+                    <span className="player-snake-loader" aria-label="Loading video" role="img">{Array.from({ length: 8 }, (_, index) => <i key={index} />)}</span>
+                  </div>}
+                  {hasPlayedFrame && isBuffering && <div className="player-buffering-overlay" role="status" aria-label="Buffering video" style={{ position: 'absolute', inset: 0, zIndex: 2, display: 'flex', alignItems: 'center', justifyContent: 'center', pointerEvents: 'none' }}>
+                    <span aria-hidden="true" style={{ width: '42px', height: '42px', display: 'grid', placeItems: 'center', borderRadius: '9999px', background: 'rgba(0,0,0,0.20)', pointerEvents: 'none' }}>
+                      <svg viewBox="0 0 40 40" width="24" height="24" fill="none" style={{ display: 'block' }}>
+                        <circle cx="20" cy="20" r="14" stroke="rgba(255,255,255,0.25)" strokeWidth="3" />
+                        <path d="M20 6a14 14 0 0 1 14 14" stroke="#fff" strokeWidth="3" strokeLinecap="round">
+                          <animateTransform attributeName="transform" type="rotate" from="0 20 20" to="360 20 20" dur="0.8s" repeatCount="indefinite" />
+                        </path>
+                      </svg>
+                    </span>
+                  </div>}
+                  {playerStatus === 'error' && <div className="player-stream-overlay" role="alert" aria-live="polite" style={{ position: 'absolute', inset: 0, zIndex: 3, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '12px', padding: '24px', textAlign: 'center', color: '#fff', background: 'rgba(0,0,0,0.78)' }}>
+                    <strong>We couldn’t load this video right now</strong><small>Please try again or switch to another link.</small>
+                    <div className="player-error-actions">
                       <button type="button" className="player-retry-button" onClick={retryPlayback}>TRY AGAIN</button>
                       <a className="player-archive-link" href={selectedVideoLink} target="_blank" rel="noreferrer">OPEN ON ARCHIVE</a>
-                    </div>}
-                    {playerStatus === 'error' && new URLSearchParams(window.location.search).get('debug') === '1' && mediaErrorDetails && <details className="player-debug-details"><summary>Playback diagnostics</summary><pre>{mediaErrorDetails}</pre></details>}
+                    </div>
+                    {new URLSearchParams(window.location.search).get('debug') === '1' && mediaErrorDetails && <details className="player-debug-details"><summary>Playback diagnostics</summary><pre>{mediaErrorDetails}</pre></details>}
                   </div>}
                 </>
                   : <div className="player-unavailable player-error-state" role="alert"><span className="player-error-mark" aria-hidden="true">!</span><strong>We couldn’t load this video right now</strong><p>Please try again or switch to another link.</p><div className="player-error-actions">{lastPlayableSourcesRef.current.sources.length > 0 && <button type="button" className="player-retry-button" onClick={retryPlayback}>TRY AGAIN</button>}<a className="player-archive-link" href={selectedVideoLink} target="_blank" rel="noreferrer">OPEN ON ARCHIVE</a></div>{new URLSearchParams(window.location.search).get('debug') === '1' && mediaErrorDetails && <details className="player-debug-details"><summary>Playback diagnostics</summary><pre>{mediaErrorDetails}</pre></details>}</div>}
