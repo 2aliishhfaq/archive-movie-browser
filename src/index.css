@@ -2547,6 +2547,7 @@ html.reelbox-player-open body > :is(iframe, .adsbygoogle, [id*="adsterra" i], [c
   margin: 22px 0 30px;
 }
 .ad-banner-modal {
+  order: 6;
   flex: 0 0 auto;
   width: calc(100% - 40px);
   margin: 0 20px 20px;
