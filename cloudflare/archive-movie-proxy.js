@@ -694,6 +694,23 @@ export default {
       }
       return handleCatalog(request, ctx);
     }
+    // Dedicated attachment route. It shares the same Archive allowlist,
+    // redirect validation, rate limit, and streaming response path as playback.
+    if (url.pathname === "/download") {
+      if (!["GET", "HEAD"].includes(request.method)) {
+        return Response.json({ error: "Method not allowed" }, {
+          status: 405, headers: { ...jsonHeaders, Allow: "GET, HEAD, OPTIONS" }
+        });
+      }
+      const limited = await enforceRateLimit(request, env, "stream");
+      if (limited) return limited;
+      const downloadUrl = new URL("/stream", url.origin);
+      downloadUrl.searchParams.set("url", url.searchParams.get("url") || "");
+      downloadUrl.searchParams.set("download", "1");
+      downloadUrl.searchParams.set("filename", url.searchParams.get("filename") || "Reelbox Movie.mp4");
+      return handleStreamProxy(new Request(downloadUrl, request), ctx);
+    }
+
     const streamKeyMatch = url.pathname.match(/^\/stream\/([A-Za-z0-9_-]{1,12000})$/);
     if (streamKeyMatch) {
       if (!["GET", "HEAD"].includes(request.method)) {
