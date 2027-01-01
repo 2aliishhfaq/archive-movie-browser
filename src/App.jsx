@@ -1,5 +1,5 @@
 import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ARCHIVE_STREAM_PROXY, addArchiveStreamProxyFallbacks, getArchiveDownloadProxyUrl, prefersEdgeStreamProxy } from './services/archiveStream.js';
+import { ARCHIVE_STREAM_PROXY, addArchiveStreamProxyFallbacks, getArchiveDownloadProxyUrl, prefersEdgeStreamProxy, isArchiveWorkerCircuitOpen, recordArchiveWorkerFailure, recordArchiveWorkerSuccess } from './services/archiveStream.js';
 import { isAdminPath } from './services/appRoutes.js';
 import { normalizeSelectedMovie } from './services/movieSelection.js';
 import { normalizeMovieLinks } from './services/movieLinks.js';
@@ -433,7 +433,21 @@ function MoviePlayerModal({
     const debugPlayback = new URLSearchParams(window.location.search).get('debug') === '1';
     console.warn('[ReelBox playback recovery]', diagnostics);
     setMediaErrorDetails('');
-    if (sourceUrl.includes('/stream/')) {
+
+    const continueFailover = () => {
+      setPlayback(current => {
+        if (isArchiveWorkerCircuitOpen() && current?.sources?.some(source => source?.server === 'CLOUDFLARE-WORKER')) {
+          const directSources = current.sources.filter(source => source?.server !== 'CLOUDFLARE-WORKER');
+          console.warn('[ReelBox stream circuit] Worker routes skipped; retrying direct Archive sources.');
+          return directSources.length
+            ? { ...current, status: 'ready', sources: directSources, index: 0, resumeAt: getFailoverResumeTime(video?.currentTime, video?.duration) }
+            : { ...current, status: 'fallback', sources: [], index: 0, resumeAt: 0 };
+        }
+        return advanceArchivePlaybackSource(current, sourceUrl, video?.currentTime, video?.duration);
+      });
+    };
+
+    if (failedSource?.server === 'CLOUDFLARE-WORKER' || sourceUrl.includes('/stream/')) {
       (async () => {
         const controller = new AbortController();
         const timeoutId = window.setTimeout(() => controller.abort(), 9000);
@@ -442,23 +456,29 @@ function MoviePlayerModal({
           diagnostics.httpStatus = response.status;
           diagnostics.proxyError = response.headers.get('X-Proxy-Error') || null;
           diagnostics.contentType = response.headers.get('Content-Type') || null;
-          console.warn('[ReelBox stream probe]', diagnostics);
-          if (debugPlayback) setMediaErrorDetails(JSON.stringify(diagnostics, null, 2));
+          let body = '';
+          if (!response.ok || diagnostics.proxyError) {
+            try { body = (await response.clone().text()).slice(0, 1200); } catch { /* Status/header classification remains available. */ }
+          }
+          const failure = recordArchiveWorkerFailure({ status: response.status, proxyError: diagnostics.proxyError, body });
+          if (response.ok) recordArchiveWorkerSuccess();
+          if (debugPlayback) { diagnostics.circuit = failure; setMediaErrorDetails(JSON.stringify(diagnostics, null, 2)); }
+          console.warn('[ReelBox stream probe]', { status: response.status, proxyError: diagnostics.proxyError, circuitOpened: failure.opened });
           try { await response.body?.cancel(); } catch { /* Diagnostic only. */ }
         } catch (error) {
+          const failure = recordArchiveWorkerFailure({ networkError: true });
           diagnostics.probeError = error?.name === 'AbortError' ? 'Probe timed out after 9 seconds' : (error?.message || String(error));
-          console.warn('[ReelBox stream probe failed]', diagnostics);
-          if (debugPlayback) setMediaErrorDetails(JSON.stringify(diagnostics, null, 2));
-        } finally { window.clearTimeout(timeoutId); }
+          if (debugPlayback) { diagnostics.circuit = failure; setMediaErrorDetails(JSON.stringify(diagnostics, null, 2)); }
+          console.warn('[ReelBox stream probe failed]', { error: diagnostics.probeError, circuitOpened: failure.opened });
+        } finally {
+          window.clearTimeout(timeoutId);
+          continueFailover();
+        }
       })();
-    } else if (debugPlayback) {
-      setMediaErrorDetails(JSON.stringify(diagnostics, null, 2));
+      return;
     }
-    const hasNextSource = (playback?.index || 0) + 1 < (playback?.sources?.length || 0);
-    setPlayerStatus(hasNextSource ? 'loading' : 'error');
-    setPlayback(current => advanceArchivePlaybackSource(
-      current, sourceUrl, video?.currentTime, video?.duration
-    ));
+    if (debugPlayback) setMediaErrorDetails(JSON.stringify(diagnostics, null, 2));
+    continueFailover();
   }, [clearRecoveryTimers, playback?.index, playback?.sources, setMediaErrorDetails, setPlayerStatus, setPlayback]);
 
   const scheduleStallRecovery = useCallback((video, sourceUrl) => {
@@ -527,6 +547,13 @@ function MoviePlayerModal({
       anchor.click();
       anchor.remove();
       setDownloadState('downloading');
+      const downloadHost = (() => { try { return new URL(downloadTargetUrl).hostname; } catch { return ''; } })();
+      if (downloadHost !== new URL(ARCHIVE_STREAM_PROXY).hostname) {
+        // The quota circuit intentionally routes downloads straight to Archive;
+        // do not issue a Worker verification request while the circuit is open.
+        setDownloadState('started');
+        return;
+      }
 
       // Probe headers in parallel only to surface a retry/copy fallback. The
       // download itself is already triggered and never waits for this request.
@@ -759,7 +786,7 @@ function MoviePlayerModal({
                        onEnded={() => { setIsBuffering(false); clearWatchProgress(watchProgressId); }}
                        onLoadStart={() => setPlayerStatus('loading')}
                        onLoadedData={() => { setHasPlayedFrame(true); setIsBuffering(false); clearRecoveryTimers(); setPlayerStatus('ready'); setMediaErrorDetails(''); onPlaybackReady?.(); }}
-                       onCanPlay={() => { setIsBuffering(false); clearRecoveryTimers(); setPlayerStatus('ready'); }}
+                       onCanPlay={() => { if (activeVideoSource?.server === 'CLOUDFLARE-WORKER') recordArchiveWorkerSuccess(); setIsBuffering(false); clearRecoveryTimers(); setPlayerStatus('ready'); }}
                        onCanPlayThrough={() => { setIsBuffering(false); clearRecoveryTimers(); setPlayerStatus('ready'); }}
                        onPlaying={() => { setHasPlayedFrame(true); setIsBuffering(false); clearRecoveryTimers(); setPlayerStatus('ready'); setMediaErrorDetails(''); }}
                        onWaiting={event => {

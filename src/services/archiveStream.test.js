@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { ARCHIVE_STREAM_PROXY, FMP4_INITIAL_RANGE_CHUNK_BYTES, FMP4_RANGE_CHUNK_BYTES, getFmp4RangeChunkBytes, getArchiveStreamUrl, getArchiveDownloadProxyUrl, isFmp4FileName } from './archiveStream.js';
+import { ARCHIVE_STREAM_PROXY, ARCHIVE_WORKER_QUOTA_RESET_KEY, FMP4_INITIAL_RANGE_CHUNK_BYTES, FMP4_RANGE_CHUNK_BYTES, getFmp4RangeChunkBytes, getArchiveStreamUrl, getArchiveDownloadProxyUrl, isFmp4FileName, getNextUtcMidnight, isArchiveWorkerCircuitOpen, recordArchiveWorkerFailure, clearArchiveWorkerCircuit, addArchiveStreamProxyFallbacks } from './archiveStream.js';
 
 test('stages small startup ranges and retains high-throughput steady-state chunks', () => {
   assert.equal(FMP4_INITIAL_RANGE_CHUNK_BYTES, 1024 * 1024);
@@ -97,9 +97,7 @@ test('prefers direct Archive CDN sources and keeps Cloudflare Worker as fallback
   assert.equal(ordered[1].server, 'D2');
   assert.equal(new URL(ordered[2].url).hostname, 'archive-movie-proxy.2aliishhfaq.workers.dev');
   assert.equal(ordered[2].server, 'CLOUDFLARE-WORKER');
-  assert.equal(new URL(ordered[3].url).hostname, 'archive-movie-proxy.2aliishhfaq.workers.dev');
-  assert.equal(ordered[3].server, 'CLOUDFLARE-WORKER');
-  assert.equal(ordered.length, 4);
+  assert.equal(ordered.length, 3, 'same item/file must have only one Worker fallback across storage hosts');
   const nonArchive = { server: 'OTHER', url: 'https://example.com/video.mp4' };
   assert.deepEqual(addArchiveStreamProxyFallbacks([nonArchive]), [nonArchive]);
 });
@@ -145,7 +143,7 @@ test('keeps the last rendered video frame visible and renders one compact seek/b
   assert.ok(app.includes('onWaiting={event => {'));
   assert.ok(app.includes('onStalled={event => {'));
   assert.ok(app.includes('onSeeked={event => { setIsBuffering(false)'));
-  assert.ok(app.includes('onCanPlay={() => { setIsBuffering(false)'));
+  assert.ok(app.includes("onCanPlay={() => { if (activeVideoSource?.server === 'CLOUDFLARE-WORKER') recordArchiveWorkerSuccess(); setIsBuffering(false)"));
   assert.ok(app.includes('onCanPlayThrough={() => { setIsBuffering(false)'));
   assert.ok(app.includes('onPlaying={() => { setHasPlayedFrame(true); setIsBuffering(false)'));
   assert.ok(app.includes('onPause={event => {'));
@@ -196,4 +194,69 @@ test('keeps banner slots persistent, social bar singleton, and popunder on an ex
   assert.match(styles, /not\(\[data-reelbox-social-surface\]\)\s*\{\s*visibility: hidden/);
   assert.doesNotMatch(styles, /\.ad-banner-modal\s*\{\s*display:\s*none/);
   assert.doesNotMatch(styles, /html\.reelbox-video-fullscreen body iframe\[src\*="bancadeltempoidea\.org"\]\{display:none/);
+});
+
+
+test('429 and Cloudflare 1027 quota errors trip the Worker until the next UTC midnight', () => {
+  const storage = new Map();
+  globalThis.localStorage = { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value), removeItem: key => storage.delete(key) };
+  clearArchiveWorkerCircuit();
+  const now = Date.UTC(2027, 0, 1, 18, 30, 0);
+  const expectedReset = Date.UTC(2027, 0, 2, 0, 0, 0);
+  assert.equal(getNextUtcMidnight(now), expectedReset);
+  const quota = recordArchiveWorkerFailure({ status: 429 }, now);
+  assert.equal(quota.opened, true);
+  assert.equal(quota.resetAtUtc, expectedReset);
+  assert.equal(storage.get(ARCHIVE_WORKER_QUOTA_RESET_KEY), String(expectedReset));
+  assert.equal(isArchiveWorkerCircuitOpen(now), true);
+  assert.equal(isArchiveWorkerCircuitOpen(expectedReset - 1), true);
+  assert.equal(isArchiveWorkerCircuitOpen(expectedReset), false);
+  assert.equal(recordArchiveWorkerFailure({ status: 403, proxyError: 'QUOTA_EXCEEDED' }, now).reason, 'quota');
+  assert.equal(recordArchiveWorkerFailure({ status: 403, body: 'Cloudflare error 1027' }, now).reason, 'quota');
+  clearArchiveWorkerCircuit();
+  delete globalThis.localStorage;
+});
+
+test('open quota circuit sends playback directly to Archive and re-enables Worker after UTC midnight', () => {
+  clearArchiveWorkerCircuit();
+  const now = Date.UTC(2027, 0, 1, 23, 59, 0);
+  recordArchiveWorkerFailure({ status: 429 }, now);
+  const direct = { server: 'D1', url: 'https://ia801.us.archive.org/12/items/id/movie.mp4' };
+  assert.deepEqual(addArchiveStreamProxyFallbacks([direct]), [direct]);
+  assert.equal(getArchiveDownloadProxyUrl(direct.url, 'movie.mp4'), direct.url);
+  const nextUtcDay = Date.UTC(2027, 0, 2, 0, 0, 0);
+  assert.equal(isArchiveWorkerCircuitOpen(nextUtcDay), false);
+  const recovered = addArchiveStreamProxyFallbacks([direct]);
+  assert.equal(recovered.length, 2);
+  assert.equal(recovered[1].server, 'CLOUDFLARE-WORKER');
+  clearArchiveWorkerCircuit();
+});
+
+test('two consecutive Worker 503/network failures open a short 20-minute cooldown', () => {
+  clearArchiveWorkerCircuit();
+  const now = Date.UTC(2027, 0, 1, 12, 0, 0);
+  assert.equal(recordArchiveWorkerFailure({ status: 503 }, now).opened, false);
+  const second = recordArchiveWorkerFailure({ networkError: true }, now + 1000);
+  assert.equal(second.opened, true);
+  assert.equal(second.resetAtUtc, now + 1000 + 20 * 60 * 1000);
+  assert.equal(isArchiveWorkerCircuitOpen(now + 2000), true);
+  assert.equal(isArchiveWorkerCircuitOpen(second.resetAtUtc), false);
+  clearArchiveWorkerCircuit();
+});
+
+test('deduplicates Worker fallbacks for the same Archive item/file across storage hosts', () => {
+  clearArchiveWorkerCircuit();
+  const sources = addArchiveStreamProxyFallbacks([{ server: 'D1', url: 'https://ia801.us.archive.org/12/items/id/movie.mp4' }, { server: 'D2', url: 'https://ia802.us.archive.org/12/items/id/movie.mp4' }]);
+  assert.equal(sources.filter(source => source.server === 'CLOUDFLARE-WORKER').length, 1);
+  assert.equal(sources.length, 3);
+});
+
+test('keeps the circuit breaker in memory when localStorage access is blocked', () => {
+  clearArchiveWorkerCircuit();
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, get() { throw new Error('storage blocked'); } });
+  const now = Date.UTC(2027, 0, 1, 9, 0, 0);
+  recordArchiveWorkerFailure({ status: 429 }, now);
+  assert.equal(isArchiveWorkerCircuitOpen(now), true);
+  delete globalThis.localStorage;
+  clearArchiveWorkerCircuit();
 });

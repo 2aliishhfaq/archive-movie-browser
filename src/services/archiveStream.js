@@ -1,6 +1,72 @@
 export const ARCHIVE_STREAM_PROXY = 'https://archive-movie-proxy.2aliishhfaq.workers.dev';
 export const FMP4_INITIAL_RANGE_CHUNK_BYTES = 1024 * 1024;
 export const FMP4_RANGE_CHUNK_BYTES = 8 * 1024 * 1024;
+export const ARCHIVE_WORKER_QUOTA_RESET_KEY = 'reelbox_cf_quota_reset_at_utc';
+export const ARCHIVE_WORKER_FAILURE_COOLDOWN_MS = 20 * 60 * 1000;
+
+let memoryResetAtUtc = 0;
+let consecutiveWorkerFailures = 0;
+
+export function getNextUtcMidnight(now = Date.now()) {
+  const date = new Date(now);
+  return Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate() + 1, 0, 0, 0);
+}
+
+function readStoredResetAt() {
+  try {
+    const value = Number(globalThis.localStorage?.getItem(ARCHIVE_WORKER_QUOTA_RESET_KEY));
+    if (Number.isFinite(value) && value > 0) return value;
+  } catch { /* Private browsing may block localStorage; page memory remains available. */ }
+  return memoryResetAtUtc;
+}
+
+function writeResetAt(resetAtUtc) {
+  memoryResetAtUtc = resetAtUtc;
+  try { globalThis.localStorage?.setItem(ARCHIVE_WORKER_QUOTA_RESET_KEY, String(resetAtUtc)); } catch { /* Memory fallback. */ }
+}
+
+export function getArchiveWorkerCircuitResetAt(now = Date.now()) {
+  const resetAtUtc = readStoredResetAt();
+  if (!resetAtUtc || now < resetAtUtc) return resetAtUtc;
+  memoryResetAtUtc = 0;
+  try { globalThis.localStorage?.removeItem(ARCHIVE_WORKER_QUOTA_RESET_KEY); } catch { /* Optional storage. */ }
+  consecutiveWorkerFailures = 0;
+  return 0;
+}
+
+export function isArchiveWorkerCircuitOpen(now = Date.now()) {
+  return getArchiveWorkerCircuitResetAt(now) > now;
+}
+
+export function recordArchiveWorkerFailure({ status = 0, proxyError = '', body = '', networkError = false } = {}, now = Date.now()) {
+  const quotaFailure = Number(status) === 429 || /1027|QUOTA_EXCEEDED/i.test(String(proxyError) + ' ' + String(body));
+  if (quotaFailure) {
+    consecutiveWorkerFailures = 0;
+    const resetAtUtc = getNextUtcMidnight(now);
+    writeResetAt(resetAtUtc);
+    console.warn('[ReelBox stream circuit] Worker daily quota exhausted; using direct Archive until UTC reset.', { resetAtUtc });
+    return { opened: true, reason: 'quota', resetAtUtc };
+  }
+  if (Number(status) === 503 || networkError) {
+    consecutiveWorkerFailures += 1;
+    if (consecutiveWorkerFailures >= 2) {
+      const resetAtUtc = now + ARCHIVE_WORKER_FAILURE_COOLDOWN_MS;
+      writeResetAt(resetAtUtc);
+      consecutiveWorkerFailures = 0;
+      console.warn('[ReelBox stream circuit] Worker failed twice; using direct Archive during cooldown.', { resetAtUtc });
+      return { opened: true, reason: 'unavailable', resetAtUtc };
+    }
+  } else consecutiveWorkerFailures = 0;
+  return { opened: false, reason: 'worker-failure', resetAtUtc: getArchiveWorkerCircuitResetAt(now) };
+}
+
+export function clearArchiveWorkerCircuit() {
+  memoryResetAtUtc = 0;
+  consecutiveWorkerFailures = 0;
+  try { globalThis.localStorage?.removeItem(ARCHIVE_WORKER_QUOTA_RESET_KEY); } catch { /* Optional storage. */ }
+}
+
+export function recordArchiveWorkerSuccess() { consecutiveWorkerFailures = 0; }
 
 export function getFmp4RangeChunkBytes(offset, isSeekStart = false) {
   return isSeekStart || offset === 0 ? FMP4_INITIAL_RANGE_CHUNK_BYTES : FMP4_RANGE_CHUNK_BYTES;
@@ -66,6 +132,7 @@ export function getArchiveDownloadProxyUrl(source, fileName = '') {
     const target = new URL(source);
     if (target.protocol !== 'https:' || !ARCHIVE_HOST(target.hostname.toLowerCase())) return null;
     if (!FMP4_EXTENSION.test(target.pathname)) return null;
+    if (isArchiveWorkerCircuitOpen()) return target.toString();
     const proxy = new URL('/download', ARCHIVE_STREAM_PROXY);
     proxy.searchParams.set('url', target.toString());
     const safeName = String(fileName || '').split('/').filter(Boolean).pop() || '';
@@ -86,6 +153,7 @@ export function addArchiveStreamProxyFallbacks(sources = []) {
   const direct = [];
   const proxyFallbacks = [];
   const seen = new Set();
+  const seenWorkerFiles = new Set();
   const add = (target, source) => {
     if (!source || typeof source.url !== 'string' || seen.has(source.url)) return;
     seen.add(source.url);
@@ -93,8 +161,14 @@ export function addArchiveStreamProxyFallbacks(sources = []) {
   };
   for (const source of Array.isArray(sources) ? sources : []) {
     add(direct, source);
+    if (isArchiveWorkerCircuitOpen()) continue;
     const proxyUrl = getArchiveStreamProxyUrl(source.url);
-    if (proxyUrl) add(proxyFallbacks, { ...source, server: 'CLOUDFLARE-WORKER', url: proxyUrl });
+    if (!proxyUrl) continue;
+    let fileKey = '';
+    try { fileKey = new URL(source.url).pathname; } catch { /* Invalid source URL. */ }
+    if (fileKey && seenWorkerFiles.has(fileKey)) continue;
+    if (fileKey) seenWorkerFiles.add(fileKey);
+    add(proxyFallbacks, { ...source, server: 'CLOUDFLARE-WORKER', url: proxyUrl });
   }
   return [...direct, ...proxyFallbacks];
 }
