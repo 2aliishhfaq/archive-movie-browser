@@ -6,6 +6,7 @@ export const ARCHIVE_WORKER_FAILURE_COOLDOWN_MS = 20 * 60 * 1000;
 
 let memoryResetAtUtc = 0;
 let consecutiveWorkerFailures = 0;
+let postResetProbePending = false;
 
 export function getNextUtcMidnight(now = Date.now()) {
   const date = new Date(now);
@@ -29,6 +30,7 @@ export function getArchiveWorkerCircuitResetAt(now = Date.now()) {
   const resetAtUtc = readStoredResetAt();
   if (!resetAtUtc || now < resetAtUtc) return resetAtUtc;
   memoryResetAtUtc = 0;
+  postResetProbePending = true;
   try { globalThis.localStorage?.removeItem(ARCHIVE_WORKER_QUOTA_RESET_KEY); } catch { /* Optional storage. */ }
   consecutiveWorkerFailures = 0;
   return 0;
@@ -47,6 +49,14 @@ export function recordArchiveWorkerFailure({ status = 0, proxyError = '', body =
     console.warn('[ReelBox stream circuit] Worker daily quota exhausted; using direct Archive until UTC reset.', { resetAtUtc });
     return { opened: true, reason: 'quota', resetAtUtc };
   }
+  if (postResetProbePending && (Number(status) === 503 || networkError)) {
+    postResetProbePending = false;
+    consecutiveWorkerFailures = 0;
+    const resetAtUtc = now + ARCHIVE_WORKER_FAILURE_COOLDOWN_MS;
+    writeResetAt(resetAtUtc);
+    console.warn('[ReelBox stream circuit] First post-reset Worker probe failed; using direct Archive during cooldown.', { resetAtUtc });
+    return { opened: true, reason: 'post-reset-unavailable', resetAtUtc };
+  }
   if (Number(status) === 503 || networkError) {
     consecutiveWorkerFailures += 1;
     if (consecutiveWorkerFailures >= 2) {
@@ -56,17 +66,18 @@ export function recordArchiveWorkerFailure({ status = 0, proxyError = '', body =
       console.warn('[ReelBox stream circuit] Worker failed twice; using direct Archive during cooldown.', { resetAtUtc });
       return { opened: true, reason: 'unavailable', resetAtUtc };
     }
-  } else consecutiveWorkerFailures = 0;
+  } else { consecutiveWorkerFailures = 0; postResetProbePending = false; }
   return { opened: false, reason: 'worker-failure', resetAtUtc: getArchiveWorkerCircuitResetAt(now) };
 }
 
 export function clearArchiveWorkerCircuit() {
   memoryResetAtUtc = 0;
   consecutiveWorkerFailures = 0;
+  postResetProbePending = false;
   try { globalThis.localStorage?.removeItem(ARCHIVE_WORKER_QUOTA_RESET_KEY); } catch { /* Optional storage. */ }
 }
 
-export function recordArchiveWorkerSuccess() { consecutiveWorkerFailures = 0; }
+export function recordArchiveWorkerSuccess() { consecutiveWorkerFailures = 0; postResetProbePending = false; }
 
 export function getFmp4RangeChunkBytes(offset, isSeekStart = false) {
   return isSeekStart || offset === 0 ? FMP4_INITIAL_RANGE_CHUNK_BYTES : FMP4_RANGE_CHUNK_BYTES;

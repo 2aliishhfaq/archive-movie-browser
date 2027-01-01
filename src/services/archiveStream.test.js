@@ -260,3 +260,18 @@ test('keeps the circuit breaker in memory when localStorage access is blocked', 
   delete globalThis.localStorage;
   clearArchiveWorkerCircuit();
 });
+
+
+test('first Worker failure on the first probe after UTC reset reopens a 20-minute cooldown', () => {
+  clearArchiveWorkerCircuit();
+  const now = Date.UTC(2027, 0, 1, 23, 59, 0);
+  const midnight = Date.UTC(2027, 0, 2, 0, 0, 0);
+  recordArchiveWorkerFailure({ status: 429 }, now);
+  assert.equal(isArchiveWorkerCircuitOpen(midnight), false);
+  const firstProbe = recordArchiveWorkerFailure({ status: 503 }, midnight + 1000);
+  assert.equal(firstProbe.opened, true);
+  assert.equal(firstProbe.reason, 'post-reset-unavailable');
+  assert.equal(firstProbe.resetAtUtc, midnight + 1000 + 20 * 60 * 1000);
+  assert.equal(isArchiveWorkerCircuitOpen(midnight + 2000), true);
+  clearArchiveWorkerCircuit();
+});
