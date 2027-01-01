@@ -144,7 +144,7 @@ export function decadeLabel(decade, decadeTo = null) {
 function uploadDates(from, to) {
   const clauses = [];
   for (let year = Math.max(from, 2000); year <= Math.min(to, new Date().getFullYear()); year++) {
-    clauses.push(`(year:${year} AND publicdate:[${year} TO ${year + 1}])`);
+    clauses.push(`(year:${year} AND publicdate:${year}*)`);
   }
   return clauses.length ? ` AND NOT (${clauses.join(' OR ')})` : '';
 }
