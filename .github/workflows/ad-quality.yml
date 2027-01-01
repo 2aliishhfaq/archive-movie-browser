@@ -1,0 +1,41 @@
+name: ReelBox quality checks
+
+on:
+  push:
+    branches:
+      - feat/admin-maintenance-mode
+  pull_request:
+    branches:
+      - feat/admin-maintenance-mode
+
+permissions:
+  contents: read
+
+concurrency:
+  group: reelbox-quality-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install root dependencies
+        run: npm ci
+      - name: Lint
+        run: npm run lint
+      - name: Unit tests
+        run: npm test
+      - name: Streaming tests
+        run: npm run test:stream
+      - name: MCP tests
+        run: npm test --prefix mcp
+      - name: Production build
+        run: npm run build
