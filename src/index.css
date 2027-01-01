@@ -1114,14 +1114,13 @@
 .player-debug-details summary{cursor:pointer;padding:8px 0}
 .player-debug-details pre{max-height:120px;overflow:auto;margin:4px 0 0;padding:10px;background:#050607;border:1px solid #30333a;color:#c4c7ce;white-space:pre-wrap;overflow-wrap:anywhere}
 html.reelbox-player-open{overflow:hidden}
-html.reelbox-player-open body>iframe,
-html.reelbox-player-open body>div[style*="position: fixed"],
-html.reelbox-player-open body>div[style*="position:fixed"],
-html.reelbox-player-open body>a[style*="position: fixed"],
-html.reelbox-player-open body>a[style*="position:fixed"],
-html.reelbox-player-open [data-reelbox-adsterra="social-bar"],
-html.reelbox-player-open iframe[src*="bancadeltempoidea.org"],
-html.reelbox-player-open iframe[src*="aarems.org"]{
+html.reelbox-player-open body>iframe:not([data-reelbox-social-surface]),
+html.reelbox-player-open body>div[style*="position: fixed"]:not([data-reelbox-social-surface]),
+html.reelbox-player-open body>div[style*="position:fixed"]:not([data-reelbox-social-surface]),
+html.reelbox-player-open body>a[style*="position: fixed"]:not([data-reelbox-social-surface]),
+html.reelbox-player-open body>a[style*="position:fixed"]:not([data-reelbox-social-surface]),
+html.reelbox-player-open iframe[src*="bancadeltempoidea.org"]:not([data-reelbox-social-surface]),
+html.reelbox-player-open iframe[src*="aarems.org"]:not([data-reelbox-social-surface]){
   display:none!important;visibility:hidden!important;pointer-events:none!important
 }
 .ad-banner{
@@ -2223,7 +2222,7 @@ html.reelbox-player-open body > :is(iframe, .adsbygoogle, [id*="adsterra" i], [c
 }
 
 @media (min-width: 0px) {
-  html.reelbox-player-open body > *:not(#root) {
+  html.reelbox-player-open body > *:not(#root):not([data-reelbox-social-surface]) {
     visibility: hidden !important;
     pointer-events: none !important;
   }
@@ -2569,11 +2568,11 @@ html.reelbox-video-active body > a[style*="position:fixed"] {
   visibility: hidden !important;
   pointer-events: none !important;
 }
-html.reelbox-player-open body > iframe,
-html.reelbox-player-open body > div[style*="position: fixed"],
-html.reelbox-player-open body > div[style*="position:fixed"],
-html.reelbox-player-open body > a[style*="position: fixed"],
-html.reelbox-player-open body > a[style*="position:fixed"] {
+html.reelbox-player-open body > iframe:not([data-reelbox-social-surface]),
+html.reelbox-player-open body > div[style*="position: fixed"]:not([data-reelbox-social-surface]),
+html.reelbox-player-open body > div[style*="position:fixed"]:not([data-reelbox-social-surface]),
+html.reelbox-player-open body > a[style*="position: fixed"]:not([data-reelbox-social-surface]),
+html.reelbox-player-open body > a[style*="position:fixed"]:not([data-reelbox-social-surface]) {
   visibility: hidden !important;
   pointer-events: none !important;
 }
