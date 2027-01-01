@@ -824,32 +824,35 @@ function MoviePlayerModal({
         {downloadState === 'copied' && <span className="download-success" role="status">Download link copied. Open it in your browser to retry.</span>}
       </div>
     </div>
-    {typeof window !== 'undefined' && window.innerHeight >= 760 && <AdBanner className="ad-banner-modal" />}
+    <AdBanner className="ad-banner-modal" />
   </section>;
 }
 
 function AdsterraGlobalScripts() {
   useEffect(() => {
+    // Adsterra is a page-lifetime singleton: SPA navigation and player state must
+    // never unload/reinject the social bar or change its availability.
+    if (window.__REELBOX_ADS_RUNTIME_STARTED__) return;
+    window.__REELBOX_ADS_RUNTIME_STARTED__ = true;
+
     const socialUrl = import.meta.env.VITE_ADSTERRA_SOCIAL_BAR_SCRIPT_URL;
-    const root = document.documentElement;
-    let cancelled = false;
-    let socialTimer = null;
-    let idleHandle = null;
     const debug = new URLSearchParams(window.location.search).get('debug') === '1';
-    const log = (message, details) => { if (debug) console.info('[ReelBox ads]', message, details || ''); };
-    const isSuppressed = () => root.classList.contains('reelbox-player-open') ||
-      Array.from(document.querySelectorAll('video')).some(video => !video.paused && !video.ended);
-    const syncVideoState = () => {
-      const active = Array.from(document.querySelectorAll('video')).some(video => !video.paused && !video.ended);
-      root.classList.toggle('reelbox-video-active', active);
+    const log = (message, details) => {
+      if (debug) console.info('[ReelBox ads]', message, details || '');
     };
-    const mountSocial = () => {
-      if (cancelled || !socialUrl || isSuppressed() || window.__REELBOX_SOCIAL_BAR_LOADED__) return;
-      if (document.querySelector('script[data-reelbox-adsterra="social-bar"]')) {
+    const markSocialSurfaces = () => {
+      Array.from(document.body.children).forEach(element => {
+        const socialContent = element.matches?.('iframe[src*="bancadeltempoidea.org"], a[href*="bancadeltempoidea.org"]') ||
+          element.querySelector?.('iframe[src*="bancadeltempoidea.org"], a[href*="bancadeltempoidea.org"]');
+        if (socialContent) element.setAttribute('data-reelbox-social-surface', 'true');
+      });
+    };
+
+    if (socialUrl && !window.__REELBOX_SOCIAL_BAR_LOADED__) {
+      const existing = document.querySelector('script[data-reelbox-adsterra="social-bar"]');
+      if (existing) {
         window.__REELBOX_SOCIAL_BAR_LOADED__ = true;
-        return;
-      }
-      try {
+      } else {
         const script = document.createElement('script');
         script.src = socialUrl;
         script.async = true;
@@ -858,48 +861,21 @@ function AdsterraGlobalScripts() {
         script.dataset.reelboxAdsterra = 'social-bar';
         window.__REELBOX_SOCIAL_BAR_LOADED__ = true;
         script.onerror = () => {
-          log('social-bar blocked or HTTP 403', { host: (() => { try { return new URL(socialUrl).hostname; } catch { return 'unknown'; } })() });
-          script.remove();
+          log('social-bar blocked or HTTP 403', {
+            host: (() => { try { return new URL(socialUrl).hostname; } catch { return 'unknown'; } })(),
+          });
         };
         document.body.appendChild(script);
         log('social-bar singleton mounted');
-      } catch (error) {
-        log('social-bar mount failed', { name: error?.name || 'Error' });
       }
-    };
-    const scheduleSocial = delay => {
-      if (!socialUrl || window.__REELBOX_SOCIAL_BAR_LOADED__ || socialTimer !== null || isSuppressed()) return;
-      socialTimer = window.setTimeout(() => {
-        socialTimer = null;
-        if ('requestIdleCallback' in window) idleHandle = window.requestIdleCallback(mountSocial, { timeout: 2500 });
-        else mountSocial();
-      }, delay);
-    };
-    const markPopunderGesture = event => {
-      const target = event.target instanceof Element ? event.target : null;
-      const allowed = Boolean(target?.closest('.view-all-button, .category-back-button, .pagination button'));
-      const critical = Boolean(target?.closest('.player-modal, video, .shelf-movie-card, .movie-card, .download-button, .close, .episode-tab'));
-      let gestureAllowed = allowed && !critical && !isSuppressed();
-      if (gestureAllowed && window.__REELBOX_POPUNDER_SCRIPT_ACTIVE__) {
-        try {
-          const now = Date.now();
-          const last = Number(window.localStorage.getItem('reelbox:adsterra:popunder:last') || 0);
-          const count = Math.max(0, Number.parseInt(window.sessionStorage.getItem('reelbox:adsterra:popunder:session-count') || '0', 10) || 0);
-          if ((last > 0 && now - last < 15 * 60 * 1000) || count >= 2) {
-            gestureAllowed = false;
-            log('popunder gesture skipped: frequency cap', { sessionCount: count });
-          } else {
-            window.localStorage.setItem('reelbox:adsterra:popunder:last', String(now));
-            window.sessionStorage.setItem('reelbox:adsterra:popunder:session-count', String(count + 1));
-          }
-        } catch {
-          gestureAllowed = false;
-          log('popunder gesture skipped: safe storage unavailable');
-        }
-      }
-      window.__REELBOX_POPUNDER_GESTURE_ALLOWED__ = gestureAllowed;
-      if (gestureAllowed) window.setTimeout(() => { window.__REELBOX_POPUNDER_GESTURE_ALLOWED__ = false; }, 0);
-    };
+    }
+
+    // Mark the provider's top-level floating surface so CSS can keep it below
+    // the player modal stacking layer without disabling its script or controls.
+    markSocialSurfaces();
+    const socialObserver = new MutationObserver(markSocialSurfaces);
+    socialObserver.observe(document.body, { childList: true, subtree: true });
+
     const armPopunderOpenGuard = () => {
       if (window.__REELBOX_POPUNDER_OPEN_GUARD__) return;
       const originalOpen = window.open;
@@ -914,98 +890,104 @@ function AdsterraGlobalScripts() {
       window.__REELBOX_POPUNDER_OPEN_GUARD__ = true;
     };
     window.__REELBOX_ARM_POPUNDER_GUARD__ = armPopunderOpenGuard;
+
+    const markPopunderGesture = event => {
+      const target = event.target instanceof Element ? event.target : null;
+      const allowed = Boolean(target?.closest(
+        '.view-all-button, .category-back-button, .pagination button, .category-filter, .category-chip, [data-reelbox-ad-trigger]'
+      ));
+      const critical = Boolean(target?.closest(
+        '.player-modal, .modal-backdrop, video, .shelf-movie-card, .movie-card, .download-button, .close, .episode-tab, .player-info'
+      ));
+      const gestureAllowed = allowed && !critical;
+      window.__REELBOX_POPUNDER_GESTURE_ALLOWED__ = gestureAllowed;
+      if (gestureAllowed) window.setTimeout(() => {
+        window.__REELBOX_POPUNDER_GESTURE_ALLOWED__ = false;
+      }, 0);
+    };
     window.addEventListener('click', markPopunderGesture, true);
-    const fullscreenChanged = () => {
-      root.classList.toggle('reelbox-video-fullscreen',
-        Boolean(document.fullscreenElement || document.webkitFullscreenElement));
-    };
-    const onMediaState = () => {
-      syncVideoState();
-      if (!isSuppressed()) scheduleSocial(1200);
-    };
-    const rootObserver = new MutationObserver(() => {
-      if (!isSuppressed()) scheduleSocial(1200);
-    });
-    rootObserver.observe(root, { attributes: true, attributeFilter: ['class'] });
-    document.addEventListener('playing', onMediaState, true);
-    document.addEventListener('pause', onMediaState, true);
-    document.addEventListener('ended', onMediaState, true);
-    document.addEventListener('fullscreenchange', fullscreenChanged);
-    document.addEventListener('webkitfullscreenchange', fullscreenChanged);
-    syncVideoState();
-    scheduleSocial(5000);
-    return () => {
-      cancelled = true;
-      if (socialTimer !== null) window.clearTimeout(socialTimer);
-      if (idleHandle !== null && 'cancelIdleCallback' in window) window.cancelIdleCallback(idleHandle);
-      rootObserver.disconnect();
-      document.removeEventListener('playing', onMediaState, true);
-      document.removeEventListener('pause', onMediaState, true);
-      document.removeEventListener('ended', onMediaState, true);
-      window.removeEventListener('click', markPopunderGesture, true);
-      if (window.__REELBOX_ARM_POPUNDER_GUARD__ === armPopunderOpenGuard) delete window.__REELBOX_ARM_POPUNDER_GUARD__;
-      document.removeEventListener('fullscreenchange', fullscreenChanged);
-      document.removeEventListener('webkitfullscreenchange', fullscreenChanged);
-      root.classList.remove('reelbox-video-fullscreen', 'reelbox-video-active');
-    };
+    log('ad runtime initialized');
   }, []);
 
   const tryPopunder = useCallback(reason => {
     const src = import.meta.env.VITE_ADSTERRA_POPUNDER_SCRIPT_URL;
     const allowedTriggers = new Set(['category-filter', 'view-all', 'pagination']);
     const debug = new URLSearchParams(window.location.search).get('debug') === '1';
-    const log = (message, details) => { if (debug) console.info('[ReelBox ads]', message, details || ''); };
-    if (!src || !allowedTriggers.has(reason)) return;
+    const log = (message, details) => {
+      if (debug) console.info('[ReelBox ads]', message, details || '');
+    };
+    if (!src || !allowedTriggers.has(reason) ||
+        window.__REELBOX_POPUNDER_GESTURE_ALLOWED__ !== true) return;
     if (document.documentElement.classList.contains('reelbox-player-open') ||
         Array.from(document.querySelectorAll('video')).some(video => !video.paused && !video.ended)) {
       log('popunder skipped: critical media UI active', { reason });
       return;
     }
-    const lastKey = 'reelbox:adsterra:popunder:last';
-    const countKey = 'reelbox:adsterra:popunder:session-count';
-    const cooldownMs = 15 * 60 * 1000;
-    try {
-      const now = Date.now();
-      const last = Number(window.localStorage.getItem(lastKey) || 0);
-      const sessionCount = Math.max(0, Number.parseInt(window.sessionStorage.getItem(countKey) || '0', 10) || 0);
-      if (last > 0 && now - last < cooldownMs) {
-        log('popunder skipped: 15-minute cooldown', { reason });
-        return;
-      }
-      if (sessionCount >= 2) {
-        log('popunder skipped: session cap reached', { reason });
-        return;
-      }
-      if (document.querySelector('script[data-reelbox-adsterra="popunder"]')) {
-        log('popunder skipped: script already mounted', { reason });
-        return;
-      }
-      // Fail closed if storage is unavailable: never bypass the frequency cap.
-      window.localStorage.setItem(lastKey, String(now));
-      window.sessionStorage.setItem(countKey, String(sessionCount + 1));
-      window.__REELBOX_ARM_POPUNDER_GUARD__?.();
-      window.__REELBOX_POPUNDER_SCRIPT_ACTIVE__ = true;
-      const script = document.createElement('script');
-      script.src = src;
-      script.async = true;
-      script.setAttribute('data-cfasync', 'false');
-      script.dataset.reelboxAdsterra = 'popunder';
-      script.onload = () => { script.remove(); };
-      script.onerror = () => {
-        window.__REELBOX_POPUNDER_SCRIPT_ACTIVE__ = false;
-        log('popunder blocked or HTTP 403', { reason });
-        script.remove();
-      };
-      document.head.appendChild(script);
-      log('popunder eligible browse trigger', { reason, sessionCount: sessionCount + 1 });
-    } catch (error) {
-      log('popunder skipped: safe storage unavailable', { name: error?.name || 'Error' });
+    if (document.querySelector('script[data-reelbox-adsterra="popunder"]')) {
+      log('popunder skipped: script already mounted', { reason });
+      return;
     }
+
+    const cooldownMs = 600000;
+    const storageKey = 'reelbox_popunder_last_ts';
+    const readLastTriggered = () => {
+      try {
+        const value = window.localStorage.getItem(storageKey);
+        if (value !== null) return Number(value) || 0;
+      } catch { /* Fall through to session storage. */ }
+      try {
+        const value = window.sessionStorage.getItem(storageKey);
+        if (value !== null) return Number(value) || 0;
+      } catch { /* Fall through to page memory. */ }
+      return Number(window.__REELBOX_POPUNDER_LAST_TS__) || 0;
+    };
+    const writeLastTriggered = timestamp => {
+      let stored = false;
+      try {
+        window.localStorage.setItem(storageKey, String(timestamp));
+        stored = true;
+      } catch { /* Fall through to session storage and memory. */ }
+      if (!stored) {
+        try {
+          window.sessionStorage.setItem(storageKey, String(timestamp));
+          stored = true;
+        } catch { /* Private mode can block both storage APIs. */ }
+      }
+      window.__REELBOX_POPUNDER_LAST_TS__ = timestamp;
+    };
+
+    const now = Date.now();
+    const lastTs = readLastTriggered();
+    const elapsed = now - lastTs;
+    if (lastTs > 0 && elapsed < cooldownMs) {
+      const remainingSeconds = Math.ceil((cooldownMs - elapsed) / 1000);
+      log('popunder skipped: 10-minute cooldown', { reason, remainingSeconds });
+      return;
+    }
+
+    writeLastTriggered(now);
+    window.__REELBOX_ARM_POPUNDER_GUARD__?.();
+    window.__REELBOX_POPUNDER_SCRIPT_ACTIVE__ = true;
+    const script = document.createElement('script');
+    script.src = src;
+    script.async = true;
+    script.setAttribute('data-cfasync', 'false');
+    script.dataset.reelboxAdsterra = 'popunder';
+    script.onload = () => { script.remove(); };
+    script.onerror = () => {
+      window.__REELBOX_POPUNDER_SCRIPT_ACTIVE__ = false;
+      log('popunder blocked or HTTP 403', { reason });
+      script.remove();
+    };
+    document.head.appendChild(script);
+    log('popunder triggered', { reason, cooldownMs, lastTs: now });
   }, []);
 
   useEffect(() => {
     window.__REELBOX_AD_INTENT__ = tryPopunder;
-    return () => { if (window.__REELBOX_AD_INTENT__ === tryPopunder) delete window.__REELBOX_AD_INTENT__; };
+    return () => {
+      if (window.__REELBOX_AD_INTENT__ === tryPopunder) delete window.__REELBOX_AD_INTENT__;
+    };
   }, [tryPopunder]);
   return null;
 }
@@ -1429,7 +1411,9 @@ function MovieBrowser() {
     document.documentElement.classList.add('reelbox-player-open');
     const suppressFloatingAds = () => {
       document.body.querySelectorAll('*').forEach(element => {
-        if (element.closest('#root') || element.closest('.modal-backdrop') || element.tagName === 'SCRIPT') return;
+        if (element.closest('#root') || element.closest('.modal-backdrop') || element.tagName === 'SCRIPT' ||
+            element.matches('iframe[src*="bancadeltempoidea.org"], a[href*="bancadeltempoidea.org"]') ||
+            element.querySelector('iframe[src*="bancadeltempoidea.org"], a[href*="bancadeltempoidea.org"]')) return;
         if (suppressedAds.has(element)) return;
         const position = window.getComputedStyle(element).position;
         if (position !== 'fixed' && position !== 'sticky') return;
@@ -1487,7 +1471,7 @@ function MovieBrowser() {
                 onMovieClick={selectMovie}
                 onViewAll={openCategory}
               />
-              {!selected && shelfIndex === 1 && shelfIndex < homeShelves.length - 1 && <AdBanner className="ad-banner-shelf" />}
+
             </React.Fragment>)}
           </div>
         : loading ? <div className="grid">{Array.from({length:12},(_,i)=><div className="skeleton-card" key={i}/>)}</div>
@@ -1498,7 +1482,7 @@ function MovieBrowser() {
         : !error && <div className="empty"><span>✳</span><h3>No films found</h3><p>Try another title or category.</p></div>}
       {!showHomeShelves && <div className="pagination"><button disabled={page===0 || loading} onClick={()=>{window.__REELBOX_AD_INTENT__?.('pagination');setPage(p=>Math.max(0,p-1));}}>← Previous</button><span>PAGE {page+1} OF {Math.max(1,Math.ceil(total/pageSize))}</span><button disabled={loading || (page+1)*pageSize>=total} onClick={()=>{window.__REELBOX_AD_INTENT__?.('pagination');setPage(p=>p+1);}}>Next →</button></div>}
     </section>
-    {!selected && (!showHomeShelves || homeShelves.length < 3) && <AdBanner className="ad-banner-footer" />}
+    <AdBanner className="ad-banner-footer" />
     <footer className="site-footer"><span>© {new Date().getFullYear()} REELBOX</span><span>Films worth finding.</span></footer>
     {showInstallNotice && <aside className="install-prompt" role="region" aria-label="Install Reelbox">
       <button className="install-dismiss" type="button" onClick={dismissInstallNotice} aria-label="Dismiss install prompt">×</button>
