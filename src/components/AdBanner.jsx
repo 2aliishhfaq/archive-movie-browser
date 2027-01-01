@@ -36,7 +36,12 @@ export default function AdBanner({ className = '' }) {
     script.dataset.reelboxBannerSlot = slotId;
     script.onerror = () => {
       const hasPayload = slot.childElementCount > 0 ||
-        Boolean(slot.querySelector('iframe, ins, img, a, [data-ad]'));
+        Boolean(slot.querySelector('iframe, ins, img, a, [data-ad]')) ||
+        Array.from(slot.parentElement?.children || []).some(element =>
+          element !== slot && element !== script &&
+          (element.matches?.('iframe, ins, img, a, [data-ad]') ||
+            element.querySelector?.('iframe, ins, img, a, [data-ad]'))
+        );
       if (!hasPayload) {
         setEmpty(true);
         const debug = new URLSearchParams(window.location.search).get('debug') === '1';
