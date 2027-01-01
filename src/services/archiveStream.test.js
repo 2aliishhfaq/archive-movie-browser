@@ -154,3 +154,36 @@ test('keeps the last rendered video frame visible during mid-playback buffering'
   assert.doesNotMatch(bufferingOverlay, /background: 'rgba\(0,0,0,0\.78\)'|opacity-0|bg-black/);
   assert.match(app, /\[selected\?\.id, selectedVideoLink\]/);
 });
+
+
+test('keeps banner slots persistent, social bar singleton, and popunder on an exact 10-minute cooldown', async () => {
+  const app = await readFile(new URL('../App.jsx', import.meta.url), 'utf8');
+  const banner = await readFile(new URL('../components/AdBanner.jsx', import.meta.url), 'utf8');
+  const styles = await readFile(new URL('../index.css', import.meta.url), 'utf8');
+
+  assert.match(app, /window\.__REELBOX_ADS_RUNTIME_STARTED__/);
+  assert.match(app, /window\.__REELBOX_SOCIAL_BAR_LOADED__ = true/);
+  assert.match(app, /socialObserver\.observe\(document\.body/);
+  assert.match(app, /window\.addEventListener\('click', markPopunderGesture, true\)/);
+  assert.match(app, /\.view-all-button, \.category-back-button, \.pagination button/);
+  assert.match(app, /\.player-modal, \.modal-backdrop, video, \.shelf-movie-card, \.movie-card, \.download-button, \.close, \.episode-tab/);
+  assert.match(app, /const cooldownMs = 600000/);
+  assert.match(app, /const storageKey = 'reelbox_popunder_last_ts'/);
+  assert.match(app, /window\.localStorage\.getItem\(storageKey\)/);
+  assert.match(app, /window\.sessionStorage\.getItem\(storageKey\)/);
+  assert.match(app, /window\.__REELBOX_POPUNDER_LAST_TS__/);
+  assert.match(app, /cooldownMs - elapsed/);
+  assert.doesNotMatch(app, /15 \* 60 \* 1000|session-count|sessionCount >=/);
+  assert.match(app, /<AdBanner className="ad-banner-footer" \/>/);
+  assert.match(app, /<AdBanner className="ad-banner-modal" \/>/);
+
+  assert.match(banner, /useId/);
+  assert.match(banner, /window\.__REELBOX_BANNER_SLOTS__/);
+  assert.match(banner, /script\.dataset\.reelboxBannerSlot = slotId/);
+  assert.doesNotMatch(banner, /setTimeout|clearTimeout|script\.remove\(\)/);
+  assert.match(banner, /script\.onerror/);
+  assert.match(banner, /if \(!hasPayload\)/);
+
+  assert.match(styles, /z-index: 9000 !important/);
+  assert.doesNotMatch(styles, /html\.reelbox-video-fullscreen body iframe\[src\*="bancadeltempoidea\.org"\]\{display:none/);
+});
