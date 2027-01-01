@@ -164,6 +164,7 @@ test('keeps banner slots persistent, social bar singleton, and popunder on an ex
   assert.match(app, /window\.__REELBOX_ADS_RUNTIME_STARTED__/);
   assert.match(app, /window\.__REELBOX_SOCIAL_BAR_LOADED__ = true/);
   assert.match(app, /socialObserver\.observe\(document\.body/);
+  assert.match(app, /surface\.setAttribute\('data-reelbox-social-surface', 'true'\)/);
   assert.match(app, /window\.addEventListener\('click', markPopunderGesture, true\)/);
   assert.match(app, /\.view-all-button, \.category-back-button, \.pagination button/);
   assert.match(app, /\.player-modal, \.modal-backdrop, video, \.shelf-movie-card, \.movie-card, \.download-button, \.close, \.episode-tab/);
@@ -186,6 +187,8 @@ test('keeps banner slots persistent, social bar singleton, and popunder on an ex
 
   assert.match(styles, /z-index: 9000 !important/);
   assert.match(styles, /body > \*:not\(#root\):not\(\[data-reelbox-social-surface\]\)/);
+  assert.match(styles, /reelbox-video-active body > div\[style\*="position: fixed"\]:not\(\[data-reelbox-social-surface\]\)/);
+  assert.match(styles, /data-reelbox-social-surface\) \{\s*visibility: hidden/);
   assert.doesNotMatch(styles, /\.ad-banner-modal\s*\{\s*display:\s*none/);
   assert.doesNotMatch(styles, /html\.reelbox-video-fullscreen body iframe\[src\*="bancadeltempoidea\.org"\]\{display:none/);
 });
