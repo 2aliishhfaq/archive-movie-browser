@@ -2441,3 +2441,67 @@ html.reelbox-player-open body > :is(iframe, .adsbygoogle, [id*="adsterra" i], [c
   .view-all-button { padding-inline: 7px; font-size: 8px; }
   .shelf-movie-card { flex-basis: 132px; width: 132px; }
 }
+
+
+/* Minimal animated snake loader: no source-connection copy over the video. */
+.player-snake-loader {
+  position: relative;
+  display: inline-block;
+  flex: 0 0 auto;
+  width: 64px;
+  height: 64px;
+  color: #d9e75d;
+  animation: reelbox-snake-orbit 1.25s linear infinite;
+  filter: drop-shadow(0 0 10px rgba(217,231,93,.22));
+}
+.player-snake-loader i {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 7px;
+  height: 13px;
+  margin: -6.5px 0 0 -3.5px;
+  border-radius: 5px;
+  background: currentColor;
+  transform: rotate(calc(var(--snake-index) * 45deg)) translateY(-23px);
+  opacity: calc(.18 + (var(--snake-index) * .1));
+  animation: reelbox-snake-pulse .8s ease-in-out infinite;
+  animation-delay: calc(var(--snake-index) * -0.1s);
+}
+.player-snake-loader i:nth-child(1) { --snake-index: 0; }
+.player-snake-loader i:nth-child(2) { --snake-index: 1; }
+.player-snake-loader i:nth-child(3) { --snake-index: 2; }
+.player-snake-loader i:nth-child(4) { --snake-index: 3; }
+.player-snake-loader i:nth-child(5) { --snake-index: 4; }
+.player-snake-loader i:nth-child(6) { --snake-index: 5; }
+.player-snake-loader i:nth-child(7) { --snake-index: 6; }
+.player-snake-loader i:nth-child(8) { --snake-index: 7; }
+@keyframes reelbox-snake-orbit { to { transform: rotate(360deg); } }
+@keyframes reelbox-snake-pulse {
+  0%, 100% { opacity: .22; scale: .78; }
+  50% { opacity: 1; scale: 1.12; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .player-snake-loader,
+  .player-snake-loader i { animation-duration: 2.5s; }
+}
+.download-caption {
+  font: 500 12px/1.5 Inter, system-ui, sans-serif;
+  letter-spacing: 0;
+  text-transform: none;
+  color: #b9b7ad;
+}
+.download-caption a {
+  display: inline-block;
+  margin-left: 4px;
+  color: #d9e75d;
+  font-weight: 800;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.download-caption a:focus-visible {
+  outline: 2px solid #efff79;
+  outline-offset: 3px;
+  border-radius: 2px;
+}
