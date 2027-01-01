@@ -752,17 +752,31 @@ function MoviePlayerModal({
         {downloadState === 'error' && <span className="download-error" role="alert">Download service is temporarily unavailable. Please try again.</span>}
       </div>
     </div>
+    {typeof window !== 'undefined' && window.innerHeight >= 760 && <AdBanner className="ad-banner-modal" />}
   </section>;
 }
 
 function AdsterraGlobalScripts() {
   useEffect(() => {
     const socialUrl = import.meta.env.VITE_ADSTERRA_SOCIAL_BAR_SCRIPT_URL;
-    if (!socialUrl) return undefined;
+    const root = document.documentElement;
     let cancelled = false;
-    let timer;
-    const mount = () => {
-      if (cancelled || document.documentElement.classList.contains('reelbox-player-open') || document.querySelector('script[data-reelbox-adsterra="social-bar"]')) return;
+    let socialTimer = null;
+    let idleHandle = null;
+    const debug = new URLSearchParams(window.location.search).get('debug') === '1';
+    const log = (message, details) => { if (debug) console.info('[ReelBox ads]', message, details || ''); };
+    const isSuppressed = () => root.classList.contains('reelbox-player-open') ||
+      Array.from(document.querySelectorAll('video')).some(video => !video.paused && !video.ended);
+    const syncVideoState = () => {
+      const active = Array.from(document.querySelectorAll('video')).some(video => !video.paused && !video.ended);
+      root.classList.toggle('reelbox-video-active', active);
+    };
+    const mountSocial = () => {
+      if (cancelled || !socialUrl || isSuppressed() || window.__REELBOX_SOCIAL_BAR_LOADED__) return;
+      if (document.querySelector('script[data-reelbox-adsterra="social-bar"]')) {
+        window.__REELBOX_SOCIAL_BAR_LOADED__ = true;
+        return;
+      }
       try {
         const script = document.createElement('script');
         script.src = socialUrl;
@@ -770,49 +784,105 @@ function AdsterraGlobalScripts() {
         script.defer = true;
         script.setAttribute('data-cfasync', 'false');
         script.dataset.reelboxAdsterra = 'social-bar';
-        script.onerror = () => { script.remove(); };
+        window.__REELBOX_SOCIAL_BAR_LOADED__ = true;
+        script.onerror = () => {
+          log('social-bar blocked or HTTP 403', { host: (() => { try { return new URL(socialUrl).hostname; } catch { return 'unknown'; } })() });
+          script.remove();
+        };
         document.body.appendChild(script);
-      } catch { /* Ad network failures are isolated from the app. */ }
+        log('social-bar singleton mounted');
+      } catch (error) {
+        log('social-bar mount failed', { name: error?.name || 'Error' });
+      }
     };
-    // Allow React to paint and the catalog/media pipeline to start before third-party code.
-    timer = window.setTimeout(() => {
-      if ('requestIdleCallback' in window) window.requestIdleCallback(mount, { timeout: 2500 });
-      else mount();
-    }, 5000);
+    const scheduleSocial = delay => {
+      if (!socialUrl || window.__REELBOX_SOCIAL_BAR_LOADED__ || socialTimer !== null || isSuppressed()) return;
+      socialTimer = window.setTimeout(() => {
+        socialTimer = null;
+        if ('requestIdleCallback' in window) idleHandle = window.requestIdleCallback(mountSocial, { timeout: 2500 });
+        else mountSocial();
+      }, delay);
+    };
     const fullscreenChanged = () => {
-      document.documentElement.classList.toggle('reelbox-video-fullscreen',
+      root.classList.toggle('reelbox-video-fullscreen',
         Boolean(document.fullscreenElement || document.webkitFullscreenElement));
     };
+    const onMediaState = () => {
+      syncVideoState();
+      if (!isSuppressed()) scheduleSocial(1200);
+    };
+    const rootObserver = new MutationObserver(() => {
+      if (!isSuppressed()) scheduleSocial(1200);
+    });
+    rootObserver.observe(root, { attributes: true, attributeFilter: ['class'] });
+    document.addEventListener('playing', onMediaState, true);
+    document.addEventListener('pause', onMediaState, true);
+    document.addEventListener('ended', onMediaState, true);
     document.addEventListener('fullscreenchange', fullscreenChanged);
     document.addEventListener('webkitfullscreenchange', fullscreenChanged);
+    syncVideoState();
+    scheduleSocial(5000);
     return () => {
       cancelled = true;
-      window.clearTimeout(timer);
+      if (socialTimer !== null) window.clearTimeout(socialTimer);
+      if (idleHandle !== null && 'cancelIdleCallback' in window) window.cancelIdleCallback(idleHandle);
+      rootObserver.disconnect();
+      document.removeEventListener('playing', onMediaState, true);
+      document.removeEventListener('pause', onMediaState, true);
+      document.removeEventListener('ended', onMediaState, true);
       document.removeEventListener('fullscreenchange', fullscreenChanged);
       document.removeEventListener('webkitfullscreenchange', fullscreenChanged);
-      document.documentElement.classList.remove('reelbox-video-fullscreen');
+      root.classList.remove('reelbox-video-fullscreen', 'reelbox-video-active');
     };
   }, []);
 
-  const tryPopunder = useCallback(() => {
+  const tryPopunder = useCallback(reason => {
     const src = import.meta.env.VITE_ADSTERRA_POPUNDER_SCRIPT_URL;
-    if (!src) return;
-    const key = 'reelbox:adsterra:popunder:last';
-    const ttl = Math.max(30, Math.min(60, Number(import.meta.env.VITE_ADSTERRA_POPUNDER_CAP_MINUTES) || 45)) * 60 * 1000;
+    const allowedTriggers = new Set(['category-filter', 'view-all', 'pagination']);
+    const debug = new URLSearchParams(window.location.search).get('debug') === '1';
+    const log = (message, details) => { if (debug) console.info('[ReelBox ads]', message, details || ''); };
+    if (!src || !allowedTriggers.has(reason)) return;
+    if (document.documentElement.classList.contains('reelbox-player-open') ||
+        Array.from(document.querySelectorAll('video')).some(video => !video.paused && !video.ended)) {
+      log('popunder skipped: critical media UI active', { reason });
+      return;
+    }
+    const lastKey = 'reelbox:adsterra:popunder:last';
+    const countKey = 'reelbox:adsterra:popunder:session-count';
+    const cooldownMs = 15 * 60 * 1000;
     try {
-      const last = Number(window.localStorage.getItem(key) || 0);
-      if (Number.isFinite(last) && Date.now() - last < ttl) return;
-      if (document.querySelector('script[data-reelbox-adsterra="popunder"]')) return;
-      // Mark before injection to avoid repeated attempts during a single navigation burst.
-      window.localStorage.setItem(key, String(Date.now()));
+      const now = Date.now();
+      const last = Number(window.localStorage.getItem(lastKey) || 0);
+      const sessionCount = Number(window.sessionStorage.getItem(countKey) || 0);
+      if (last > 0 && now - last < cooldownMs) {
+        log('popunder skipped: 15-minute cooldown', { reason });
+        return;
+      }
+      if (sessionCount >= 2) {
+        log('popunder skipped: session cap reached', { reason });
+        return;
+      }
+      if (document.querySelector('script[data-reelbox-adsterra="popunder"]')) {
+        log('popunder skipped: script already mounted', { reason });
+        return;
+      }
+      // Fail closed if storage is unavailable: never bypass the frequency cap.
+      window.localStorage.setItem(lastKey, String(now));
+      window.sessionStorage.setItem(countKey, String(sessionCount + 1));
       const script = document.createElement('script');
       script.src = src;
       script.async = true;
       script.setAttribute('data-cfasync', 'false');
       script.dataset.reelboxAdsterra = 'popunder';
-      script.onerror = () => { script.remove(); };
+      script.onerror = () => {
+        log('popunder blocked or HTTP 403', { reason });
+        script.remove();
+      };
       document.head.appendChild(script);
-    } catch { /* Storage and vendor script failures must never affect playback. */ }
+      log('popunder eligible browse trigger', { reason, sessionCount: sessionCount + 1 });
+    } catch (error) {
+      log('popunder skipped: safe storage unavailable', { name: error?.name || 'Error' });
+    }
   }, []);
 
   useEffect(() => {
@@ -1124,6 +1194,7 @@ function MovieBrowser() {
   }
 
   function updateCategory(nextCategory) {
+    window.__REELBOX_AD_INTENT__?.('category-filter');
     setPage(0);
     setCategory(nextCategory);
   }
@@ -1131,6 +1202,7 @@ function MovieBrowser() {
   const showHomeShelves = !category && !debouncedQuery && page === 0 && homeShelves.length > 0;
 
   function openCategory(categoryName) {
+    window.__REELBOX_AD_INTENT__?.('view-all');
     setQuery('');
     setDebouncedQuery('');
     setPage(0);
@@ -1289,15 +1361,17 @@ function MovieBrowser() {
       {error && <div className="notice error">{error}. Please try again shortly.</div>}
       {showHomeShelves
         ? <div className="category-shelves">
-            {homeShelves.map((shelf, shelfIndex) => <CategoryShelf
-              key={shelf.category.toLocaleLowerCase('en')}
-              shelf={shelf}
-              shelfIndex={shelfIndex}
-              eagerPosterCount={eagerPosterCount}
-              compactPosters={compactPosters}
-              onMovieClick={selectMovie}
-              onViewAll={openCategory}
-            />)}
+            {homeShelves.map((shelf, shelfIndex) => <React.Fragment key={shelf.category.toLocaleLowerCase('en')}>
+              <CategoryShelf
+                shelf={shelf}
+                shelfIndex={shelfIndex}
+                eagerPosterCount={eagerPosterCount}
+                compactPosters={compactPosters}
+                onMovieClick={selectMovie}
+                onViewAll={openCategory}
+              />
+              {(shelfIndex + 1) % 3 === 0 && shelfIndex < homeShelves.length - 1 && <AdBanner className="ad-banner-shelf" />}
+            </React.Fragment>)}
           </div>
         : loading ? <div className="grid">{Array.from({length:12},(_,i)=><div className="skeleton-card" key={i}/>)}</div>
         : movies.length ? <div className="grid">{movies.map((movie,index)=><button className="movie-card" key={movie.id} onClick={()=>selectMovie(movie)} onKeyDown={event => { if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) return; const cards = Array.from(event.currentTarget.parentElement?.querySelectorAll(".movie-card") || []); const columns = Math.max(1, Math.floor(event.currentTarget.parentElement?.clientWidth / (event.currentTarget.offsetWidth + 16))); const index = cards.indexOf(event.currentTarget); const delta = event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : event.key === "ArrowUp" ? -columns : columns; const next = cards[index + delta]; if (next) { event.preventDefault(); next.focus(); } }}>
@@ -1305,8 +1379,10 @@ function MovieBrowser() {
           <span className="movie-meta"><strong>{movie.movie_name}</strong><small>{movie.category || 'UNCATEGORIZED'}</small></span>
         </button>)}</div>
         : !error && <div className="empty"><span>✳</span><h3>No films found</h3><p>Try another title or category.</p></div>}
-      {!showHomeShelves && <div className="pagination"><button disabled={page===0 || loading} onClick={()=>setPage(p=>Math.max(0,p-1))}>← Previous</button><span>PAGE {page+1} OF {Math.max(1,Math.ceil(total/pageSize))}</span><button disabled={loading || (page+1)*pageSize>=total} onClick={()=>setPage(p=>p+1)}>Next →</button></div>}
+      {!showHomeShelves && <div className="pagination"><button disabled={page===0 || loading} onClick={()=>{window.__REELBOX_AD_INTENT__?.('pagination');setPage(p=>Math.max(0,p-1));}}>← Previous</button><span>PAGE {page+1} OF {Math.max(1,Math.ceil(total/pageSize))}</span><button disabled={loading || (page+1)*pageSize>=total} onClick={()=>{window.__REELBOX_AD_INTENT__?.('pagination');setPage(p=>p+1);}}>Next →</button></div>}
     </section>
+    <AdBanner className="ad-banner-footer" />
+    <footer className="site-footer"><span>© {new Date().getFullYear()} REELBOX</span><span>Films worth finding.</span></footer>
     {showInstallNotice && <aside className="install-prompt" role="region" aria-label="Install Reelbox">
       <button className="install-dismiss" type="button" onClick={dismissInstallNotice} aria-label="Dismiss install prompt">×</button>
       <span className="install-mark">R</span>
