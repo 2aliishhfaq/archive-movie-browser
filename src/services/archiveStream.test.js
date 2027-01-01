@@ -134,3 +134,23 @@ test('routes downloads through the canonical proxy attachment endpoint', async (
   assert.match(worker, /"Access-Control-Expose-Headers"/);
   assert.match(worker, /"X-Content-Type-Options", "nosniff"/);
 });
+
+
+test('keeps the last rendered video frame visible during mid-playback buffering', async () => {
+  const app = await readFile(new URL('../App.jsx', import.meta.url), 'utf8');
+  assert.match(app, /const \[hasPlayedFrame, setHasPlayedFrame\] = useState\(false\)/);
+  assert.match(app, /if \(event\.currentTarget\.currentTime > 0\) setHasPlayedFrame\(true\)/);
+  assert.match(app, /onLoadedData=\{\(\) => \{ setHasPlayedFrame\(true\)/);
+  assert.match(app, /onPlaying=\{\(\) => \{ setHasPlayedFrame\(true\); setIsBuffering\(false\)/);
+  assert.match(app, /onPause=\{event => \{\s*\/\/ A user pause is not a buffering event\.\s*setIsBuffering\(false\)/);
+  assert.match(app, /onCanPlayThrough=\{\(\) => \{ setIsBuffering\(false\)/);
+  assert.match(app, /onSeeked=\{event => \{ setIsBuffering\(false\)/);
+  assert.match(app, /!hasPlayedFrame && playerStatus === 'loading'/);
+  assert.match(app, /hasPlayedFrame && isBuffering/);
+  const bufferingOverlay = app.match(/\{hasPlayedFrame && isBuffering && <div className="player-buffering-overlay"[\s\S]*?<\/div>\}/)?.[0] || '';
+  assert.ok(bufferingOverlay, 'mid-playback buffering spinner should render');
+  assert.match(bufferingOverlay, /pointerEvents: 'none'/);
+  assert.match(bufferingOverlay, /rgba\(0,0,0,0\.20\)/);
+  assert.doesNotMatch(bufferingOverlay, /background: 'rgba\(0,0,0,0\.78\)'|opacity-0|bg-black/);
+  assert.match(app, /\[selected\?\.id, selectedVideoLink\]/);
+});
