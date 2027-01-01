@@ -177,7 +177,7 @@ test('keeps banner slots persistent, social bar singleton, and popunder on an ex
   assert.match(app, /<AdBanner className="ad-banner-footer" \/>/);
   assert.match(app, /<AdBanner className="ad-banner-modal" \/>/);
 
-  assert.match(banner, /useId/);
+  assert.match(banner, /containerId \+ '-modal'/);
   assert.match(banner, /window\.__REELBOX_BANNER_SLOTS__/);
   assert.match(banner, /script\.dataset\.reelboxBannerSlot = slotId/);
   assert.doesNotMatch(banner, /setTimeout|clearTimeout|script\.remove\(\)/);
