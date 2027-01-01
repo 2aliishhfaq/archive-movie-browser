@@ -497,29 +497,63 @@ function MoviePlayerModal({
     selectedVideoLink,
     activeVideoSource?.fileName || getArchiveItemFileName(selectedVideoLink) || ''
   );
-  // Use Archive.org's canonical attachment endpoint directly for downloads.
-  // The dedicated download Worker is deployed, but its workers.dev QUIC path has
-  // failed on some mobile networks. Bypassing that extra hop keeps the download
-  // independent of Worker transport while leaving the playback proxy untouched.
-  const downloadTargetUrl = downloadUrl || '';
+  // All downloads use the canonical archive-movie-proxy /download endpoint.
+  const downloadTargetUrl = getArchiveDownloadProxyUrl(
+    downloadUrl,
+    (selected?.movie_name || 'Reelbox Movie') + '.mp4'
+  );
   useEffect(() => {
     setDownloadState('idle');
   }, [downloadTargetUrl]);
-  // Start the attachment navigation synchronously inside the trusted click event.
-  // A HEAD/fetch preflight introduces latency and can lose transient user activation
-  // on mobile Safari/Chrome, causing the browser to block or delay the download.
   const startVideoDownload = event => {
     event.preventDefault();
     event.stopPropagation();
-    if (!downloadTargetUrl || downloadState === 'started') return;
+    if (!downloadTargetUrl || downloadState === 'downloading') return;
     try {
-      setDownloadState('started');
-      window.location.assign(downloadTargetUrl);
+      const anchor = document.createElement('a');
+      anchor.href = downloadTargetUrl;
+      anchor.download = (selected?.movie_name || 'Reelbox Movie') + '.mp4';
+      anchor.rel = 'noopener';
+      anchor.style.display = 'none';
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      setDownloadState('downloading');
+
+      // Probe headers in parallel only to surface a retry/copy fallback. The
+      // download itself is already triggered and never waits for this request.
+      const controller = new AbortController();
+      const timeoutId = window.setTimeout(() => controller.abort(), 12_000);
+      fetch(downloadTargetUrl, {
+        method: 'HEAD',
+        mode: 'cors',
+        cache: 'no-store',
+        signal: controller.signal,
+      }).then(response => {
+        if (!response.ok || !response.headers.get('Content-Disposition')) {
+          throw new Error('Download endpoint did not confirm an attachment response');
+        }
+        setDownloadState('started');
+      }).catch(error => {
+        console.warn('[ReelBox download endpoint check failed]', {
+          name: error?.name || 'Error',
+          message: error?.message || String(error),
+        });
+        setDownloadState('error');
+      }).finally(() => window.clearTimeout(timeoutId));
     } catch (error) {
       console.warn('[ReelBox download start failed]', {
         name: error?.name || 'Error',
         message: error?.message || String(error),
       });
+      setDownloadState('error');
+    }
+  };
+  const copyDownloadLink = async () => {
+    try {
+      await navigator.clipboard.writeText(downloadTargetUrl);
+      setDownloadState('copied');
+    } catch {
       setDownloadState('error');
     }
   };
@@ -744,13 +778,14 @@ function MoviePlayerModal({
         <span className="download-caption">Download Hindi+English Dual Audio Movie <a href={downloadTargetUrl || '#'} onClick={startVideoDownload} aria-label="Download Hindi and English dual audio movie">Click here</a></span>
       </div>
       <div className="download-action">
-        <button className="download-button" type="button" disabled={!downloadTargetUrl || downloadState === 'checking'} aria-label={'Download ' + selected.movie_name} onClick={startVideoDownload}>
+        <button className="download-button" type="button" disabled={!downloadTargetUrl || downloadState === 'downloading'} aria-label={'Download ' + selected.movie_name} onClick={startVideoDownload}>
           <svg className="download-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3.75v10.5m0 0 4-4m-4 4-4-4M4.75 16.25v2A2 2 0 0 0 6.75 20.25h10.5a2 2 0 0 0 2-2v-2" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/></svg>
-          <span>{downloadState === 'started' ? 'DOWNLOAD STARTED' : 'DOWNLOAD VIDEO'}</span>
+          <span>{downloadState === 'downloading' ? 'DOWNLOADING...' : downloadState === 'started' ? 'DOWNLOAD STARTED' : 'DOWNLOAD VIDEO'}</span>
           <span className="download-format">MP4</span>
         </button>
         {!downloadTargetUrl && <span className="download-error" role="status">Download link is not available for this item.</span>}
-        {downloadState === 'error' && <span className="download-error" role="alert">Download service is temporarily unavailable. Please try again.</span>}
+        {downloadState === 'error' && <div className="download-error" role="alert">Download connection failed. <button type="button" onClick={startVideoDownload}>RETRY</button> <button type="button" onClick={copyDownloadLink}>COPY LINK</button></div>}
+        {downloadState === 'copied' && <span className="download-success" role="status">Download link copied. Open it in your browser to retry.</span>}
       </div>
     </div>
     {typeof window !== 'undefined' && window.innerHeight >= 760 && <AdBanner className="ad-banner-modal" />}
