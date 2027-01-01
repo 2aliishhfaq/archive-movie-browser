@@ -1,11 +1,10 @@
-import React, { useEffect, useId, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 
 const scriptUrl = import.meta.env.VITE_ADSTERRA_DISPLAY_BANNER_SCRIPT_URL;
 const containerId = import.meta.env.VITE_ADSTERRA_DISPLAY_BANNER_CONTAINER_ID || 'reelbox-adsterra-banner-slot';
 
 export default function AdBanner({ className = '' }) {
-  const reactId = useId().replace(/:/g, '');
-  const slotId = containerId + '-' + reactId;
+  const slotId = containerId;
   const slotRef = useRef(null);
   const [empty, setEmpty] = useState(false);
 
@@ -18,7 +17,8 @@ export default function AdBanner({ className = '' }) {
     const debug = new URLSearchParams(window.location.search).get('debug') === '1';
     const log = (message, details) => { if (debug) console.info('[ReelBox ads]', message, details || ''); };
     const registry = window.__REELBOX_BANNER_SLOTS__ || (window.__REELBOX_BANNER_SLOTS__ = new Set());
-    if (document.querySelector('script[data-reelbox-banner-slot="' + slotId + '"]')) return undefined;
+    if (registry.has(slotId) || document.querySelector('script[data-reelbox-adsterra="display-banner"]')) return undefined;
+    registry.add(slotId);
 
     const collapseIfEmpty = () => {
       if (cancelled) return;
@@ -29,9 +29,7 @@ export default function AdBanner({ className = '' }) {
       }
     };
     const load = () => {
-      if (cancelled || registry.has(slotId) ||
-          document.querySelector('script[data-reelbox-banner-slot="' + slotId + '"]')) return;
-      registry.add(slotId);
+      if (cancelled || document.querySelector('script[data-reelbox-adsterra="display-banner"]')) return;
       try {
         const script = document.createElement('script');
         script.src = scriptUrl;
@@ -62,6 +60,8 @@ export default function AdBanner({ className = '' }) {
       cancelled = true;
       if (timer !== null) window.clearTimeout(timer);
       if (idleHandle !== null && 'cancelIdleCallback' in window) window.cancelIdleCallback(idleHandle);
+      registry.delete(slotId);
+      document.querySelector('script[data-reelbox-banner-slot="' + slotId + '"]')?.remove();
     };
   }, [slotId]);
 
