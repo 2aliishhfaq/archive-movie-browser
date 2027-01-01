@@ -1357,7 +1357,6 @@ function MovieBrowser() {
         </div>
         {category && <button className="category-back-button" type="button" onClick={() => updateCategory('')}>← ALL CATEGORIES</button>}
       </div>
-      <AdBanner />
       {error && <div className="notice error">{error}. Please try again shortly.</div>}
       {showHomeShelves
         ? <div className="category-shelves">
@@ -1370,7 +1369,7 @@ function MovieBrowser() {
                 onMovieClick={selectMovie}
                 onViewAll={openCategory}
               />
-              {(shelfIndex + 1) % 3 === 0 && shelfIndex < homeShelves.length - 1 && <AdBanner className="ad-banner-shelf" />}
+              {!selected && shelfIndex === 2 && shelfIndex < homeShelves.length - 1 && <AdBanner className="ad-banner-shelf" />}
             </React.Fragment>)}
           </div>
         : loading ? <div className="grid">{Array.from({length:12},(_,i)=><div className="skeleton-card" key={i}/>)}</div>
@@ -1381,7 +1380,7 @@ function MovieBrowser() {
         : !error && <div className="empty"><span>✳</span><h3>No films found</h3><p>Try another title or category.</p></div>}
       {!showHomeShelves && <div className="pagination"><button disabled={page===0 || loading} onClick={()=>{window.__REELBOX_AD_INTENT__?.('pagination');setPage(p=>Math.max(0,p-1));}}>← Previous</button><span>PAGE {page+1} OF {Math.max(1,Math.ceil(total/pageSize))}</span><button disabled={loading || (page+1)*pageSize>=total} onClick={()=>{window.__REELBOX_AD_INTENT__?.('pagination');setPage(p=>p+1);}}>Next →</button></div>}
     </section>
-    <AdBanner className="ad-banner-footer" />
+    {!selected && (!showHomeShelves || homeShelves.length < 3) && <AdBanner className="ad-banner-footer" />}
     <footer className="site-footer"><span>© {new Date().getFullYear()} REELBOX</span><span>Films worth finding.</span></footer>
     {showInstallNotice && <aside className="install-prompt" role="region" aria-label="Install Reelbox">
       <button className="install-dismiss" type="button" onClick={dismissInstallNotice} aria-label="Dismiss install prompt">×</button>
