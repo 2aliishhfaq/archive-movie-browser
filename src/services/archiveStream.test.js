@@ -78,9 +78,9 @@ test('builds a streaming attachment URL for one-click downloads', () => {
   const source = 'https://archive.org/download/example-film/feature.ia.mp4';
   const result = new URL(getArchiveDownloadProxyUrl(source, 'feature.ia.mp4'));
   assert.equal(result.origin, ARCHIVE_STREAM_PROXY);
-  assert.equal(result.pathname, '/stream');
+  assert.equal(result.pathname, '/download');
   assert.equal(result.searchParams.get('url'), source);
-  assert.equal(result.searchParams.get('download'), '1');
+  assert.equal(result.searchParams.has('download'), false);
   assert.equal(result.searchParams.get('filename'), 'feature.ia.mp4');
   assert.equal(getArchiveDownloadProxyUrl('https://example.com/video.mp4', 'video.mp4'), null);
 });
@@ -117,4 +117,19 @@ test('uses native HTML5 playback with Archive-direct and Worker fallback; downlo
   assert.doesNotMatch(app, /MP4BoxPlayer/);
   assert.doesNotMatch(app, /downloadTargetUrl[^\\n]*target="_blank"/);
   assert.doesNotMatch(app, /HlsVideoPlayer|hls\\.js|<iframe[^>]+fallback player/i);
+});
+
+
+test('routes downloads through the canonical proxy attachment endpoint', async () => {
+  const app = await readFile(new URL('../App.jsx', import.meta.url), 'utf8');
+  assert.match(app, /getArchiveDownloadProxyUrl\(/);
+  assert.match(app, /anchor\.download =/);
+  assert.match(app, /anchor\.click\(\)/);
+  assert.doesNotMatch(app, /window\.open\(/);
+  assert.doesNotMatch(app, /downloadTargetUrl[^\n]*target="_blank"/);
+  const worker = await readFile(new URL('../../cloudflare/archive-movie-proxy.js', import.meta.url), 'utf8');
+  assert.match(worker, /url\.pathname === "\/download"/);
+  assert.match(worker, /responseHeaders\.set\("Content-Disposition"/);
+  assert.match(worker, /"Access-Control-Expose-Headers"/);
+  assert.match(worker, /"X-Content-Type-Options", "nosniff"/);
 });
