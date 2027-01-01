@@ -105,11 +105,12 @@ test('prefers direct Archive CDN sources and keeps Cloudflare Worker as fallback
 });
 
 
-test('uses native HTML5 playback with Archive-direct and Worker fallback; downloads bypass the mobile Worker QUIC path', async () => {
+test('uses native HTML5 playback with Archive-direct and Worker fallback; downloads use the proxy attachment route', async () => {
   const app = await readFile(new URL('../App.jsx', import.meta.url), 'utf8');
-  assert.match(app, /const downloadTargetUrl = downloadUrl \|\| ''/);
-  assert.doesNotMatch(app, /reelbox-video-download\.2aliishhfaq\.workers\.dev/);
-  assert.match(app, /window\.location\.assign\(downloadTargetUrl\)/);
+  assert.match(app, /getArchiveDownloadProxyUrl\(/);
+  assert.match(app, /anchor\.download =/);
+  assert.match(app, /anchor\.click\(\)/);
+  assert.doesNotMatch(app, /window\.location\.assign\(downloadTargetUrl\)/);
   assert.match(app, /const downloadUrl = getArchiveDirectDownloadUrl\(/);
   assert.match(app, /addArchiveStreamProxyFallbacks/);
   assert.ok(app.includes("<video key={'html5:'"));
