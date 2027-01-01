@@ -66,9 +66,8 @@ export function getArchiveDownloadProxyUrl(source, fileName = '') {
     const target = new URL(source);
     if (target.protocol !== 'https:' || !ARCHIVE_HOST(target.hostname.toLowerCase())) return null;
     if (!FMP4_EXTENSION.test(target.pathname)) return null;
-    const proxy = new URL('/stream', ARCHIVE_STREAM_PROXY);
+    const proxy = new URL('/download', ARCHIVE_STREAM_PROXY);
     proxy.searchParams.set('url', target.toString());
-    proxy.searchParams.set('download', '1');
     const safeName = String(fileName || '').split('/').filter(Boolean).pop() || '';
     if (safeName) proxy.searchParams.set('filename', safeName);
     return proxy.toString();
