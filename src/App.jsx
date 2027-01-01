@@ -1369,7 +1369,7 @@ function MovieBrowser() {
                 onMovieClick={selectMovie}
                 onViewAll={openCategory}
               />
-              {!selected && shelfIndex === 2 && shelfIndex < homeShelves.length - 1 && <AdBanner className="ad-banner-shelf" />}
+              {!selected && shelfIndex === 1 && shelfIndex < homeShelves.length - 1 && <AdBanner className="ad-banner-shelf" />}
             </React.Fragment>)}
           </div>
         : loading ? <div className="grid">{Array.from({length:12},(_,i)=><div className="skeleton-card" key={i}/>)}</div>
