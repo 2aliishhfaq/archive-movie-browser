@@ -18,8 +18,7 @@ export default function AdBanner({ className = '' }) {
     const debug = new URLSearchParams(window.location.search).get('debug') === '1';
     const log = (message, details) => { if (debug) console.info('[ReelBox ads]', message, details || ''); };
     const registry = window.__REELBOX_BANNER_SLOTS__ || (window.__REELBOX_BANNER_SLOTS__ = new Set());
-    if (registry.has(slotId) || document.querySelector('script[data-reelbox-banner-slot="' + slotId + '"]')) return undefined;
-    registry.add(slotId);
+    if (document.querySelector('script[data-reelbox-banner-slot="' + slotId + '"]')) return undefined;
 
     const collapseIfEmpty = () => {
       if (cancelled) return;
@@ -30,7 +29,9 @@ export default function AdBanner({ className = '' }) {
       }
     };
     const load = () => {
-      if (cancelled) return;
+      if (cancelled || registry.has(slotId) ||
+          document.querySelector('script[data-reelbox-banner-slot="' + slotId + '"]')) return;
+      registry.add(slotId);
       try {
         const script = document.createElement('script');
         script.src = scriptUrl;
