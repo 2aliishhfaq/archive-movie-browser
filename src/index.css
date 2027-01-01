@@ -2171,11 +2171,11 @@ body { overflow-x: clip; }
 }
 .shelf-movie-card, .movie-card { scroll-margin: 12px; }
 html.reelbox-player-open, html.reelbox-player-open body { overflow: hidden !important; }
-html.reelbox-player-open body :is(.ad-banner, .ad-container, .adsbygoogle, [data-reelbox-ad], [data-reelbox-adsterra], [id*="adsterra" i], [class*="adsterra" i], iframe[src*="doubleclick" i], iframe[src*="adservice" i], iframe[src*="popunder" i]) {
+html.reelbox-player-open body :is(.ad-banner, .ad-container, .adsbygoogle, [data-reelbox-ad], [data-reelbox-adsterra], [id*="adsterra" i], [class*="adsterra" i], iframe[src*="doubleclick" i], iframe[src*="adservice" i], iframe[src*="popunder" i]):not([data-reelbox-social-surface]) {
   visibility: hidden !important;
   pointer-events: none !important;
 }
-html.reelbox-player-open body > :is(iframe, .adsbygoogle, [id*="adsterra" i], [class*="adsterra" i]) { display: none !important; }
+html.reelbox-player-open body > :is(iframe, .adsbygoogle, [id*="adsterra" i], [class*="adsterra" i]):not([data-reelbox-social-surface]) { display: none !important; }
 @media (max-width: 760px) {
   .modal-backdrop {
     padding: max(8px, var(--reelbox-safe-top)) max(8px, var(--reelbox-safe-right)) max(8px, var(--reelbox-safe-bottom)) max(8px, var(--reelbox-safe-left));
@@ -2560,11 +2560,11 @@ html.reelbox-player-open body > :is(iframe, .adsbygoogle, [id*="adsterra" i], [c
   font: 9px 'DM Mono', monospace;
   letter-spacing: .1em;
 }
-html.reelbox-video-active body > iframe,
-html.reelbox-video-active body > div[style*="position: fixed"],
-html.reelbox-video-active body > div[style*="position:fixed"],
-html.reelbox-video-active body > a[style*="position: fixed"],
-html.reelbox-video-active body > a[style*="position:fixed"] {
+html.reelbox-video-active body > iframe:not([data-reelbox-social-surface]),
+html.reelbox-video-active body > div[style*="position: fixed"]:not([data-reelbox-social-surface]),
+html.reelbox-video-active body > div[style*="position:fixed"]:not([data-reelbox-social-surface]),
+html.reelbox-video-active body > a[style*="position: fixed"]:not([data-reelbox-social-surface]),
+html.reelbox-video-active body > a[style*="position:fixed"]:not([data-reelbox-social-surface]) {
   visibility: hidden !important;
   pointer-events: none !important;
 }
