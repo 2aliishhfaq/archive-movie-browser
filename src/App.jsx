@@ -677,10 +677,10 @@ function MoviePlayerModal({
     </div>}
     <div className="video-frame" style={{ position: 'relative' }}>
       {playback.status === 'idle' || playback.status === 'resolving'
-        ? <div className="player-loading" role="status"><span className="player-spinner" /><strong>Starting playback…</strong><small>Connecting to your video source. This may take a moment.</small></div>
+        ? <div className="player-loading" role="status" aria-label="Loading video"><span className="player-snake-loader" aria-hidden="true">{Array.from({ length: 8 }, (_, index) => <i key={index} />)}</span></div>
         : activeVideoSource
           ? showProgressLookup
-              ? <div className="player-loading" role="status"><span className="player-spinner" /><strong>Checking your place…</strong><small>Loading this device's saved playback position.</small></div>
+              ? <div className="player-loading" role="status" aria-label="Loading saved playback position"><span className="player-snake-loader" aria-hidden="true">{Array.from({ length: 8 }, (_, index) => <i key={index} />)}</span></div>
               : showResumePrompt
                 ? <div className="watch-resume-prompt" role="group" aria-label="Resume playback">
                     <div className="watch-resume-card">
@@ -711,9 +711,8 @@ function MoviePlayerModal({
                        onStalled={event => { setPlayerStatus('buffering'); scheduleCurrentStallRecovery(event.currentTarget); }}
                        onError={() => advanceStreamSource(activeVideoSource.url)} />
                   {playerStatus !== 'ready' && <div className="player-stream-overlay" role={playerStatus === 'error' ? 'alert' : 'status'} aria-live="polite" style={{ position: 'absolute', inset: 0, zIndex: 2, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '12px', padding: '24px', textAlign: 'center', color: '#fff', background: 'rgba(0,0,0,0.78)', pointerEvents: playerStatus === 'error' ? 'auto' : 'none' }}>
-                    {playerStatus !== 'error' && <span className="player-spinner" aria-hidden="true" />}
-                    <strong>{playerStatus === 'buffering' ? 'Buffering video…' : playerStatus === 'error' ? 'We couldn’t load this video right now' : 'Connecting to video source…'}</strong>
-                    <small>{playerStatus === 'buffering' ? 'Waiting for the next moment of playback.' : playerStatus === 'error' ? 'Please try again or switch to another link.' : 'Preparing your film. This may take a moment.'}</small>
+                    {playerStatus !== 'error' && <span className="player-snake-loader" aria-label="Loading video" role="img">{Array.from({ length: 8 }, (_, index) => <i key={index} />)}</span>}
+                    {playerStatus === 'error' && <><strong>We couldn’t load this video right now</strong><small>Please try again or switch to another link.</small></>}
                     {playerStatus === 'error' && <div className="player-error-actions">
                       <button type="button" className="player-retry-button" onClick={retryPlayback}>TRY AGAIN</button>
                       <a className="player-archive-link" href={selectedVideoLink} target="_blank" rel="noreferrer">OPEN ON ARCHIVE</a>
@@ -741,7 +740,7 @@ function MoviePlayerModal({
       <div className="download-prompt">
         <span className="download-eyebrow">NOW PLAYING</span>
         <strong className="download-title">{selected.movie_name}</strong>
-        <span className="download-caption">{videoLinks[selectedEpisodeIndex]?.title || selected.category || 'Movie'} · Save a copy to watch offline.</span>
+        <span className="download-caption">Download Hindi+English Dual Audio Movie <a href={downloadTargetUrl || '#'} onClick={startVideoDownload} aria-label="Download Hindi and English dual audio movie">Click here</a></span>
       </div>
       <div className="download-action">
         <button className="download-button" type="button" disabled={!downloadTargetUrl || downloadState === 'checking'} aria-label={'Download ' + selected.movie_name} onClick={startVideoDownload}>
