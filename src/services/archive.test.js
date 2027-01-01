@@ -623,7 +623,7 @@ test('buildQuery: sorting by release date leaves out dates that are really uploa
   // Uploaders leave "date" at the upload date (Drunken Master, 1978, was dated 2026), or a year
   // before it. A date before 2000 cannot be one: nothing was uploaded to Archive.org that early.
   const query = archiveService.buildQuery({ collection: 'feature_films', dated: true });
-  assert.match(query, /AND date:\[1880-01-01 TO \d{4}-12-31\] AND NOT \(\(year:2000 AND publicdate:\[2000 TO 2001\]\) OR /);
+  assert.match(query, /AND date:\[1880-01-01 TO \d{4}-12-31\] AND NOT \(\(year:2000 AND publicdate:2000\*\) OR /);
   assert.match(query, new RegExp(`year:${new Date().getFullYear()} AND publicdate`), 'covers the current year');
   assert.doesNotMatch(query, /year:1999 AND/);
   assert.ok(encodeURIComponent(query).length < 3000, 'Archive.org rejects much longer queries');
@@ -635,7 +635,7 @@ test('buildQuery: sorting by release date leaves out dates that are really uploa
 
 test('buildQuery: decades from 2000 on only trust a date that is not the upload date', () => {
   const query = archiveService.buildQuery({ collection: 'feature_films', decade: 2000 });
-  assert.match(query, /\(\(date:\[2000-01-01 TO 2009-12-31\] AND NOT \(\(year:2000 AND publicdate:\[2000 TO 2001\]\) OR .*year:2009 AND publicdate:\[2009 TO 2010\]\)\)\) OR title:\(2000 OR /);
+  assert.match(query, /\(\(date:\[2000-01-01 TO 2009-12-31\] AND NOT \(\(year:2000 AND publicdate:2000\*\) OR .*year:2009 AND publicdate:2009\*\)\)\) OR title:\(2000 OR /);
   assert.doesNotMatch(query, /year:2010 AND/);
 });
 
