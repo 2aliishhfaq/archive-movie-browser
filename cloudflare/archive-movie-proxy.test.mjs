@@ -185,6 +185,27 @@ test('signed stream follows one Archive redirect, forwards Range and streams exa
   }
 });
 
+test('mobile video element signed ranged stream preserves MP4 and CORS headers end-to-end', async () => {
+  const state = setup();
+  try {
+    const response = await state.request('stream', { range: 'bytes=0-1023' });
+    assert.equal(response.status, 206);
+    assert.equal(response.headers.get('Content-Type'), 'video/mp4');
+    assert.equal(response.headers.get('Content-Length'), '1024');
+    assert.equal(response.headers.get('Content-Range'), 'bytes 0-1023/' + TOTAL);
+    assert.equal(response.headers.get('Accept-Ranges'), 'bytes');
+    assert.equal(response.headers.get('Access-Control-Allow-Origin'), APP_ORIGIN);
+    assert.match(response.headers.get('Access-Control-Expose-Headers') || '', /Content-Length/);
+    assert.match(response.headers.get('Access-Control-Expose-Headers') || '', /Content-Range/);
+    assert.match(response.headers.get('Access-Control-Expose-Headers') || '', /Accept-Ranges/);
+    assert.equal(state.upstreamCalls.at(-1).range, 'bytes=0-1023');
+    assert.equal(state.upstreamCalls.at(-1).acceptEncoding, 'identity');
+    assert.deepEqual(new Uint8Array(await response.arrayBuffer()), bytes(0, TOTAL));
+  } finally {
+    state.restore();
+  }
+});
+
 test('preserves Range on Archive.org 302 redirects even if fetch mutates the first-hop Headers object', async () => {
   const state = setup({ mutateRedirectHeaders: true });
   try {
@@ -257,6 +278,8 @@ test('HEAD returns metadata without a response body and OPTIONS avoids upstream 
     const options = await state.request('stream', { method: 'OPTIONS' });
     assert.equal(options.status, 204);
     assert.equal(options.headers.get('Access-Control-Allow-Origin'), APP_ORIGIN);
+    assert.match(options.headers.get('Access-Control-Allow-Methods'), /GET/);
+    assert.match(options.headers.get('Access-Control-Allow-Headers'), /Range/);
     assert.match(options.headers.get('Access-Control-Expose-Headers'), /Content-Range/);
     assert.equal(state.upstreamCalls.length, before);
   } finally {
