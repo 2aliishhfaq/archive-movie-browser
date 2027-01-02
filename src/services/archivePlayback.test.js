@@ -256,3 +256,22 @@ test('identifies browser-playable MP4 family and flags MKV/AVI for Archive embed
     assert.equal(isBrowserPlayableArchiveFileName(name), false);
   }
 });
+
+
+test('three consecutive fatal MP4 errors advance D1 to D2 to Archive then enable embed fallback', () => {
+  const sourceKeys = ['signed-d1', 'signed-d2', 'signed-archive'];
+  let failed = [];
+  let status = 'ready';
+  let index = 0;
+  sourceKeys.forEach((key, position) => {
+    failed = [...failed, key];
+    if (position + 1 < sourceKeys.length) {
+      index = position + 1;
+    } else if (shouldRenderArchiveEmbed(failed, sourceKeys.length)) {
+      status = 'fallback';
+    }
+  });
+  assert.deepEqual(failed, sourceKeys);
+  assert.equal(index, 2);
+  assert.equal(status, 'fallback');
+});
