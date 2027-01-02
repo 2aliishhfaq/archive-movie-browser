@@ -878,14 +878,22 @@ function AdsterraGlobalScripts() {
       try {
         const value = Number(window.localStorage.getItem(storageKey));
         if (Number.isFinite(value) && value > 0) return value;
-      } catch { /* Use page memory when localStorage is unavailable. */ }
+      } catch { /* Fall through to session storage. */ }
+      try {
+        const value = Number(window.sessionStorage.getItem(storageKey));
+        if (Number.isFinite(value) && value > 0) return value;
+      } catch { /* Private mode may block both storage APIs. */ }
       return Number(window.__REELBOX_POPUNDER_LAST_TS__) || 0;
     };
     const writeLastTriggered = timestamp => {
       window.__REELBOX_POPUNDER_LAST_TS__ = timestamp;
       try {
         window.localStorage.setItem(storageKey, String(timestamp));
-      } catch { /* In-memory fallback is intentionally page-scoped. */ }
+      } catch {
+        try {
+          window.sessionStorage.setItem(storageKey, String(timestamp));
+        } catch { /* In-memory fallback is intentionally page-scoped. */ }
+      }
     };
 
     const markSocialSurfaces = () => {
@@ -920,9 +928,11 @@ function AdsterraGlobalScripts() {
     } else if (!socialUrl) {
       log('social-bar skipped: script URL is not configured');
     }
-    window.__REELBOX_SOCIAL_BAR_LOADED__ = Boolean(
-      document.querySelector('script[data-reelbox-adsterra="social-bar"]')
-    );
+    if (document.querySelector('script[data-reelbox-adsterra="social-bar"]')) {
+      window.__REELBOX_SOCIAL_BAR_LOADED__ = true;
+    } else {
+      window.__REELBOX_SOCIAL_BAR_LOADED__ = false;
+    }
 
     // Adsterra's Popunder tag is installed once in <head>, per its publisher
     // instructions. The capture-phase gate below permits only intentional browse
