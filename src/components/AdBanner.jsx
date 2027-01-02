@@ -1,58 +1,44 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 
-const scriptUrl = import.meta.env.VITE_ADSTERRA_DISPLAY_BANNER_SCRIPT_URL;
-const containerId = import.meta.env.VITE_ADSTERRA_DISPLAY_BANNER_CONTAINER_ID || 'reelbox-adsterra-banner-slot';
+const NATIVE_BANNER_CONTAINER = 'container-58e04f4bf1f5bb00db9df46d9d7008b3';
+const debug = () => new URLSearchParams(window.location.search).get('debug') === '1';
 
 export default function AdBanner({ className = '' }) {
-  const isModalSlot = className.split(/\s+/).includes('ad-banner-modal');
-  const slotId = isModalSlot ? containerId + '-modal' : containerId;
-  const [empty, setEmpty] = useState(false);
+  const frameRef = useRef(null);
+  const [blocked, setBlocked] = useState(false);
+  const srcDoc = useMemo(() => '<!doctype html><html lang="en"><head><meta charset="utf-8">' +
+    '<meta name="viewport" content="width=device-width,initial-scale=1">' +
+    '<meta name="referrer" content="strict-origin-when-cross-origin">' +
+    '<style>html,body{margin:0;padding:0;width:100%;min-height:100%;overflow:hidden;background:transparent}body{display:flex;justify-content:center}#' +
+    NATIVE_BANNER_CONTAINER + '{width:100%;max-width:100%;min-height:90px;overflow:hidden}iframe,img,ins,div{max-width:100%!important;box-sizing:border-box}</style>' +
+    '</head><body><div id="' + NATIVE_BANNER_CONTAINER + '"></div>' +
+    '<script src="/adsterra-native-frame.js" defer></script></body></html>', []);
 
   useEffect(() => {
-    const slot = document.getElementById(slotId);
-    if (!slot || !scriptUrl) return;
-
-    const registry = window.__REELBOX_BANNER_SLOTS__ ||
-      (window.__REELBOX_BANNER_SLOTS__ = new Set());
-    if (registry.has(slotId)) return;
-
-    const existing = document.querySelector(
-      'script[data-reelbox-banner-slot="' + slotId + '"]'
-    );
-    if (existing) {
-      registry.add(slotId);
-      return;
-    }
-
-    // Keep the slot and its script registered for the page lifetime. React
-    // StrictMode and SPA view changes must not remove/reinject an ad placement.
-    registry.add(slotId);
-    const script = document.createElement('script');
-    script.src = scriptUrl;
-    script.async = true;
-    script.defer = true;
-    script.setAttribute('data-cfasync', 'false');
-    script.dataset.reelboxAdsterra = 'display-banner';
-    script.dataset.reelboxBannerSlot = slotId;
-    script.onerror = () => {
-      const hasPayload = slot.childElementCount > 0 ||
-        Boolean(slot.querySelector('iframe, ins, img, a, [data-ad]')) ||
-        Array.from(slot.parentElement?.children || []).some(element =>
-          element !== slot && element !== script &&
-          (element.matches?.('iframe, ins, img, a, [data-ad]') ||
-            element.querySelector?.('iframe, ins, img, a, [data-ad]'))
-        );
-      if (!hasPayload) {
-        setEmpty(true);
-        const debug = new URLSearchParams(window.location.search).get('debug') === '1';
-        if (debug) console.info('[ReelBox ads] banner collapsed after script error', { slot: slotId });
+    if (debug()) console.info('[ReelBox ads] Native Banner canonical slot mounted', { zone: NATIVE_BANNER_CONTAINER.slice(10) });
+    const onMessage = event => {
+      if (event.source !== frameRef.current?.contentWindow || event.origin !== window.location.origin) return;
+      if (event.data?.type === 'reelbox-adsterra-script-load') {
+        if (debug()) console.info('[ReelBox ads] Native Banner script load event; impression is provider-controlled');
+      } else if (event.data?.type === 'reelbox-adsterra-script-error') {
+        setBlocked(true);
+        if (debug()) console.warn('[ReelBox ads] Native Banner script error (HTTP status is not exposed to script.onerror)', event.data);
       }
     };
-    slot.parentElement?.insertBefore(script, slot);
-  }, [slotId]);
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, []);
 
-  return <aside className={['ad-banner', className, empty ? 'is-empty' : ''].filter(Boolean).join(' ')} aria-label="Advertisement" aria-hidden={empty}>
+  return <aside className={['ad-banner', className].filter(Boolean).join(' ')} aria-label="Advertisement">
     <span className="ad-banner-label">ADVERTISEMENT</span>
-    <div id={slotId} className="ad-banner-slot" />
+    <div className="ad-banner-slot" data-adsterra-canonical-slot="true">
+      <iframe ref={frameRef} title="Advertisement" srcDoc={srcDoc} loading="eager"
+        referrerPolicy="strict-origin-when-cross-origin"
+        onError={() => {
+          setBlocked(true);
+          if (debug()) console.warn('[ReelBox ads] Native Banner isolated frame failed to load');
+        }}
+        data-ad-blocked={blocked ? 'true' : 'false'} />
+    </div>
   </aside>;
 }

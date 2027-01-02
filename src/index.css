@@ -2658,3 +2658,104 @@ html body > [data-reelbox-social-surface] iframe,
 html body > [data-reelbox-social-surface] a {
   pointer-events: auto !important;
 }
+
+
+/* Isolated Adsterra native banner frames reserve stable responsive inventory. */
+.ad-banner { min-height: 272px; }
+.ad-banner-slot { min-height: 90px; }
+.ad-banner-slot iframe { width: 100%; max-width: 100%; border: 0; background: transparent; }
+.ad-banner-modal { min-height: 118px; }
+.ad-banner-modal .ad-banner-slot { min-height: 90px; }
+@media (max-width: 650px) {
+  .ad-banner { min-height: 112px; }
+  .ad-banner-modal { min-height: 108px; }
+}
+
+
+/* One canonical Native Banner: responsive sizing with TV/LCD overscan-safe gutters. */
+.ad-banner {
+  display: grid;
+  gap: 5px;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  min-height: 90px;
+  margin: 18px auto 24px;
+  padding: 8px 12px;
+  overflow: hidden;
+  contain: layout paint;
+}
+.ad-banner-label {
+  display: block;
+  color: #858783;
+  font: 9px 'DM Mono', monospace;
+  letter-spacing: .14em;
+}
+.ad-banner-slot {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  min-height: 90px;
+  overflow: hidden;
+}
+.ad-banner-slot iframe {
+  display: block;
+  width: 100%;
+  max-width: 100% !important;
+  height: 90px;
+  min-height: 90px;
+  border: 0;
+  overflow: hidden;
+}
+@media (min-width: 768px) and (max-width: 1919px) {
+  .ad-banner {
+    width: calc(100% - 40px);
+    max-width: 64rem;
+    min-height: 110px;
+    padding: 10px 20px;
+  }
+}
+@media (min-width: 1920px) {
+  .ad-banner {
+    width: 100%;
+    max-width: 80rem;
+    min-height: 130px;
+    padding: 12px clamp(16px, 4vw, 64px);
+  }
+  .ad-banner-slot iframe { min-height: 100px; }
+}
+@media (min-width: 3000px) {
+  .ad-banner { max-width: 90rem; }
+}
+@media (max-width: 767px) {
+  .ad-banner {
+    width: 100%;
+    max-width: 100%;
+    min-height: 90px;
+    padding: 7px 12px;
+    margin: 14px auto 20px;
+  }
+}
+
+
+/* Keep the provider Social Bar inside TV overscan and below player controls. */
+html body > [data-reelbox-social-surface] {
+  z-index: 9000 !important;
+  max-width: calc(100vw - 24px) !important;
+}
+@media (min-width: 1920px) {
+  html body > [data-reelbox-social-surface] {
+    right: clamp(16px, 2vw, 48px) !important;
+    bottom: clamp(16px, 2vh, 48px) !important;
+    max-width: calc(100vw - clamp(32px, 4vw, 96px)) !important;
+  }
+}
+html.reelbox-player-open body > [data-reelbox-social-surface],
+html.reelbox-video-active body > [data-reelbox-social-surface] {
+  z-index: 9000 !important;
+  pointer-events: auto !important;
+}

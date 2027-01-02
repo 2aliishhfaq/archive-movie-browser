@@ -854,22 +854,47 @@ function MoviePlayerModal({
         {downloadState === 'copied' && <span className="download-success" role="status">Download link copied. Open it in your browser to retry.</span>}
       </div>
     </div>
-    <AdBanner className="ad-banner-modal" />
   </section>;
 }
 
 function AdsterraGlobalScripts() {
   useEffect(() => {
-    // Adsterra is a page-lifetime singleton: SPA navigation and player state must
-    // never unload/reinject the social bar or change its availability.
+    // These network scripts are document-lifetime singletons. Never tie their
+    // lifetime to browse filters, modal state, or a React child mount.
     if (window.__REELBOX_ADS_RUNTIME_STARTED__) return;
     window.__REELBOX_ADS_RUNTIME_STARTED__ = true;
 
-    const socialUrl = import.meta.env.VITE_ADSTERRA_SOCIAL_BAR_SCRIPT_URL;
     const debug = new URLSearchParams(window.location.search).get('debug') === '1';
     const log = (message, details) => {
       if (debug) console.info('[ReelBox ads]', message, details || '');
     };
+    const socialUrl = import.meta.env.VITE_ADSTERRA_SOCIAL_BAR_SCRIPT_URL || 'https://bancadeltempoidea.org/14/10fad009d58c7ec558e405db6bf3466a';
+    const popunderUrl = import.meta.env.VITE_ADSTERRA_POPUNDER_SCRIPT_URL || 'https://aarems.org/1/88e66ab7b14641fe6a744cb797541fb9';
+    const cooldownMs = 600000;
+    const storageKey = 'reelbox_popunder_last_ts';
+
+    const readLastTriggered = () => {
+      try {
+        const value = Number(window.localStorage.getItem(storageKey));
+        if (Number.isFinite(value) && value > 0) return value;
+      } catch { /* Fall through to session storage. */ }
+      try {
+        const value = Number(window.sessionStorage.getItem(storageKey));
+        if (Number.isFinite(value) && value > 0) return value;
+      } catch { /* Private mode may block both storage APIs. */ }
+      return Number(window.__REELBOX_POPUNDER_LAST_TS__) || 0;
+    };
+    const writeLastTriggered = timestamp => {
+      window.__REELBOX_POPUNDER_LAST_TS__ = timestamp;
+      try {
+        window.localStorage.setItem(storageKey, String(timestamp));
+      } catch {
+        try {
+          window.sessionStorage.setItem(storageKey, String(timestamp));
+        } catch { /* In-memory fallback is intentionally page-scoped. */ }
+      }
+    };
+
     const markSocialSurfaces = () => {
       const socialSelector = 'iframe[src*="bancadeltempoidea.org"], a[href*="bancadeltempoidea.org"]';
       Array.from(document.body.children).forEach(element => {
@@ -878,8 +903,6 @@ function AdsterraGlobalScripts() {
           ...Array.from(element.querySelectorAll?.(socialSelector) || []),
         ];
         socialNodes.forEach(node => {
-          // Mark the full ancestor chain: older player CSS suppresses generic
-          // fixed/ad containers, and every Social Bar wrapper must be exempt.
           let surface = node;
           while (surface && surface !== document.body) {
             surface.setAttribute('data-reelbox-social-surface', 'true');
@@ -889,37 +912,56 @@ function AdsterraGlobalScripts() {
       });
     };
 
-    if (socialUrl && !window.__REELBOX_SOCIAL_BAR_LOADED__) {
-      const existing = document.querySelector('script[data-reelbox-adsterra="social-bar"]');
-      if (existing) {
-        window.__REELBOX_SOCIAL_BAR_LOADED__ = true;
-      } else {
-        const script = document.createElement('script');
-        script.src = socialUrl;
-        script.async = true;
-        script.defer = true;
-        script.setAttribute('data-cfasync', 'false');
-        script.dataset.reelboxAdsterra = 'social-bar';
-        window.__REELBOX_SOCIAL_BAR_LOADED__ = true;
-        script.onerror = () => {
-          log('social-bar blocked or HTTP 403', {
-            host: (() => { try { return new URL(socialUrl).hostname; } catch { return 'unknown'; } })(),
-          });
-        };
-        document.body.appendChild(script);
-        log('social-bar singleton mounted');
-      }
+    if (socialUrl && !document.querySelector('script[data-reelbox-adsterra="social-bar"]')) {
+      const script = document.createElement('script');
+      script.src = socialUrl;
+      script.async = true;
+      script.setAttribute('data-cfasync', 'false');
+      script.dataset.reelboxAdsterra = 'social-bar';
+      script.onload = () => log('social-bar script loaded');
+      script.onerror = () => log('social-bar script failed (provider/network/CSP)', {
+        host: (() => { try { return new URL(socialUrl).hostname; } catch { return 'unknown'; } })(),
+      });
+      document.body.appendChild(script);
+      log('social-bar singleton mounted');
+    } else if (!socialUrl) {
+      log('social-bar skipped: script URL is not configured');
+    }
+    if (document.querySelector('script[data-reelbox-adsterra="social-bar"]')) {
+      window.__REELBOX_SOCIAL_BAR_LOADED__ = true;
+    } else {
+      window.__REELBOX_SOCIAL_BAR_LOADED__ = false;
     }
 
-    // Mark the provider's top-level floating surface so CSS can keep it below
-    // the player modal stacking layer without disabling its script or controls.
-    markSocialSurfaces();
-    const socialObserver = new MutationObserver(markSocialSurfaces);
-    socialObserver.observe(document.body, { childList: true, subtree: true });
+    // Adsterra's Popunder tag is installed once in <head>, per its publisher
+    // instructions. The capture-phase gate below permits only intentional browse
+    // actions and blocks every other window.open call while the provider is active.
+    if (popunderUrl && !document.querySelector('script[data-reelbox-adsterra="popunder"]')) {
+      const script = document.createElement('script');
+      script.src = popunderUrl;
+      script.async = true;
+      script.setAttribute('data-cfasync', 'false');
+      script.dataset.reelboxAdsterra = 'popunder';
+      script.onload = () => {
+        window.__REELBOX_POPUNDER_SCRIPT_READY__ = true;
+        log('popunder singleton loaded');
+      };
+      script.onerror = () => {
+        window.__REELBOX_POPUNDER_SCRIPT_READY__ = false;
+        window.__REELBOX_POPUNDER_SCRIPT_ACTIVE__ = false;
+        log('popunder script failed (provider/network/CSP)', {
+          host: (() => { try { return new URL(popunderUrl).hostname; } catch { return 'unknown'; } })(),
+        });
+      };
+      window.__REELBOX_POPUNDER_SCRIPT_ACTIVE__ = true;
+      document.head.appendChild(script);
+      log('popunder singleton mounted');
+    } else if (!popunderUrl) {
+      log('popunder skipped: script URL is not configured');
+    }
 
-    const armPopunderOpenGuard = () => {
-      if (window.__REELBOX_POPUNDER_OPEN_GUARD__) return;
-      const originalOpen = window.open;
+    const originalOpen = window.open;
+    if (!window.__REELBOX_POPUNDER_OPEN_GUARD__) {
       window.open = function guardedPopunderOpen(...args) {
         if (window.__REELBOX_POPUNDER_SCRIPT_ACTIVE__ &&
             window.__REELBOX_POPUNDER_GESTURE_ALLOWED__ !== true) {
@@ -929,8 +971,7 @@ function AdsterraGlobalScripts() {
         return originalOpen.apply(window, args);
       };
       window.__REELBOX_POPUNDER_OPEN_GUARD__ = true;
-    };
-    window.__REELBOX_ARM_POPUNDER_GUARD__ = armPopunderOpenGuard;
+    }
 
     const markPopunderGesture = event => {
       const target = event.target instanceof Element ? event.target : null;
@@ -940,87 +981,46 @@ function AdsterraGlobalScripts() {
       const critical = Boolean(target?.closest(
         '.player-modal, .modal-backdrop, video, .shelf-movie-card, .movie-card, .download-button, .close, .episode-tab, .player-info'
       ));
-      const gestureAllowed = allowed && !critical;
-      window.__REELBOX_POPUNDER_GESTURE_ALLOWED__ = gestureAllowed;
-      if (gestureAllowed) window.setTimeout(() => {
+      if (!allowed || critical || window.__REELBOX_POPUNDER_SCRIPT_READY__ !== true) {
+        window.__REELBOX_POPUNDER_GESTURE_ALLOWED__ = false;
+        return;
+      }
+
+      const now = Date.now();
+      const lastTs = readLastTriggered();
+      const elapsed = now - lastTs;
+      if (lastTs > 0 && elapsed >= 0 && elapsed < cooldownMs) {
+        window.__REELBOX_POPUNDER_GESTURE_ALLOWED__ = false;
+        log('popunder skipped: 10-minute cooldown', {
+          remainingSeconds: Math.ceil((cooldownMs - elapsed) / 1000),
+        });
+        return;
+      }
+
+      writeLastTriggered(now);
+      window.__REELBOX_POPUNDER_GESTURE_ALLOWED__ = true;
+      window.setTimeout(() => {
         window.__REELBOX_POPUNDER_GESTURE_ALLOWED__ = false;
       }, 0);
+      log('popunder eligible browse gesture', { cooldownMs, lastTs: now });
     };
     window.addEventListener('click', markPopunderGesture, true);
+
+    markSocialSurfaces();
+    const socialObserver = new MutationObserver(markSocialSurfaces);
+    socialObserver.observe(document.body, { childList: true, subtree: true });
     log('ad runtime initialized');
   }, []);
 
   const tryPopunder = useCallback(reason => {
-    const src = import.meta.env.VITE_ADSTERRA_POPUNDER_SCRIPT_URL;
     const allowedTriggers = new Set(['category-filter', 'view-all', 'pagination']);
     const debug = new URLSearchParams(window.location.search).get('debug') === '1';
-    const log = (message, details) => {
-      if (debug) console.info('[ReelBox ads]', message, details || '');
-    };
-    if (!src || !allowedTriggers.has(reason) ||
-        window.__REELBOX_POPUNDER_GESTURE_ALLOWED__ !== true) return;
-    if (document.documentElement.classList.contains('reelbox-player-open') ||
-        Array.from(document.querySelectorAll('video')).some(video => !video.paused && !video.ended)) {
-      log('popunder skipped: critical media UI active', { reason });
+    if (!allowedTriggers.has(reason) ||
+        window.__REELBOX_POPUNDER_GESTURE_ALLOWED__ !== true) {
+      if (debug) console.info('[ReelBox ads] popunder skipped: ineligible action', { reason });
       return;
     }
-    if (document.querySelector('script[data-reelbox-adsterra="popunder"]')) {
-      log('popunder skipped: script already mounted', { reason });
-      return;
-    }
-
-    const cooldownMs = 600000;
-    const storageKey = 'reelbox_popunder_last_ts';
-    const readLastTriggered = () => {
-      try {
-        const value = window.localStorage.getItem(storageKey);
-        if (value !== null) return Number(value) || 0;
-      } catch { /* Fall through to session storage. */ }
-      try {
-        const value = window.sessionStorage.getItem(storageKey);
-        if (value !== null) return Number(value) || 0;
-      } catch { /* Fall through to page memory. */ }
-      return Number(window.__REELBOX_POPUNDER_LAST_TS__) || 0;
-    };
-    const writeLastTriggered = timestamp => {
-      let stored = false;
-      try {
-        window.localStorage.setItem(storageKey, String(timestamp));
-        stored = true;
-      } catch { /* Fall through to session storage and memory. */ }
-      if (!stored) {
-        try {
-          window.sessionStorage.setItem(storageKey, String(timestamp));
-        } catch { /* Private mode can block both storage APIs. */ }
-      }
-      window.__REELBOX_POPUNDER_LAST_TS__ = timestamp;
-    };
-
-    const now = Date.now();
-    const lastTs = readLastTriggered();
-    const elapsed = now - lastTs;
-    if (lastTs > 0 && elapsed < cooldownMs) {
-      const remainingSeconds = Math.ceil((cooldownMs - elapsed) / 1000);
-      log('popunder skipped: 10-minute cooldown', { reason, remainingSeconds });
-      return;
-    }
-
-    writeLastTriggered(now);
-    window.__REELBOX_ARM_POPUNDER_GUARD__?.();
-    window.__REELBOX_POPUNDER_SCRIPT_ACTIVE__ = true;
-    const script = document.createElement('script');
-    script.src = src;
-    script.async = true;
-    script.setAttribute('data-cfasync', 'false');
-    script.dataset.reelboxAdsterra = 'popunder';
-    script.onload = () => { script.remove(); };
-    script.onerror = () => {
-      window.__REELBOX_POPUNDER_SCRIPT_ACTIVE__ = false;
-      log('popunder blocked or HTTP 403', { reason });
-      script.remove();
-    };
-    document.head.appendChild(script);
-    log('popunder triggered', { reason, cooldownMs, lastTs: now });
+    if (debug) console.info('[ReelBox ads] popunder trigger accepted', { reason });
   }, []);
 
   useEffect(() => {
@@ -1522,7 +1522,7 @@ function MovieBrowser() {
         : !error && <div className="empty"><span>✳</span><h3>No films found</h3><p>Try another title or category.</p></div>}
       {!showHomeShelves && <div className="pagination"><button disabled={page===0 || loading} onClick={()=>{window.__REELBOX_AD_INTENT__?.('pagination');setPage(p=>Math.max(0,p-1));}}>← Previous</button><span>PAGE {page+1} OF {Math.max(1,Math.ceil(total/pageSize))}</span><button disabled={loading || (page+1)*pageSize>=total} onClick={()=>{window.__REELBOX_AD_INTENT__?.('pagination');setPage(p=>p+1);}}>Next →</button></div>}
     </section>
-    <AdBanner className="ad-banner-footer" />
+    <AdBanner className="ad-banner-footer" placement="footer" />
     <footer className="site-footer"><span>© {new Date().getFullYear()} REELBOX</span><span>Films worth finding.</span></footer>
     {showInstallNotice && <aside className="install-prompt" role="region" aria-label="Install Reelbox">
       <button className="install-dismiss" type="button" onClick={dismissInstallNotice} aria-label="Dismiss install prompt">×</button>
