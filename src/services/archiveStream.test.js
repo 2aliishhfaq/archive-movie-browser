@@ -180,7 +180,8 @@ test('keeps Adsterra placements isolated and persistent across React remounts', 
   assert.match(app, /cooldownMs - elapsed/);
   assert.doesNotMatch(app, /15 \* 60 \* 1000|session-count|sessionCount >=/);
   assert.match(app, /<AdBanner className="ad-banner-footer" placement="footer" \/>/);
-  assert.match(app, /<AdBanner className="ad-banner-modal" placement="modal" \/>/);
+  assert.equal((app.match(/<AdBanner\\b/g) || []).length, 1);
+  assert.doesNotMatch(app, /ad-banner-modal/);
 
   assert.match(banner, /container-58e04f4bf1f5bb00db9df46d9d7008b3/);
   assert.match(banner, /srcDoc=\{srcDoc\}/);
