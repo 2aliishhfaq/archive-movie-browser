@@ -189,7 +189,7 @@ test('keeps Adsterra placements isolated and persistent across React remounts', 
   assert.match(banner, /adsterra-native-frame\.js/);
   assert.match(frame, /containerId/);
   assert.match(frame, /script\.onerror/);
-  assert.match(frame, /insertBefore\(script, slots\[0\]\)/);
+  assert.match(frame, /slot\.parentNode\.insertBefore\(script, slot\)/);
   assert.doesNotMatch(banner + frame, /document\.write\s*\(|\beval\s*\(/);
 
   assert.match(styles, /z-index: 9000 !important/);
