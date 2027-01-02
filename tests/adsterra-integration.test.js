@@ -4,52 +4,50 @@ import { readFile } from 'node:fs/promises';
 
 const read = path => readFile(new URL('../' + path, import.meta.url), 'utf8');
 
-test('Adsterra native banner uses the exact container in an isolated, referrer-preserving frame', async () => {
+test('Native Banner uses one canonical exact Adsterra zone and isolated container', async () => {
   const component = await read('src/components/AdBanner.jsx');
   const frame = await read('public/adsterra-native-frame.js');
-  assert.match(component, /VITE_ADSTERRA_DISPLAY_BANNER_SCRIPT_URL/);
-  assert.match(component, /VITE_ADSTERRA_DISPLAY_BANNER_CONTAINER_ID/);
-  assert.match(component, /VITE_ADSTERRA_NATIVE_BANNER_SHELF_ZONES_JSON/);
-  assert.match(component, /VITE_ADSTERRA_NATIVE_BANNER_MODAL_SCRIPT_URL/);
-  assert.ok(component.includes('shelfZones.find(item => item.placement === placement)'));
-  assert.ok(component.includes('containers.has(zone.containerId)'));
-  assert.ok(component.includes('getZoneConfig(placement)'));
-  assert.match(component, /srcDoc=\{srcDoc\}/);
+  const app = await read('src/App.jsx');
+  assert.match(component, /container-58e04f4bf1f5bb00db9df46d9d7008b3/);
+  assert.match(frame, /bancadeltempoidea\.org\/21\/58e04f4bf1f5bb00db9df46d9d7008b3/);
+  assert.match(frame, /script\.fetchPriority = 'high'/);
+  assert.match(frame, /setAttribute\('data-cfasync', 'false'\)/);
+  assert.match(frame, /querySelectorAll\('#' \+ containerId\)/);
+  assert.match(frame, /duplicate-container-id/);
   assert.match(component, /referrerPolicy="strict-origin-when-cross-origin"/);
-  assert.match(component, /containerId\.replace\(\/\^container-/);
-  assert.match(frame, /data-cfasync/);
-  assert.match(frame, /insertBefore\(script, slot\)/);
+  assert.equal((app.match(/<AdBanner\b/g) || []).length, 1, 'exactly one React Native Banner mount');
   assert.doesNotMatch(component + frame, /document\.write\s*\(|\beval\s*\(/);
 });
 
-test('Adsterra slots are placed after every second browse shelf and at modal/footer positions', async () => {
-  const app = await read('src/App.jsx');
-  assert.match(app, /ad-banner-shelf" placement=\{'shelf-'/);
-  assert.match(app, /ad-banner-modal" placement="modal"/);
-  assert.match(app, /ad-banner-footer" placement="footer"/);
+test('Native Banner reserves responsive mobile, laptop and TV-safe geometry', async () => {
+  const css = await read('src/index.css');
+  assert.match(css, /@media \(max-width: 767px\)[\s\S]*?min-height: 90px/);
+  assert.match(css, /@media \(min-width: 768px\) and \(max-width: 1919px\)[\s\S]*?min-height: 110px/);
+  assert.match(css, /@media \(min-width: 1920px\)[\s\S]*?min-height: 130px/);
+  assert.match(css, /padding: 12px clamp\(16px, 4vw, 64px\)/);
+  assert.match(css, /max-width: 100% !important/);
 });
 
-test('Popunder is a single head script gated to eligible browse clicks with 10-minute localStorage cooldown', async () => {
+test('Popunder uses the exact singleton and strict 10-minute eligible-click cooldown', async () => {
   const app = await read('src/App.jsx');
+  assert.match(app, /aarems\.org\/1\/88e66ab7b14641fe6a744cb797541fb9/);
   assert.match(app, /reelbox_popunder_last_ts/);
   assert.match(app, /const cooldownMs = 600000/);
+  assert.match(app, /setAttribute\('data-cfasync', 'false'\)/);
   assert.match(app, /document\.head\.appendChild\(script\)/);
-  assert.match(app, /script\.dataset\.reelboxAdsterra = 'popunder'/);
-  assert.match(app, /window\.addEventListener\('click', markPopunderGesture, true\)/);
   assert.match(app, /\.view-all-button, \.category-back-button, \.pagination button/);
   assert.match(app, /\.player-modal, \.modal-backdrop, video, \.shelf-movie-card, \.movie-card, \.download-button/);
-  assert.doesNotMatch(app, /script\.onload = \(\) => \{ script\.remove\(\); \}/);
 });
 
-test('Social Bar stays a singleton and CSP allows configured Adsterra tag origins', async () => {
+test('Social Bar uses the exact singleton and both provider origins are allowed by CSP', async () => {
   const app = await read('src/App.jsx');
   const config = await read('vercel.json');
   const headers = await read('public/_headers');
+  assert.match(app, /bancadeltempoidea\.org\/14\/10fad009d58c7ec558e405db6bf3466a/);
   assert.match(app, /data-reelbox-adsterra="social-bar"/);
-  assert.match(app, /script\.dataset\.reelboxAdsterra = 'social-bar'/);
+  assert.match(app, /setAttribute\('data-cfasync', 'false'\)/);
   for (const origin of ['https://aarems.org', 'https://bancadeltempoidea.org']) {
     assert.ok(config.includes(origin), origin + ' missing from Vercel CSP');
     assert.ok(headers.includes(origin), origin + ' missing from static CSP');
   }
-  assert.match(config, /"key": "Referrer-Policy",\s+"value": "strict-origin-when-cross-origin"/);
 });
