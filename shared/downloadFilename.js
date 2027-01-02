@@ -4,11 +4,11 @@ export function sanitizeDownloadFilename(value, fallback = 'Reelbox Movie') {
   const cleanBase = input => String(input ?? '')
     .normalize('NFKC')
     .replace(UNSAFE_FILENAME_CHARACTERS, '')
-    .replace(/[\\u0000-\\u001f\\u007f]/g, '')
-    .replace(/\\s+/g, ' ')
+    .replace(/[\u0000-\u001f\u007f]/g, '')
+    .replace(/\s+/g, ' ')
     .replace(/[. ]+$/g, '')
     .trim()
-    .replace(/\\.(?:mp4|m4v|mpeg4|webm|mkv|mov|avi|mpg|ogv)$/i, '')
+    .replace(/\.(?:mp4|m4v|mpeg4|webm|mkv|mov|avi|mpg|ogv)$/i, '')
     .slice(0, 160)
     .replace(/[. ]+$/g, '')
     .trim();
@@ -18,7 +18,7 @@ export function sanitizeDownloadFilename(value, fallback = 'Reelbox Movie') {
 
 function metadataNumber(value) {
   if (value === null || value === undefined || value === '') return null;
-  const match = String(value).match(/\\d{1,3}/);
+  const match = String(value).match(/\d{1,3}/);
   if (!match) return null;
   const number = Number(match[0]);
   return Number.isSafeInteger(number) && number >= 0 ? number : null;
@@ -39,7 +39,7 @@ export function buildDownloadFilename({ title, seasonNumber, season, episodeNumb
 
 export function createDownloadContentDisposition(value) {
   const filename = sanitizeDownloadFilename(value);
-  const asciiFallback = filename.replace(/[^\\x20-\\x7E]/g, '_').replace(/["\\\\;]/g, '_');
+  const asciiFallback = filename.replace(/[^\x20-\x7E]/g, '_').replace(/["\\;]/g, '_');
   const encoded = encodeURIComponent(filename).replace(/[!'()*]/g, char =>
     '%' + char.charCodeAt(0).toString(16).toUpperCase()
   );
