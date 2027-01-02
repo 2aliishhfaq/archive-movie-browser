@@ -854,6 +854,7 @@ function MoviePlayerModal({
         {downloadState === 'copied' && <span className="download-success" role="status">Download link copied. Open it in your browser to retry.</span>}
       </div>
     </div>
+    <div id="adsterra-banner-modal-anchor" className="ad-banner-anchor" />
   </section>;
 }
 
@@ -1486,6 +1487,7 @@ function MovieBrowser() {
 
   return <main className="shell">
     <AdsterraGlobalScripts />
+    <AdBanner inModal={Boolean(selected)} />
     <header className="topbar">
       <a className="brand" href="/" aria-label="ReelBox home"><img className="brand-mark-image" src="/branding/reelbox-mark.svg" width="38" height="38" alt="" decoding="async"/><span className="brand-name">ReelBox</span></a>
       <label className="search-box topbar-search"><span aria-hidden="true">⌕</span><input type="search" enterKeyHint="search" autoComplete="off" value={query} onChange={e => updateSearch(e.target.value)} placeholder="Search movies..." aria-label="Search movies"/></label>
@@ -1522,7 +1524,7 @@ function MovieBrowser() {
         : !error && <div className="empty"><span>✳</span><h3>No films found</h3><p>Try another title or category.</p></div>}
       {!showHomeShelves && <div className="pagination"><button disabled={page===0 || loading} onClick={()=>{window.__REELBOX_AD_INTENT__?.('pagination');setPage(p=>Math.max(0,p-1));}}>← Previous</button><span>PAGE {page+1} OF {Math.max(1,Math.ceil(total/pageSize))}</span><button disabled={loading || (page+1)*pageSize>=total} onClick={()=>{window.__REELBOX_AD_INTENT__?.('pagination');setPage(p=>p+1);}}>Next →</button></div>}
     </section>
-    <AdBanner className="ad-banner-footer" placement="footer" />
+    <div id="adsterra-banner-browse-anchor" className="ad-banner-anchor" />
     <footer className="site-footer"><span>© {new Date().getFullYear()} REELBOX</span><span>Films worth finding.</span></footer>
     {showInstallNotice && <aside className="install-prompt" role="region" aria-label="Install Reelbox">
       <button className="install-dismiss" type="button" onClick={dismissInstallNotice} aria-label="Dismiss install prompt">×</button>
