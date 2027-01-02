@@ -863,6 +863,43 @@ function streamWithIdleTimeout(body, controller, idleMs = 20_000) {
   });
 }
 
+async function probeArchiveFileLength(target, headers) {
+  const identityHeaders = new Headers(headers);
+  identityHeaders.delete('Range');
+  identityHeaders.set('Accept-Encoding', 'identity');
+
+  try {
+    const head = await fetchMediaOrigin(target, identityHeaders, 'HEAD');
+    const encoding = (head.response.headers.get('Content-Encoding') || 'identity').toLowerCase();
+    const length = Number(head.response.headers.get('Content-Length'));
+    const headStatus = head.response.status;
+    try { await head.response.body?.cancel(); } catch {}
+    head.controller.abort();
+    if (encoding === 'identity' && Number.isSafeInteger(length) && length > 0) return length;
+    if (headStatus >= 400 && ![405, 501].includes(headStatus)) return null;
+  } catch {
+    // Some Archive storage nodes omit or do not support HEAD; use a one-byte range probe.
+  }
+
+  try {
+    const rangeHeaders = new Headers(identityHeaders);
+    rangeHeaders.set('Range', 'bytes=0-0');
+    const probe = await fetchMediaOrigin(target, rangeHeaders, 'GET');
+    const contentRange = probe.response.headers.get('Content-Range') || '';
+    const match = /^bytes\s+0-0\/(\d+)$/i.exec(contentRange);
+    try { await probe.response.body?.cancel(); } catch {}
+    probe.controller.abort();
+    if (match) {
+      const total = Number(match[1]);
+      if (Number.isSafeInteger(total) && total > 0) return total;
+    }
+  } catch {
+    // Size discovery is best-effort; never block a valid streamed download.
+  }
+
+  return null;
+}
+
 async function handleSignedMedia(request, env, ctx, expectedMode) {
   if (!['GET', 'HEAD', 'OPTIONS'].includes(request.method)) {
     return mediaJson(request, env, { error: 'Method not allowed' }, 405, { Allow: 'GET, HEAD, OPTIONS' });
@@ -939,6 +976,12 @@ async function handleSignedMedia(request, env, ctx, expectedMode) {
     }
   }
 
+  // Archive storage nodes sometimes stream the full download without Content-Length. Resolve
+  // the representation size first so browsers can show a determinate download progress total.
+  const archiveFileLength = payload.mode === 'download' && !rangeHeader
+    ? await probeArchiveFileLength(new URL(payload.url), forwarded)
+    : null;
+
   let fetched;
   try {
     fetched = await fetchMediaOrigin(new URL(payload.url), forwarded, request.method);
@@ -994,10 +1037,15 @@ async function handleSignedMedia(request, env, ctx, expectedMode) {
     ? upstream.clone()
     : null;
   const streamedUpstream = request.method === 'HEAD' ? null : streamWithIdleTimeout(upstream.body, fetched.controller);
+  const responseHeaders = mediaResponseHeaders(upstream, request, env, payload, finalUrl, cacheKey ? 'MISS' : null);
+  if (payload.mode === 'download' && upstream.status === 200 &&
+      !responseHeaders.has('Content-Length') && archiveFileLength) {
+    responseHeaders.set('Content-Length', String(archiveFileLength));
+  }
   const response = new Response(streamedUpstream, {
     status: upstream.status,
     statusText: upstream.statusText,
-    headers: mediaResponseHeaders(upstream, request, env, payload, finalUrl, cacheKey ? 'MISS' : null),
+    headers: responseHeaders,
   });
 
   if (cacheKey && cacheableUpstream && upstream.status === 206 && request.method === 'GET') {
