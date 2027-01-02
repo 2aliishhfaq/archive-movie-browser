@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildDownloadFilename, sanitizeDownloadFilename, createDownloadContentDisposition } from './downloadFilename.js';
+import { buildDownloadFilename, sanitizeDownloadFilename, createDownloadContentDisposition } from '../../shared/downloadFilename.js';
 
 test('builds a user-facing movie filename', () => {
   assert.equal(buildDownloadFilename({ title: 'The Odyssey 2026' }), 'The Odyssey 2026.mp4');
