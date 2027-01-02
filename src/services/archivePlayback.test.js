@@ -11,6 +11,7 @@ import {
   getFailoverResumeTime,
   getStartupFallbackPlan,
   groupArchiveSeasons,
+  rankArchiveDatanodeSources,
 } from './archivePlayback.js';
 
 test('extracts identifiers only from HTTPS Internet Archive item URLs', () => {
@@ -141,4 +142,45 @@ test('keeps every MP4 playback candidate on direct Archive.org storage hosts', (
 test('uses Archive embed as the final non-Worker fallback after direct MP4 mirrors fail', () => {
   assert.equal(getStartupFallbackPlan({ hasNextSource: true }), 'next-source');
   assert.equal(getStartupFallbackPlan({ hasNextSource: false }), 'archive-embed');
+});
+
+
+test('ranks the fastest successful D1/D2 byte-range probe without changing fallback sources', async () => {
+  const sources = [
+    { server: 'D1', fileName: 'film.mp4', url: 'https://ia600709.us.archive.org/21/items/item/film.mp4' },
+    { server: 'D2', fileName: 'film.mp4', url: 'https://ia800709.us.archive.org/21/items/item/film.mp4' },
+    { server: 'ARCHIVE', fileName: 'film.mp4', url: 'https://archive.org/download/item/film.mp4' },
+  ];
+  const ranked = await rankArchiveDatanodeSources(sources, {
+    timeoutMs: 100,
+    fetchImpl: async url => {
+      if (url.includes('ia600709')) await new Promise(resolve => setTimeout(resolve, 15));
+      else await new Promise(resolve => setTimeout(resolve, 2));
+      return { status: 206, type: 'cors', body: { cancel: async () => {} } };
+    },
+  });
+  assert.deepEqual(ranked.map(source => source.server), ['D2', 'D1', 'ARCHIVE']);
+});
+
+test('keeps original order when datanode probes fail or return opaque responses', async () => {
+  const sources = [
+    { server: 'D1', url: 'https://ia600709.us.archive.org/21/items/item/film.mp4' },
+    { server: 'D2', url: 'https://ia800709.us.archive.org/21/items/item/film.mp4' },
+    { server: 'ARCHIVE', url: 'https://archive.org/download/item/film.mp4' },
+  ];
+  const ranked = await rankArchiveDatanodeSources(sources, {
+    fetchImpl: async () => ({ status: 0, type: 'opaque' }),
+  });
+  assert.deepEqual(ranked, sources);
+});
+
+test('does not probe signed Worker URLs or non-datanode origins', async () => {
+  const sources = [
+    { server: 'D1', url: 'https://ia600709.us.archive.org/21/items/item/film.mp4' },
+    { server: 'WORKER', url: 'https://archive-movie-proxy.2aliishhfaq.workers.dev/stream/token' },
+  ];
+  let calls = 0;
+  const ranked = await rankArchiveDatanodeSources(sources, { fetchImpl: async () => { calls += 1; throw new Error('offline'); } });
+  assert.equal(calls, 0);
+  assert.deepEqual(ranked, sources);
 });
