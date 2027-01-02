@@ -313,3 +313,9 @@ export function groupArchiveSeasons(files = []) {
 export function getStartupFallbackPlan({ hasNextSource = false } = {}) {
   return hasNextSource ? 'next-source' : 'archive-embed';
 }
+
+
+/** Ignore transient buffering events while the browser is performing a user seek. */
+export function shouldRecoverFromBufferWait({ seeking = false, paused = false, readyState = 0, started = false } = {}) {
+  return Boolean(started) && !paused && !seeking && readyState < 3;
+}
