@@ -13,6 +13,7 @@ import {
   groupArchiveSeasons,
   rankArchiveDatanodeSources,
   matchSignedArchivePlaybackSource,
+  shouldRecoverFromBufferWait,
 } from './archivePlayback.js';
 
 test('extracts identifiers only from HTTPS Internet Archive item URLs', () => {
@@ -199,4 +200,12 @@ test('never probes signed Worker URLs', async () => {
   });
   assert.equal(calls, 0);
   assert.deepEqual(ranked, sources);
+});
+
+
+test('does not treat native timeline seeking as a stalled stream or trigger mirror failover', () => {
+  assert.equal(shouldRecoverFromBufferWait({ seeking: true, paused: false, readyState: 1, started: true }), false);
+  assert.equal(shouldRecoverFromBufferWait({ seeking: false, paused: false, readyState: 1, started: true }), true);
+  assert.equal(shouldRecoverFromBufferWait({ seeking: false, paused: true, readyState: 1, started: true }), false);
+  assert.equal(shouldRecoverFromBufferWait({ seeking: false, paused: false, readyState: 3, started: true }), false);
 });

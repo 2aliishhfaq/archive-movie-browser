@@ -219,7 +219,9 @@ test('starts playback on the first decoded frame and retries sustained buffer st
   assert.match(app, /\}, 5000\);/);
   assert.match(app, /getFailoverResumeTime\(video\.currentTime, video\.duration\)/);
   assert.match(app, /current\.index \+ 1 < current\.sources\.length/);
-  assert.match(app, /if \(!video\.isConnected \|\| video\.paused \|\| video\.readyState >= 3\) return/);
+  assert.match(app, /if \(!video\.isConnected \|\| !shouldRecoverFromBufferWait\(\{ seeking: video\.seeking, paused: video\.paused, readyState: video\.readyState, started: Boolean\(video\.dataset\.reelboxStarted\) \}\)\) return/);
+  assert.match(app, /onSeeking=\{event => \{/);
+  assert.match(app, /onSeeked=\{event => \{/);
 });
 
 test('shows short bold dual-audio download guidance with professional spacing', async () => {
