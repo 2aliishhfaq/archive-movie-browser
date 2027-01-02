@@ -1,10 +1,22 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 
+function parseShelfZones(value) {
+  try {
+    const zones = JSON.parse(value || '[]');
+    if (!Array.isArray(zones)) return [];
+    return zones.filter(zone =>
+      typeof zone?.placement === 'string' &&
+      /^shelf-\\d+$/.test(zone.placement) &&
+      typeof zone?.scriptUrl === 'string' &&
+      typeof zone?.containerId === 'string'
+    );
+  } catch {
+    return [];
+  }
+}
+
+const shelfZones = parseShelfZones(import.meta.env.VITE_ADSTERRA_NATIVE_BANNER_SHELF_ZONES_JSON);
 const bannerZones = {
-  shelf: {
-    scriptUrl: import.meta.env.VITE_ADSTERRA_NATIVE_BANNER_SHELF_SCRIPT_URL,
-    containerId: import.meta.env.VITE_ADSTERRA_NATIVE_BANNER_SHELF_CONTAINER_ID,
-  },
   modal: {
     scriptUrl: import.meta.env.VITE_ADSTERRA_NATIVE_BANNER_MODAL_SCRIPT_URL,
     containerId: import.meta.env.VITE_ADSTERRA_NATIVE_BANNER_MODAL_CONTAINER_ID,
@@ -25,8 +37,11 @@ export default function AdBanner({ className = '', placement = 'footer' }) {
   const frameRef = useRef(null);
   const [empty, setEmpty] = useState(false);
   const slotId = 'reelbox-adsterra-' + placement.replace(/[^a-z0-9_-]/gi, '-');
-  const zoneKind = placement === 'modal' ? 'modal' : placement.startsWith('shelf-') ? 'shelf' : 'footer';
-  const { scriptUrl, containerId } = bannerZones[zoneKind];
+  const zoneConfig = placement.startsWith('shelf-')
+    ? shelfZones.find(zone => zone.placement === placement)
+    : bannerZones[placement === 'modal' ? 'modal' : 'footer'];
+  const scriptUrl = zoneConfig?.scriptUrl;
+  const containerId = zoneConfig?.containerId;
   const frameHeight = placement === 'modal' ? 90 : 250;
 
   const srcDoc = useMemo(() => {
