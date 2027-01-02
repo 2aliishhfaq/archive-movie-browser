@@ -6,7 +6,7 @@ import { readLocalStorage, writeLocalStorage, removeLocalStorage } from './servi
 import { normalizeCatalogData, getOptimizedPosterUrl } from './services/catalogData.js';
 import { normalizeHomeCatalog } from './services/catalogShelves.js';
 import { CATALOG_EDGE_URL, MOVIE_CHANGE_KEY, fetchCatalogRevision } from './services/catalogClient.js';
-import { buildArchivePlaybackSources, getArchiveFastStartAlternative, getArchiveItemFileName, getArchiveItemIdentifier, getArchiveVideoCandidates, groupArchiveSeasons, getFailoverResumeTime, getStartupFallbackPlan, rankArchiveDatanodeSources } from './services/archivePlayback.js';
+import { buildArchivePlaybackSources, getArchiveFastStartAlternative, getArchiveItemFileName, getArchiveItemIdentifier, getArchiveVideoCandidates, groupArchiveSeasons, getFailoverResumeTime, getStartupFallbackPlan, rankArchiveDatanodeSources, matchSignedArchivePlaybackSource } from './services/archivePlayback.js';
 
 const imageFallback = 'https://placehold.co/480x720/171717/f5f5f5?text=No+Poster';
 const INSTALL_CHECK_INTERVAL = 7 * 24 * 60 * 60 * 1000;
@@ -328,9 +328,7 @@ function MoviePlayerModal({
   const activePlaybackSource = sources[playback?.index] || null;
   // D1/D2 probes may reorder unsigned sources after an earlier signing response.
   // Match signed tickets by their stable source identity, never by array position.
-  const activeVideoSource = activePlaybackSource
-    ? signedSources.find(source => source.server === activePlaybackSource.server && source.fileName === activePlaybackSource.fileName) || null
-    : null;
+  const activeVideoSource = matchSignedArchivePlaybackSource(activePlaybackSource, signedSources);
   const downloadEndpoint = activeSignedMedia?.downloadUrl || '';
   const selectedPoster = getOptimizedPosterUrl(selected?.poster, { compact: compactPosters }) || selected?.poster || undefined;
   const activeSourceKey = activeVideoSource ? activeVideoSource.url : '';
