@@ -2561,16 +2561,16 @@ html.reelbox-player-open body > :is(iframe, .adsbygoogle, [id*="adsterra" i], [c
   letter-spacing: .1em;
 }
 html.reelbox-video-active body > iframe:not([data-reelbox-social-surface]),
-html.reelbox-video-active body > div[style*="position: fixed"]:not([data-reelbox-social-surface]),
-html.reelbox-video-active body > div[style*="position:fixed"]:not([data-reelbox-social-surface]),
+html.reelbox-video-active body > div[style*="position: fixed"]:not([data-reelbox-social-surface]):not([data-reelbox-native-banner-host]),
+html.reelbox-video-active body > div[style*="position:fixed"]:not([data-reelbox-social-surface]):not([data-reelbox-native-banner-host]),
 html.reelbox-video-active body > a[style*="position: fixed"]:not([data-reelbox-social-surface]),
 html.reelbox-video-active body > a[style*="position:fixed"]:not([data-reelbox-social-surface]) {
   visibility: hidden !important;
   pointer-events: none !important;
 }
 html.reelbox-player-open body > iframe:not([data-reelbox-social-surface]),
-html.reelbox-player-open body > div[style*="position: fixed"]:not([data-reelbox-social-surface]),
-html.reelbox-player-open body > div[style*="position:fixed"]:not([data-reelbox-social-surface]),
+html.reelbox-player-open body > div[style*="position: fixed"]:not([data-reelbox-social-surface]):not([data-reelbox-native-banner-host]),
+html.reelbox-player-open body > div[style*="position:fixed"]:not([data-reelbox-social-surface]):not([data-reelbox-native-banner-host]),
 html.reelbox-player-open body > a[style*="position: fixed"]:not([data-reelbox-social-surface]),
 html.reelbox-player-open body > a[style*="position:fixed"]:not([data-reelbox-social-surface]) {
   visibility: hidden !important;
@@ -2764,10 +2764,19 @@ html.reelbox-video-active body > [data-reelbox-social-surface] {
 /* The single Adsterra frame is physically re-anchored, never cloned, into the open player. */
 .ad-banner-anchor {
   display: block;
+  box-sizing: border-box;
   width: 100%;
   min-width: 0;
-  min-height: 0;
+  min-height: 125px;
+  order: 6;
 }
+@media (min-width: 768px) and (max-width: 1919px) {
+  .ad-banner-anchor { min-height: 145px; }
+}
+@media (min-width: 1920px) {
+  .ad-banner-anchor { min-height: 165px; }
+}
+.ad-banner { margin-top: 0; margin-bottom: 0; }
 .ad-banner.ad-banner-modal {
   width: calc(100% - 40px);
   max-width: 80rem;
@@ -2788,4 +2797,16 @@ html.reelbox-video-active body > [data-reelbox-social-surface] {
     padding-inline: clamp(16px, 4vw, 64px);
     min-height: 130px;
   }
+}
+
+/* The persistent body-level banner is exempt from player ad suppression. */
+html.reelbox-player-open body > [data-reelbox-native-banner-host] {
+  display: block !important;
+  visibility: visible !important;
+  pointer-events: auto !important;
+}
+html.reelbox-player-open body > [data-reelbox-native-banner-host][data-reelbox-native-banner-host] .ad-banner-modal {
+  display: grid !important;
+  visibility: visible !important;
+  pointer-events: auto !important;
 }
