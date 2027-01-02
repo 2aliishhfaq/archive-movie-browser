@@ -43,10 +43,16 @@ export default function AdBanner({ className = '', placement = 'footer' }) {
         setEmpty(true);
         if (debug()) console.warn('[ReelBox ads] native banner blocked/empty', { slot: slotId, status: data.status || 'network/CSP' });
       } else if (data.type === 'reelbox-adsterra-script-load' && debug()) {
-        console.info('[ReelBox ads] native banner script loaded', { slot: slotId, zone: data.zoneId });
+        console.info('[ReelBox ads] native banner script loaded; impression beacon is provider-controlled', { slot: slotId, zone: data.zoneId });
       }
     };
     window.addEventListener('message', onMessage);
+    if (srcDoc && debug()) {
+      console.info('[ReelBox ads] native banner zone mounted', {
+        slot: slotId,
+        zone: containerId.replace(/^container-/, ''),
+      });
+    }
     if (!srcDoc) {
       setEmpty(true);
       if (debug()) console.warn('[ReelBox ads] native banner skipped: missing or invalid Adsterra config', { slot: slotId });
