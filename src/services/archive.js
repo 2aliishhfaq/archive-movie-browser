@@ -144,7 +144,8 @@ export function decadeLabel(decade, decadeTo = null) {
 function uploadDates(from, to) {
   const clauses = [];
   for (let year = Math.max(from, 2000); year <= Math.min(to, new Date().getFullYear()); year++) {
-    clauses.push(`(year:${year} AND publicdate:[${year} TO ${year + 1}])`);
+    // Lucene evaluates AND before OR, so per-year parentheses are redundant inside the outer NOT group.
+    clauses.push(`year:${year} AND publicdate:[${year} TO ${year + 1}]`);
   }
   return clauses.length ? ` AND NOT (${clauses.join(' OR ')})` : '';
 }
