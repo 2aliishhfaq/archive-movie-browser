@@ -290,18 +290,37 @@ test('explicit download requests force an attachment filename and remain range-c
   try {
     const response = await env.request('bytes=100-149', 'GET', {
       download: '1',
-      filename: 'ReelBox Movie'
+      name: 'The Odyssey 2026.mp4'
     });
     assert.equal(response.status, 206);
     assert.match(response.headers.get('Content-Disposition') || '', /^attachment;/);
-    assert.ok((response.headers.get('Content-Disposition') || '').includes('filename="ReelBox Movie.mp4"'));
-    assert.ok((response.headers.get('Content-Disposition') || '').includes("filename*=UTF-8''ReelBox%20Movie.mp4"));
+    assert.ok((response.headers.get('Content-Disposition') || '').includes('filename="The Odyssey 2026.mp4"'));
+    assert.ok((response.headers.get('Content-Disposition') || '').includes("filename*=UTF-8''The%20Odyssey%202026.mp4"));
+    assert.equal(response.headers.get('X-Content-Type-Options'), 'nosniff');
+    assert.match(response.headers.get('Access-Control-Expose-Headers') || '', /Content-Disposition/);
     assert.equal(response.headers.get('Cache-Control'), 'private, no-store');
     assert.equal(env.upstreamCalls[0].range, 'bytes=100-149');
     assert.deepEqual(new Uint8Array(await response.arrayBuffer()), makeBytes(100, 50));
   } finally { env.restore(); }
 });
 
+
+
+test('download Worker strips unsafe characters and enforces MP4 in attachment names', async () => {
+  const env = setup();
+  try {
+    const response = await env.request(null, 'HEAD', {
+      download: '1',
+      name: 'Series/Name: S01E02?.mp4'
+    });
+    const disposition = response.headers.get('Content-Disposition') || '';
+    assert.equal(response.status, 206);
+    assert.ok(disposition.includes('filename="SeriesName S01E02.mp4"'));
+    assert.ok(disposition.includes("filename*=UTF-8''SeriesName%20S01E02.mp4"));
+    assert.equal(response.headers.get('X-Content-Type-Options'), 'nosniff');
+    assert.match(response.headers.get('Access-Control-Expose-Headers') || '', /Content-Disposition/);
+  } finally { env.restore(); }
+});
 
 test('Worker cache is disabled so Cloudflare preserves incoming Range headers for streaming', async () => {
   const config = JSON.parse(await readFile(new URL('./wrangler.jsonc', import.meta.url), 'utf8'));
