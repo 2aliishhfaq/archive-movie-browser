@@ -98,6 +98,90 @@ export function getArchiveDatanodeSources(metadata, identifier, fileName) {
   return result;
 }
 
+/**
+ * Add connection hints for trusted Archive storage origins.
+ */
+export function preconnectArchiveMedia(sources = []) {
+  if (typeof document === 'undefined') return;
+  const origins = new Set();
+  for (const source of Array.isArray(sources) ? sources : []) {
+    try {
+      const url = new URL(source?.url);
+      if (url.protocol === 'https:' && SAFE_DATANODE.test(url.hostname)) origins.add(url.origin);
+    } catch { /* Ignore malformed optional sources. */ }
+  }
+  for (const origin of origins) {
+    if (document.querySelector('link[rel="preconnect"][href="' + origin + '"]')) continue;
+    const preconnect = document.createElement('link');
+    preconnect.rel = 'preconnect';
+    preconnect.href = origin;
+    preconnect.crossOrigin = 'anonymous';
+    document.head.appendChild(preconnect);
+    const dns = document.createElement('link');
+    dns.rel = 'dns-prefetch';
+    dns.href = origin;
+    document.head.appendChild(dns);
+  }
+}
+
+/**
+ * Race only validated, unsigned D1/D2 origins. Signed Worker URLs are never
+ * probed, preserving HMAC signatures and avoiding unnecessary Worker quota use.
+ */
+export async function rankArchiveDatanodeSources(sources = [], {
+  timeoutMs = 1500,
+  fetchImpl = globalThis.fetch,
+} = {}) {
+  const input = Array.isArray(sources) ? sources : [];
+  preconnectArchiveMedia(input);
+  const datanodes = input.filter(source => {
+    try {
+      const url = new URL(source?.url);
+      return url.protocol === 'https:' && SAFE_DATANODE.test(url.hostname) &&
+        ['D1', 'D2'].includes(source.server);
+    } catch { return false; }
+  });
+  if (datanodes.length < 2 || typeof fetchImpl !== 'function' ||
+      typeof AbortController !== 'function') return input;
+
+  const controllers = datanodes.map(() => new AbortController());
+  let timeoutId;
+  const timeout = new Promise(resolve => {
+    timeoutId = setTimeout(() => {
+      controllers.forEach(controller => controller.abort());
+      resolve(null);
+    }, timeoutMs);
+  });
+  const probes = datanodes.map((source, index) => {
+    const started = Date.now();
+    return fetchImpl(source.url, {
+      method: 'GET',
+      mode: 'cors',
+      credentials: 'omit',
+      cache: 'no-store',
+      headers: { Range: 'bytes=0-0' },
+      signal: controllers[index].signal,
+    }).then(async response => {
+      const valid = response && (response.status === 206 || response.status === 200) &&
+        response.type !== 'opaque';
+      try { await response?.body?.cancel(); } catch { /* The tiny probe is disposable. */ }
+      return valid ? { source, elapsed: Date.now() - started } : null;
+    }).catch(() => null);
+  });
+  try {
+    const results = await Promise.race([Promise.all(probes), timeout]);
+    if (!results) return input;
+    const ranked = results.filter(Boolean).sort((a, b) => a.elapsed - b.elapsed).map(item => item.source);
+    if (!ranked.length) return input;
+    const ordered = [...ranked, ...datanodes.filter(source => !ranked.includes(source))];
+    let cursor = 0;
+    return input.map(source => datanodes.includes(source) ? ordered[cursor++] : source);
+  } finally {
+    clearTimeout(timeoutId);
+    controllers.forEach(controller => { if (!controller.signal.aborted) controller.abort(); });
+  }
+}
+
 export function buildArchivePlaybackSources(metadata, identifier, fileName) {
   const datanodes = getArchiveDatanodeSources(metadata, identifier, fileName);
   const directSources = [
