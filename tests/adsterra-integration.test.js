@@ -18,6 +18,11 @@ test('Native Banner uses one canonical exact Adsterra zone and isolated containe
   assert.match(component, /event\.data\?\.type === 'reelbox-adsterra-resize'/);
   assert.match(component, /referrerPolicy="strict-origin-when-cross-origin"/);
   assert.equal((app.match(/<AdBanner\b/g) || []).length, 1, 'exactly one React Native Banner mount');
+  assert.match(component, /createPortal/);
+  assert.match(component, /target\.appendChild\(host\)/);
+  assert.match(app, /id="adsterra-banner-browse-anchor"/);
+  assert.match(app, /id="adsterra-banner-modal-anchor"/);
+  assert.match(app, /<AdBanner inModal=\{Boolean\(selected\)\} \/>/);
   assert.doesNotMatch(component + frame, /document\.write\s*\(|\beval\s*\(/);
 });
 
