@@ -197,6 +197,19 @@ export function buildArchivePlaybackSources(metadata, identifier, fileName) {
 
 
 /**
+ * Resolve a signed Worker ticket for the currently selected unsigned Archive
+ * source. Ranking may reorder D1/D2, so array indexes are not stable identities.
+ */
+export function matchSignedArchivePlaybackSource(source, signedSources = []) {
+  if (!source || !Array.isArray(signedSources)) return null;
+  return signedSources.find(candidate =>
+    candidate &&
+    candidate.server === source.server &&
+    candidate.fileName === source.fileName
+  ) || null;
+}
+
+/**
  * Find the Archive.org fast-start derivative for a requested MP4, if one exists.
  * Only the matching .ia.mp4 sibling is eligible; lower-resolution _512kb files
  * are deliberately not substituted for the requested video.
