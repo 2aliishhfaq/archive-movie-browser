@@ -31,7 +31,7 @@ export default function AdBanner({ className = '', placement = 'footer' }) {
       '<div id="' + escapeAttribute(containerId) + '" data-reelbox-adsterra-zone="' +
       escapeAttribute(containerId.replace(/^container-/, '')) + '" data-reelbox-adsterra-script="' +
       escapeAttribute(parsed.href) + '" data-reelbox-adsterra-slot="' + escapeAttribute(slotId) + '"></div>' +
-      '<script src="/adsterra-native-frame.js" defer></script></body></html>';
+      '<script src="' + window.location.origin + '/adsterra-native-frame.js" defer></script></body></html>';
   }, [frameHeight, slotId]);
 
   useEffect(() => {
