@@ -948,7 +948,9 @@ function MovieBrowser() {
         });
         setPlayback(media.sources.length
           ? { status: 'ready', sources: media.sources, index: 0 }
-          : { status: 'fallback', sources: [], index: 0 });
+          // Metadata/network failure is not a fatal media error. Never open
+          // the Archive iframe when no direct MP4 candidate was even attempted.
+          : { status: 'error', sources: [], index: 0 });
         if (media.metadataPromise && media.identifier) {
           media.metadataPromise.then(async metadata => {
             if (!active || !Array.isArray(metadata?.files)) return;
