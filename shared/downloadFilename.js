@@ -8,7 +8,7 @@ export function sanitizeDownloadFilename(value, fallback = 'Reelbox Movie') {
     .replace(/\\s+/g, ' ')
     .replace(/[. ]+$/g, '')
     .trim()
-    .replace(/\\.mp4$/i, '')
+    .replace(/\\.(?:mp4|m4v|mpeg4|webm|mkv|mov|avi|mpg|ogv)$/i, '')
     .slice(0, 160)
     .replace(/[. ]+$/g, '')
     .trim();
