@@ -15,6 +15,7 @@ import {
   matchSignedArchivePlaybackSource,
   shouldRecoverFromBufferWait,
   shouldRenderArchiveEmbed,
+  isBrowserPlayableArchiveFileName,
 } from './archivePlayback.js';
 
 test('extracts identifiers only from HTTPS Internet Archive item URLs', () => {
@@ -218,4 +219,59 @@ test('Archive embed requires fatal errors from every direct MP4 source', () => {
   assert.equal(shouldRenderArchiveEmbed(['D1', 'D2'], 3), false);
   assert.equal(shouldRenderArchiveEmbed(['D1', 'D2', 'ARCHIVE'], 3), true);
   assert.equal(shouldRenderArchiveEmbed(['D1', 'D1', 'D2'], 3), false);
+});
+
+
+test('matches signed tickets when a direct source omitted fileName', () => {
+  const unsigned = {
+    server: 'ARCHIVE',
+    url: 'https://archive.org/download/odyssey-2026/The%20Odyssey%202026.ia.mp4',
+  };
+  const signed = [{
+    server: 'ARCHIVE',
+    fileName: 'The Odyssey 2026.ia.mp4',
+    url: 'https://archive-movie-proxy.example/stream/signed',
+  }];
+  assert.equal(matchSignedArchivePlaybackSource(unsigned, signed), signed[0]);
+});
+
+test('canonical Archive filename matching decodes spaces and special characters exactly once', () => {
+  const unsigned = {
+    server: 'D1',
+    url: 'https://ia800504.us.archive.org/12/items/odyssey/The%20Odyssey%20%26%20Beyond.ia.mp4',
+  };
+  const signed = [{
+    server: 'd1',
+    fileName: 'The Odyssey & Beyond.ia.mp4',
+    url: 'https://archive-movie-proxy.example/stream/signed',
+  }];
+  assert.equal(matchSignedArchivePlaybackSource(unsigned, signed), signed[0]);
+});
+
+test('identifies browser-playable MP4 family and flags MKV/AVI for Archive embed or download', () => {
+  for (const name of ['The Odyssey 2026.mp4', 'The Odyssey 2026.ia.mp4', 'The Odyssey.m4v', 'The Odyssey.mpeg4']) {
+    assert.equal(isBrowserPlayableArchiveFileName(name), true);
+  }
+  for (const name of ['The Odyssey 2026.mkv', 'The Odyssey 2026.avi', 'The Odyssey 2026.webm']) {
+    assert.equal(isBrowserPlayableArchiveFileName(name), false);
+  }
+});
+
+
+test('three consecutive fatal MP4 errors advance D1 to D2 to Archive then enable embed fallback', () => {
+  const sourceKeys = ['signed-d1', 'signed-d2', 'signed-archive'];
+  let failed = [];
+  let status = 'ready';
+  let index = 0;
+  sourceKeys.forEach((key, position) => {
+    failed = [...failed, key];
+    if (position + 1 < sourceKeys.length) {
+      index = position + 1;
+    } else if (shouldRenderArchiveEmbed(failed, sourceKeys.length)) {
+      status = 'fallback';
+    }
+  });
+  assert.deepEqual(failed, sourceKeys);
+  assert.equal(index, 2);
+  assert.equal(status, 'fallback');
 });

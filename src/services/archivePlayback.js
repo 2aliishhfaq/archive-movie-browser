@@ -202,11 +202,19 @@ export function buildArchivePlaybackSources(metadata, identifier, fileName) {
  */
 export function matchSignedArchivePlaybackSource(source, signedSources = []) {
   if (!source || !Array.isArray(signedSources)) return null;
+  // Older/direct catalogue entries can omit fileName even though their Archive
+  // URL contains it. Resolve that identity from the URL before comparing tickets.
+  const sourceFileName = source.fileName || getArchiveItemFileName(source.url);
+  const sourceServer = String(source.server || '').toUpperCase();
   return signedSources.find(candidate =>
     candidate &&
-    candidate.server === source.server &&
-    candidate.fileName === source.fileName
+    String(candidate.server || '').toUpperCase() === sourceServer &&
+    candidate.fileName === sourceFileName
   ) || null;
+}
+
+export function isBrowserPlayableArchiveFileName(fileName) {
+  return VIDEO_FILE.test(String(fileName || '').split(/[?#]/, 1)[0]);
 }
 
 /**
