@@ -18,7 +18,10 @@ export default function AdBanner({ className = '' }) {
     if (debug()) console.info('[ReelBox ads] Native Banner canonical slot mounted', { zone: NATIVE_BANNER_CONTAINER.slice(10) });
     const onMessage = event => {
       if (event.source !== frameRef.current?.contentWindow || event.origin !== window.location.origin) return;
-      if (event.data?.type === 'reelbox-adsterra-script-load') {
+      if (event.data?.type === 'reelbox-adsterra-resize') {
+        const height = Math.min(400, Math.max(90, Number(event.data.height) || 90));
+        frameRef.current.style.height = height + 'px';
+      } else if (event.data?.type === 'reelbox-adsterra-script-load') {
         if (debug()) console.info('[ReelBox ads] Native Banner script load event; impression is provider-controlled');
       } else if (event.data?.type === 'reelbox-adsterra-script-error') {
         setBlocked(true);
