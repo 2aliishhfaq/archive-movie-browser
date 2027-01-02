@@ -68,7 +68,12 @@ function setup({
   globalThis.fetch = async (input, init = {}) => {
     const url = new URL(typeof input === 'string' ? input : input.url);
     const headers = new Headers(init.headers || {});
-    upstreamCalls.push({ url: url.toString(), method: init.method || 'GET', range: headers.get('Range') });
+    upstreamCalls.push({
+      url: url.toString(),
+      method: init.method || 'GET',
+      range: headers.get('Range'),
+      acceptEncoding: headers.get('Accept-Encoding'),
+    });
 
     if (url.hostname === 'archive.org') {
       if (mutateRedirectHeaders && init.headers instanceof Headers) init.headers.delete('Range');
@@ -214,7 +219,11 @@ test('signed download recovers the total size from HEAD when GET is streamed wit
     const response = await state.request('download');
     assert.equal(response.status, 200);
     assert.equal(response.headers.get('Content-Length'), String(TOTAL));
+    assert.match(response.headers.get('Content-Length'), /^\\d+$/);
+    assert.equal(response.headers.get('Content-Encoding'), null);
+    assert.equal(response.headers.get('Transfer-Encoding'), null);
     assert.match(response.headers.get('Content-Disposition'), /^attachment;/);
+    assert.ok(state.upstreamCalls.every(call => call.acceptEncoding === 'identity'));
     assert.deepEqual(new Uint8Array(await response.arrayBuffer()), bytes(0, TOTAL));
     assert.deepEqual(state.upstreamCalls.map(call => call.method), ['HEAD', 'HEAD', 'GET', 'GET']);
   } finally {
