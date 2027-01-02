@@ -27,5 +27,6 @@
   "vars": {
     "MEDIA_ALLOWED_ORIGINS": "https://reelboxe.vercel.app",
     "DOWNLOAD_MODE": "proxy"
-  }
+  },
+  "previews": {}
 }
