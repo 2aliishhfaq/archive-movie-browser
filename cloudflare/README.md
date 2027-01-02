@@ -35,4 +35,4 @@ Workers Builds runs from the repository root so it can install the root lockfile
 - Pull request previews: `npx wrangler preview --config cloudflare/wrangler.jsonc`
 - Build runtime: Node.js 24 (the current locked Wrangler/workerd toolchain requires a recent Node 22 release or newer).
 
-The GitHub Actions deployment workflow uses the same explicit config path.
+The GitHub Actions deployment workflow uses the same explicit config path. The Wrangler file includes an empty `previews` block because this Worker has no preview-specific resource bindings.
