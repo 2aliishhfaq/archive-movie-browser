@@ -81,7 +81,8 @@ test('builds a streaming attachment URL for one-click downloads', () => {
   assert.equal(result.pathname, '/download');
   assert.equal(result.searchParams.get('url'), source);
   assert.equal(result.searchParams.has('download'), false);
-  assert.equal(result.searchParams.get('filename'), 'feature.ia.mp4');
+  assert.equal(result.searchParams.get('name'), 'feature.ia.mp4.mp4');
+  assert.equal(result.searchParams.has('filename'), false);
   assert.equal(getArchiveDownloadProxyUrl('https://example.com/video.mp4', 'video.mp4'), null);
 });
 
