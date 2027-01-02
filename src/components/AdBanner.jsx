@@ -1,21 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 
-function parseShelfZones(value) {
-  try {
-    const zones = JSON.parse(value || '[]');
-    if (!Array.isArray(zones)) return [];
-    return zones.filter(zone =>
-      typeof zone?.placement === 'string' &&
-      /^shelf-\d+$/.test(zone.placement) &&
-      typeof zone?.scriptUrl === 'string' &&
-      typeof zone?.containerId === 'string'
-    );
-  } catch {
-    return [];
-  }
-}
-
-const shelfZones = parseShelfZones(import.meta.env.VITE_ADSTERRA_NATIVE_BANNER_SHELF_ZONES_JSON);
 const bannerZones = {
   modal: {
     scriptUrl: import.meta.env.VITE_ADSTERRA_NATIVE_BANNER_MODAL_SCRIPT_URL,
@@ -27,6 +11,40 @@ const bannerZones = {
     containerId: import.meta.env.VITE_ADSTERRA_NATIVE_BANNER_FOOTER_CONTAINER_ID || import.meta.env.VITE_ADSTERRA_DISPLAY_BANNER_CONTAINER_ID,
   },
 };
+
+function parseShelfZones(value) {
+  try {
+    const zones = JSON.parse(value || '[]');
+    if (!Array.isArray(zones)) return [];
+    const placements = new Set();
+    const containers = new Set();
+    return zones.filter(zone => {
+      const valid = typeof zone?.placement === 'string' &&
+        /^shelf-\d+$/.test(zone.placement) &&
+        typeof zone?.scriptUrl === 'string' &&
+        typeof zone?.containerId === 'string' &&
+        zone.containerId.startsWith('container-');
+      if (!valid || placements.has(zone.placement) || containers.has(zone.containerId)) return false;
+      placements.add(zone.placement);
+      containers.add(zone.containerId);
+      return true;
+    });
+  } catch {
+    return [];
+  }
+}
+
+const shelfZones = parseShelfZones(import.meta.env.VITE_ADSTERRA_NATIVE_BANNER_SHELF_ZONES_JSON);
+
+function getZoneConfig(placement) {
+  const zone = placement.startsWith('shelf-')
+    ? shelfZones.find(item => item.placement === placement)
+    : bannerZones[placement === 'modal' ? 'modal' : 'footer'];
+  if (!zone) return null;
+  if (placement !== 'footer' && zone.containerId === bannerZones.footer.containerId) return null;
+  if (placement !== 'modal' && zone.containerId === bannerZones.modal.containerId) return null;
+  return zone;
+}
 const debug = () => new URLSearchParams(window.location.search).get('debug') === '1';
 
 function escapeAttribute(value) {
@@ -37,9 +55,7 @@ export default function AdBanner({ className = '', placement = 'footer' }) {
   const frameRef = useRef(null);
   const [empty, setEmpty] = useState(false);
   const slotId = 'reelbox-adsterra-' + placement.replace(/[^a-z0-9_-]/gi, '-');
-  const zoneConfig = placement.startsWith('shelf-')
-    ? shelfZones.find(zone => zone.placement === placement)
-    : bannerZones[placement === 'modal' ? 'modal' : 'footer'];
+  const zoneConfig = getZoneConfig(placement);
   const scriptUrl = zoneConfig?.scriptUrl;
   const containerId = zoneConfig?.containerId;
   const frameHeight = placement === 'modal' ? 90 : 250;
