@@ -2658,3 +2658,15 @@ html body > [data-reelbox-social-surface] iframe,
 html body > [data-reelbox-social-surface] a {
   pointer-events: auto !important;
 }
+
+
+/* Isolated Adsterra native banner frames reserve stable responsive inventory. */
+.ad-banner { min-height: 272px; }
+.ad-banner-slot { min-height: 90px; }
+.ad-banner-slot iframe { width: 100%; max-width: 100%; border: 0; background: transparent; }
+.ad-banner-modal { min-height: 118px; }
+.ad-banner-modal .ad-banner-slot { min-height: 90px; }
+@media (max-width: 650px) {
+  .ad-banner { min-height: 112px; }
+  .ad-banner-modal { min-height: 108px; }
+}
