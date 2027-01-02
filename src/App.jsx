@@ -6,7 +6,7 @@ import { readLocalStorage, writeLocalStorage, removeLocalStorage } from './servi
 import { normalizeCatalogData, getOptimizedPosterUrl } from './services/catalogData.js';
 import { normalizeHomeCatalog } from './services/catalogShelves.js';
 import { CATALOG_EDGE_URL, MOVIE_CHANGE_KEY, fetchCatalogRevision } from './services/catalogClient.js';
-import { buildArchivePlaybackSources, getArchiveFastStartAlternative, getArchiveItemFileName, getArchiveItemIdentifier, getArchiveVideoCandidates, groupArchiveSeasons, getFailoverResumeTime, getStartupFallbackPlan, rankArchiveDatanodeSources, preconnectArchiveMedia } from './services/archivePlayback.js';
+import { buildArchivePlaybackSources, getArchiveFastStartAlternative, getArchiveItemFileName, getArchiveItemIdentifier, getArchiveVideoCandidates, groupArchiveSeasons, getFailoverResumeTime, getStartupFallbackPlan, rankArchiveDatanodeSources } from './services/archivePlayback.js';
 
 const imageFallback = 'https://placehold.co/480x720/171717/f5f5f5?text=No+Poster';
 const INSTALL_CHECK_INTERVAL = 7 * 24 * 60 * 60 * 1000;
