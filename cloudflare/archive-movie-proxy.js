@@ -886,7 +886,7 @@ async function probeArchiveFileLength(target, headers) {
     rangeHeaders.set('Range', 'bytes=0-0');
     const probe = await fetchMediaOrigin(target, rangeHeaders, 'GET');
     const contentRange = probe.response.headers.get('Content-Range') || '';
-    const match = /^bytes\\s+0-0\\/(\\d+)$/i.exec(contentRange);
+    const match = /^bytes\s+0-0\/(\d+)$/i.exec(contentRange);
     try { await probe.response.body?.cancel(); } catch {}
     probe.controller.abort();
     if (match) {
