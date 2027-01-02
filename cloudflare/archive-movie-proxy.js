@@ -1,3 +1,4 @@
+import { createDownloadContentDisposition, sanitizeDownloadFilename } from '../shared/downloadFilename.js';
 const cors = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET,HEAD,OPTIONS",
@@ -403,33 +404,9 @@ async function handleCatalog(request, ctx) {
   }
 }
 
-function safeDownloadName(requestedTitle, finalUrl, contentType) {
-  const pathName = decodeURIComponent(new URL(finalUrl).pathname.split("/").pop() || "");
-  const pathExtension = pathName.match(/\.([a-z0-9]{1,8})$/i)?.[1]?.toLowerCase();
-  const mimeExtensions = {
-    "video/mp4": "mp4", "video/x-matroska": "mkv", "video/webm": "webm",
-    "video/quicktime": "mov", "video/x-msvideo": "avi", "video/mpeg": "mpg", "video/ogg": "ogv"
-  };
-  const extension = pathExtension || mimeExtensions[(contentType || "").split(";")[0].trim().toLowerCase()] || "mp4";
-  const title = (requestedTitle || "Reelbox Movie")
-    .normalize("NFKC")
-    .replace(/[\\\x2f?%*:|"<>]/g, " ")
-    .split("")
-    .filter(char => { const code = char.charCodeAt(0); return code >= 32 && code !== 127; })
-    .join("")
-    .replace(/\s+/g, " ")
-    .replace(/[. ]+$/g, "")
-    .trim()
-    .slice(0, 120) || "Reelbox Movie";
-  const base = title.replace(new RegExp("\\." + extension + "$", "i"), "").trim() || "Reelbox Movie";
-  const filename = base + "." + extension;
-  const asciiFallback = filename.replace(/[^\x20-\x7E]/g, "_").replace(/["\\;]/g, "_");
-  const encoded = encodeURIComponent(filename).replace(/[!'()*]/g, char =>
-    "%" + char.charCodeAt(0).toString(16).toUpperCase()
-  );
-  return "attachment; filename=\"" + asciiFallback + "\"; filename*=UTF-8''" + encoded;
+function safeDownloadName(requestedTitle) {
+  return createDownloadContentDisposition(sanitizeDownloadFilename(requestedTitle || "Reelbox Movie.mp4"));
 }
-
 
 const MAX_REDIRECTS = 5;
 
@@ -664,7 +641,7 @@ async function handleStreamProxy(request, _ctx) {
   });
   if (url.searchParams.get("download") === "1" && upstream.ok) {
     responseHeaders.set("Content-Disposition", safeDownloadName(
-      url.searchParams.get("filename"), fetched.finalUrl, responseHeaders.get("Content-Type")
+      url.searchParams.get("name") || url.searchParams.get("filename"), fetched.finalUrl, responseHeaders.get("Content-Type")
     ));
     responseHeaders.set("Cache-Control", "private, no-store");
   } else if (!request.headers.has("Range") && upstream.status === 200) {
@@ -707,7 +684,7 @@ export default {
       const downloadUrl = new URL("/stream", url.origin);
       downloadUrl.searchParams.set("url", url.searchParams.get("url") || "");
       downloadUrl.searchParams.set("download", "1");
-      downloadUrl.searchParams.set("filename", url.searchParams.get("filename") || "Reelbox Movie.mp4");
+      downloadUrl.searchParams.set("filename", sanitizeDownloadFilename(url.searchParams.get("name") || url.searchParams.get("filename") || "Reelbox Movie.mp4"));
       return handleStreamProxy(new Request(downloadUrl, request), ctx);
     }
 
