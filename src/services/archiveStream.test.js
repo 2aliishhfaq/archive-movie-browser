@@ -255,3 +255,27 @@ test('autoplay rejection shows a user-initiated play control instead of a silent
   assert.match(css, /\.player-manual-play\{/);
   assert.match(css, /\.player-retry-button\{/);
 });
+
+
+test('signed MP4 modal keeps native video mounted through initial load and seeking', async () => {
+  const app = await readFile(new URL('../App.jsx', import.meta.url), 'utf8');
+  assert.match(app, /<video className="player-video" ref=\{videoRef\} key=\{activeVideoSource\.url\}/);
+  assert.match(app, /onSeeking=\{event => \{[\s\S]*?clearBufferWait\(\);[\s\S]*?reelboxSeeking/);
+  assert.match(app, /onSeeked=\{event => \{[\s\S]*?clearBufferWait\(\);/);
+  assert.match(app, /setPlayback\(current => current\.index \+ 1 < current\.sources\.length[\s\S]*?: current\);/);
+  assert.match(app, /shouldRenderArchiveEmbed\(\[\.\.\.failedSourceKeys, activeSourceKey\], current\.sources\.length\)/);
+  assert.match(app, /onError=\{event => \{/);
+  assert.doesNotMatch(app, /onWaiting=\{[^}]*setPlayback/);
+  assert.doesNotMatch(app, /onStalled=\{[^}]*status: 'fallback'/);
+});
+
+test('metadata discovery failure does not select the Archive iframe fallback', async () => {
+  const app = await readFile(new URL('../App.jsx', import.meta.url), 'utf8');
+  assert.match(app, /: \{ status: 'error', sources: \[\], index: 0 \}/);
+  assert.doesNotMatch(app, /: \{ status: 'fallback', sources: \[\], index: 0 \}/);
+});
+
+test('direct Archive download MP4 remains a native playback candidate after D1/D2', async () => {
+  const playback = await readFile(new URL('./archivePlayback.js', import.meta.url), 'utf8');
+  assert.match(playback, /server: 'ARCHIVE', fileName, url: archiveDownloadUrl\(identifier, fileName\)/);
+});

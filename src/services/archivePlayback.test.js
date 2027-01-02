@@ -14,6 +14,7 @@ import {
   rankArchiveDatanodeSources,
   matchSignedArchivePlaybackSource,
   shouldRecoverFromBufferWait,
+  shouldRenderArchiveEmbed,
 } from './archivePlayback.js';
 
 test('extracts identifiers only from HTTPS Internet Archive item URLs', () => {
@@ -208,4 +209,13 @@ test('does not treat native timeline seeking as a stalled stream or trigger mirr
   assert.equal(shouldRecoverFromBufferWait({ seeking: false, paused: false, readyState: 1, started: true }), true);
   assert.equal(shouldRecoverFromBufferWait({ seeking: false, paused: true, readyState: 1, started: true }), false);
   assert.equal(shouldRecoverFromBufferWait({ seeking: false, paused: false, readyState: 3, started: true }), false);
+});
+
+
+test('Archive embed requires fatal errors from every direct MP4 source', () => {
+  assert.equal(shouldRenderArchiveEmbed([], 3), false);
+  assert.equal(shouldRenderArchiveEmbed(['D1'], 3), false);
+  assert.equal(shouldRenderArchiveEmbed(['D1', 'D2'], 3), false);
+  assert.equal(shouldRenderArchiveEmbed(['D1', 'D2', 'ARCHIVE'], 3), true);
+  assert.equal(shouldRenderArchiveEmbed(['D1', 'D1', 'D2'], 3), false);
 });

@@ -6,7 +6,7 @@ import { readLocalStorage, writeLocalStorage, removeLocalStorage } from './servi
 import { normalizeCatalogData, getOptimizedPosterUrl } from './services/catalogData.js';
 import { normalizeHomeCatalog } from './services/catalogShelves.js';
 import { CATALOG_EDGE_URL, MOVIE_CHANGE_KEY, fetchCatalogRevision } from './services/catalogClient.js';
-import { buildArchivePlaybackSources, getArchiveFastStartAlternative, getArchiveItemFileName, getArchiveItemIdentifier, getArchiveVideoCandidates, groupArchiveSeasons, getFailoverResumeTime, getStartupFallbackPlan, rankArchiveDatanodeSources, matchSignedArchivePlaybackSource, shouldRecoverFromBufferWait } from './services/archivePlayback.js';
+import { buildArchivePlaybackSources, getArchiveFastStartAlternative, getArchiveItemFileName, getArchiveItemIdentifier, getArchiveVideoCandidates, groupArchiveSeasons, getFailoverResumeTime, getStartupFallbackPlan, rankArchiveDatanodeSources, matchSignedArchivePlaybackSource, shouldRecoverFromBufferWait, shouldRenderArchiveEmbed } from './services/archivePlayback.js';
 
 const imageFallback = 'https://placehold.co/480x720/171717/f5f5f5?text=No+Poster';
 const INSTALL_CHECK_INTERVAL = 7 * 24 * 60 * 60 * 1000;
@@ -335,6 +335,7 @@ function MoviePlayerModal({
   const [loadedSourceKey, setLoadedSourceKey] = useState('');
   const [manualPlayRequired, setManualPlayRequired] = useState(false);
   const [playerError, setPlayerError] = useState('');
+  const [failedSourceKeys, setFailedSourceKeys] = useState([]);
   const videoRef = useRef(null);
   const stallTimerRef = useRef(null);
   const metadataLoaded = Boolean(activeSourceKey) && loadedSourceKey === activeSourceKey;
@@ -405,6 +406,10 @@ function MoviePlayerModal({
     setPlayerError('');
   }, [activeSourceKey]);
 
+  useEffect(() => {
+    setFailedSourceKeys([]);
+  }, [sourceListKey]);
+
   // Do not let a stalled edge request leave the player loading forever.
   useEffect(() => {
     if (!activeVideoSource || metadataLoaded) return undefined;
@@ -416,9 +421,9 @@ function MoviePlayerModal({
       });
       if (plan === 'next-source') {
         setPlayback(current => ({ ...current, index: current.index + 1, resumeAt: 0 }));
-      } else {
-        setPlayback(current => ({ ...current, status: 'fallback' }));
       }
+      // A timeout is not proof that every MP4 is fatally broken. Keep the
+      // native player mounted on the last source and wait for its media error.
     }, 8_000);
     return () => window.clearTimeout(timer);
   }, [activeSourceKey, activeVideoSource, metadataLoaded, playback.index, playback.proxyFallback, sources.length]);
@@ -441,7 +446,7 @@ function MoviePlayerModal({
         if (current.sources?.[current.index]?.url !== waitingSource) return current;
         return current.index + 1 < current.sources.length
           ? { ...current, index: current.index + 1, resumeAt }
-          : { ...current, status: 'fallback' };
+          : current;
       });
     }, 5000);
   };
@@ -523,7 +528,7 @@ function MoviePlayerModal({
                           }
                           setPlayback(current => current.index + 1 < current.sources.length
                             ? { ...current, index: current.index + 1, resumeAt: getFailoverResumeTime(video.currentTime, video.duration) }
-                            : { ...current, status: 'fallback' });
+                            : current);
                         });
                       }
                     }
@@ -551,9 +556,12 @@ function MoviePlayerModal({
                   onError={event => {
                     clearBufferWait();
                     const resumeAt = getFailoverResumeTime(event.currentTarget.currentTime, event.currentTarget.duration);
-                    setPlayback(current => current.index + 1 < sources.length
+                    setFailedSourceKeys(current => current.includes(activeSourceKey) ? current : [...current, activeSourceKey]);
+                    setPlayback(current => current.index + 1 < current.sources.length
                       ? { ...current, index: current.index + 1, resumeAt }
-                      : { ...current, status: 'fallback' });
+                      : shouldRenderArchiveEmbed([...failedSourceKeys, activeSourceKey], current.sources.length)
+                        ? { ...current, status: 'fallback' }
+                        : current);
                   }}>
                   <source src={activeVideoSource.url} type="video/mp4" />
                 </video>
@@ -940,7 +948,9 @@ function MovieBrowser() {
         });
         setPlayback(media.sources.length
           ? { status: 'ready', sources: media.sources, index: 0 }
-          : { status: 'fallback', sources: [], index: 0 });
+          // Metadata/network failure is not a fatal media error. Never open
+          // the Archive iframe when no direct MP4 candidate was even attempted.
+          : { status: 'error', sources: [], index: 0 });
         if (media.metadataPromise && media.identifier) {
           media.metadataPromise.then(async metadata => {
             if (!active || !Array.isArray(metadata?.files)) return;
