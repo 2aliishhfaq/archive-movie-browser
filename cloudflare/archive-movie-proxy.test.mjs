@@ -309,7 +309,7 @@ test('explicit download requests force an attachment filename and remain range-c
 test('download Worker strips unsafe characters and enforces MP4 in attachment names', async () => {
   const env = setup();
   try {
-    const response = await env.request(null, 'HEAD', {
+    const response = await env.request('bytes=0-9', 'GET', {
       download: '1',
       name: 'Series/Name: S01E02?.mp4'
     });
