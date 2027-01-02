@@ -496,7 +496,7 @@ function MoviePlayerModal({
             </div>
           : activeVideoSource
             ? <>
-                <video ref={videoRef} key={activeVideoSource.url} controls autoPlay playsInline preload={(typeof navigator !== 'undefined' && (navigator.connection?.saveData || /(?:slow-2g|2g|3g)/.test(navigator.connection?.effectiveType || ''))) ? 'metadata' : 'auto'} poster={selectedPoster}
+                <video className="player-video" ref={videoRef} key={activeVideoSource.url} controls autoPlay playsInline preload={(typeof navigator !== 'undefined' && (navigator.connection?.saveData || /(?:slow-2g|2g|3g)/.test(navigator.connection?.effectiveType || ''))) ? 'metadata' : 'auto'} poster={selectedPoster}
                   onLoadedMetadata={event => {
                     if (playback.resumeAt > 0) {
                       event.currentTarget.currentTime = getFailoverResumeTime(playback.resumeAt, event.currentTarget.duration);
