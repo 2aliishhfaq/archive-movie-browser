@@ -11,6 +11,7 @@ import { CATALOG_EDGE_URL, MOVIE_CHANGE_KEY } from './services/catalogClient.js'
 import { advanceArchivePlaybackSource, buildArchivePlaybackSources, getArchiveDirectDownloadUrl, getArchiveItemFileName, getArchiveItemIdentifier, getArchiveVideoCandidates, getLowBandwidthArchiveVideoCandidate, getArchivePlaybackFileCandidates, getAdaptivePlaybackRecoveryDelays, groupArchiveSeasons, getFailoverResumeTime } from './services/archivePlayback.js';
 import { clearWatchProgress, createWatchProgressId, formatWatchTime, readWatchProgress, saveWatchProgress } from './services/watchProgress.js';
 import AdBanner from './components/AdBanner.jsx';
+import { buildDownloadFilename } from '../shared/downloadFilename.js';
 
 const imageFallback = 'https://placehold.co/480x720/171717/f5f5f5?text=No+Poster';
 const INSTALL_CHECK_INTERVAL = 24 * 60 * 60 * 1000;
@@ -525,11 +526,18 @@ function MoviePlayerModal({
     selectedVideoLink,
     activeVideoSource?.fileName || getArchiveItemFileName(selectedVideoLink) || ''
   );
-  // All downloads use the canonical archive-movie-proxy /download endpoint.
-  const downloadTargetUrl = getArchiveDownloadProxyUrl(
-    downloadUrl,
-    (selected?.movie_name || 'Reelbox Movie') + '.mp4'
-  );
+  const downloadSeason = archiveMedia?.seasons?.find(item => String(item.season) === String(archiveMedia.selectedSeason)) || null;
+  const downloadEpisode = downloadSeason?.episodes?.find(item =>
+    String(item.season) + ':' + item.episode === String(archiveMedia.selectedEpisodeKey)
+  ) || null;
+  const downloadFilename = buildDownloadFilename({
+    title: selected?.movie_name || 'Reelbox Movie',
+    seasonNumber: downloadSeason?.season,
+    episodeNumber: downloadEpisode?.episode,
+  });
+  // All downloads use the canonical attachment endpoint with the same sanitized
+  // filename as the browser's same-page download attribute.
+  const downloadTargetUrl = getArchiveDownloadProxyUrl(downloadUrl, downloadFilename);
   useEffect(() => {
     setDownloadState('idle');
   }, [downloadTargetUrl]);
@@ -540,7 +548,7 @@ function MoviePlayerModal({
     try {
       const anchor = document.createElement('a');
       anchor.href = downloadTargetUrl;
-      anchor.download = (selected?.movie_name || 'Reelbox Movie') + '.mp4';
+      anchor.download = downloadFilename;
       anchor.rel = 'noopener';
       anchor.style.display = 'none';
       document.body.appendChild(anchor);
