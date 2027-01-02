@@ -37,6 +37,8 @@ function setup({
   ignoreRange = false,
   badContentRange = false,
   mutateRedirectHeaders = false,
+  omitGetContentLength = false,
+  omitHeadContentLength = false,
 } = {}) {
   const upstreamCalls = [];
   const cacheEntries = new Map();
@@ -87,13 +89,13 @@ function setup({
       if (init.method === 'HEAD') {
         return new Response(null, {
           status: 200,
-          headers: { 'Content-Length': String(TOTAL), 'Accept-Ranges': 'bytes', 'Content-Type': 'video/mp4' },
+          headers: { ...(omitHeadContentLength ? {} : { 'Content-Length': String(TOTAL) }), 'Accept-Ranges': 'bytes', 'Content-Type': 'video/mp4' },
         });
       }
       if (!range) {
         return new Response(bytes(0, TOTAL), {
           status: 200,
-          headers: { 'Content-Length': String(TOTAL), 'Accept-Ranges': 'bytes', 'Content-Type': 'video/mp4' },
+          headers: { ...(omitGetContentLength ? {} : { 'Content-Length': String(TOTAL) }), 'Accept-Ranges': 'bytes', 'Content-Type': 'video/mp4' },
         });
       }
       if (ignoreRange) {
@@ -201,6 +203,33 @@ test('signed download forces attachment and remains Range/resume compatible', as
     assert.match(response.headers.get('Content-Disposition'), /Test Feature\.mp4/);
     assert.equal(response.headers.get('Content-Range'), 'bytes 100-149/' + TOTAL);
     assert.deepEqual(new Uint8Array(await response.arrayBuffer()), bytes(100, 50));
+  } finally {
+    state.restore();
+  }
+});
+
+test('signed download recovers the total size from HEAD when GET is streamed without Content-Length', async () => {
+  const state = setup({ omitGetContentLength: true });
+  try {
+    const response = await state.request('download');
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('Content-Length'), String(TOTAL));
+    assert.match(response.headers.get('Content-Disposition'), /^attachment;/);
+    assert.deepEqual(new Uint8Array(await response.arrayBuffer()), bytes(0, TOTAL));
+    assert.deepEqual(state.upstreamCalls.map(call => call.method), ['HEAD', 'HEAD', 'GET', 'GET']);
+  } finally {
+    state.restore();
+  }
+});
+
+test('signed download discovers total size with a one-byte range when Archive HEAD omits it', async () => {
+  const state = setup({ omitGetContentLength: true, omitHeadContentLength: true });
+  try {
+    const response = await state.request('download');
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('Content-Length'), String(TOTAL));
+    assert.deepEqual(new Uint8Array(await response.arrayBuffer()), bytes(0, TOTAL));
+    assert.ok(state.upstreamCalls.some(call => call.method === 'GET' && call.range === 'bytes=0-0'));
   } finally {
     state.restore();
   }
