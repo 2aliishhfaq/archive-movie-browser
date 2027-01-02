@@ -8,7 +8,7 @@ import { readLocalStorage, writeLocalStorage, removeLocalStorage } from './servi
 import { normalizeCatalogData, getOptimizedPosterUrl } from './services/catalogData.js';
 import { normalizeHomeCatalog } from './services/catalogShelves.js';
 import { CATALOG_EDGE_URL, MOVIE_CHANGE_KEY } from './services/catalogClient.js';
-import { advanceArchivePlaybackSource, buildArchivePlaybackSources, getArchiveDirectDownloadUrl, getArchiveItemFileName, getArchiveItemIdentifier, getArchiveVideoCandidates, getLowBandwidthArchiveVideoCandidate, getArchivePlaybackFileCandidates, getAdaptivePlaybackRecoveryDelays, groupArchiveSeasons, getFailoverResumeTime } from './services/archivePlayback.js';
+import { advanceArchivePlaybackSource, buildArchivePlaybackSources, getArchiveDirectDownloadUrl, getArchiveItemFileName, getArchiveItemIdentifier, getArchiveVideoCandidates, getLowBandwidthArchiveVideoCandidate, getArchivePlaybackFileCandidates, getAdaptivePlaybackRecoveryDelays, groupArchiveSeasons, getFailoverResumeTime, rankArchiveDatanodeSources } from './services/archivePlayback.js';
 import { clearWatchProgress, createWatchProgressId, formatWatchTime, readWatchProgress, saveWatchProgress } from './services/watchProgress.js';
 import AdBanner from './components/AdBanner.jsx';
 import { buildDownloadFilename } from '../shared/downloadFilename.js';
@@ -69,6 +69,10 @@ function preconnectArchiveMedia(source) {
     link.href = url.origin;
     link.crossOrigin = 'anonymous';
     document.head.appendChild(link);
+    const dns = document.createElement('link');
+    dns.rel = 'dns-prefetch';
+    dns.href = '//' + url.hostname;
+    document.head.appendChild(dns);
   } catch { /* Connection hints must never block playback. */ }
 }
 
@@ -491,9 +495,13 @@ function MoviePlayerModal({
     // budget; after playback starts, allow a slower-network stall window too.
     const stallBudget = video.readyState < 2
       ? LARGE_MP4_STARTUP_BUDGET_MS
-      : Math.max(stall, 30_000);
-    stallRecoveryTimerRef.current = window.setTimeout(() => advanceStreamSource(sourceUrl), stallBudget);
-  }, [advanceStreamSource]);
+      : hasPlayedFrame ? 5_000 : Math.max(stall, 30_000);
+    stallRecoveryTimerRef.current = window.setTimeout(() => {
+      const currentVideo = videoRef.current;
+      if (!currentVideo || currentVideo.paused || currentVideo.ended || currentVideo.readyState >= 3) return;
+      advanceStreamSource(sourceUrl);
+    }, stallBudget);
+  }, [advanceStreamSource, hasPlayedFrame]);
 
   // Native HTML5 media owns Range requests and buffering. Startup and stall
   // recovery are bounded so a slow but progressing MP4 index is not mistaken for failure.
@@ -770,7 +778,12 @@ function MoviePlayerModal({
                     </div>
                   </div>
                 : <><video key={'html5:' + activeVideoSource.url} ref={videoRef} src={activeVideoSource.url}
-                       controls autoPlay playsInline preload="metadata" poster={selectedPoster}
+                       controls autoPlay playsInline
+                       preload={typeof navigator !== 'undefined' && (
+                         navigator.connection?.saveData ||
+                         /^(slow-2g|2g|3g)$/.test(navigator.connection?.effectiveType || '')
+                       ) ? 'metadata' : 'auto'}
+                       poster={selectedPoster}
                        onLoadedMetadata={event => {
                          if (playback.resumeAt > 0) {
                            event.currentTarget.currentTime = getFailoverResumeTime(playback.resumeAt, event.currentTarget.duration);
@@ -1372,7 +1385,9 @@ function MovieBrowser() {
     resolveArchivePlaybackSources(selectedVideoLink, controller.signal)
       .then(media => {
         if (!active) return;
-        preconnectArchiveMedia(media.sources[0]?.url);
+        media.sources
+          .filter(source => source?.server === 'D1' || source?.server === 'D2' || source?.server === 'ARCHIVE')
+          .forEach(source => preconnectArchiveMedia(source.url));
         const episode = media.selectedEpisode;
         setArchiveMedia({
           identifier: media.identifier,
@@ -1385,7 +1400,7 @@ function MovieBrowser() {
           ? { status: 'ready', sources: media.sources, index: 0 }
           : { status: 'fallback', sources: [], index: 0 });
         if (media.metadataPromise && media.identifier) {
-          media.metadataPromise.then(metadata => {
+          media.metadataPromise.then(async metadata => {
             if (!active || !Array.isArray(metadata?.files)) return;
             const seasons = groupArchiveSeasons(metadata.files);
             setArchiveMedia(current => ({
@@ -1400,9 +1415,11 @@ function MovieBrowser() {
             const fileName = media.sources[0]?.fileName;
             if (!fileName || !metadata.files.some(file => file.name === fileName)) return;
             const preferLow = prefersEdgeStreamProxy();
-            const alternatives = addArchiveStreamProxyFallbacks(
-              buildArchivePlaybackSources(metadata, media.identifier, fileName)
-            );
+            const datanodeSources = buildArchivePlaybackSources(metadata, media.identifier, fileName);
+            datanodeSources.forEach(source => preconnectArchiveMedia(source.url));
+            const rankedDatanodeSources = await rankArchiveDatanodeSources(datanodeSources);
+            if (!active) return;
+            const alternatives = addArchiveStreamProxyFallbacks(rankedDatanodeSources);
             const lowBandwidthFile = getLowBandwidthArchiveVideoCandidate(metadata.files, fileName);
             const lowBandwidthAlternatives = lowBandwidthFile
               ? addArchiveStreamProxyFallbacks(buildArchivePlaybackSources(metadata, media.identifier, lowBandwidthFile.name))

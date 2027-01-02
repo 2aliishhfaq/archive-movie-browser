@@ -183,6 +183,51 @@ export function getArchiveDatanodeSources(metadata, identifier, fileName) {
   return result;
 }
 
+/**
+ * Race Archive's two storage nodes with a one-byte range request.
+ * The winning node is promoted; every other source remains available as fallback.
+ */
+export async function rankArchiveDatanodeSources(sources, {
+  timeoutMs = 1500,
+  fetchImpl = globalThis.fetch,
+} = {}) {
+  if (!Array.isArray(sources) || typeof fetchImpl !== 'function') return sources;
+  const datanodes = sources.filter(source =>
+    source?.server === 'D1' || source?.server === 'D2'
+  );
+  if (datanodes.length < 2) return sources;
+
+  const controllers = datanodes.map(() => new AbortController());
+  let timeoutId;
+  try {
+    const probes = datanodes.map((source, index) =>
+      fetchImpl(source.url, {
+        method: 'GET',
+        headers: { Range: 'bytes=0-0' },
+        cache: 'no-store',
+        signal: controllers[index].signal,
+      }).then(async response => {
+        const successfulRange = response?.status === 206 || response?.status === 200;
+        try { await response?.body?.cancel?.(); } catch { /* Probe cleanup only. */ }
+        if (!successfulRange) throw new Error('Archive datanode probe failed');
+        return source;
+      })
+    );
+    const winner = await Promise.race([
+      Promise.any(probes),
+      new Promise((_, reject) => {
+        timeoutId = setTimeout(() => reject(new Error('Archive datanode probe timed out')), timeoutMs);
+      }),
+    ]);
+    return [winner, ...sources.filter(source => source !== winner)];
+  } catch {
+    return sources;
+  } finally {
+    clearTimeout(timeoutId);
+    controllers.forEach(controller => controller.abort());
+  }
+}
+
 export function buildArchivePlaybackSources(metadata, identifier, fileName) {
   const datanodes = getArchiveDatanodeSources(metadata, identifier, fileName);
   return [

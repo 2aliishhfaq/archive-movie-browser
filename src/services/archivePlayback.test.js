@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildArchivePlaybackSources,
+  rankArchiveDatanodeSources,
   getArchiveDatanodeSources,
   getArchiveDirectDownloadUrl,
   getArchiveItemFileName,
@@ -195,4 +196,57 @@ test('exhausting MP4 alternatives switches to the Archive embed fallback', async
     advanceArchivePlaybackSource(state, 'direct.mp4', 125, 100),
     { status: 'fallback', index: 0, sources: [], resumeAt: 0 }
   );
+});
+
+test('promotes the fastest successful Archive datanode and retains fallbacks', async () => {
+  const sources = [
+    { server: 'D1', url: 'https://ia600709.us.archive.org/video.mp4' },
+    { server: 'D2', url: 'https://ia800709.us.archive.org/video.mp4' },
+    { server: 'ARCHIVE', url: 'https://archive.org/download/item/video.mp4' },
+  ];
+  const cancelled = [];
+  const fetchImpl = (url, options) => new Promise(resolve => {
+    const isD2 = url.includes('ia800709');
+    assert.equal(options.headers.Range, 'bytes=0-0');
+    setTimeout(() => resolve({
+      status: 206,
+      body: { cancel: () => { cancelled.push(url); } },
+    }), isD2 ? 5 : 30);
+  });
+  const ranked = await rankArchiveDatanodeSources(sources, { fetchImpl, timeoutMs: 100 });
+  assert.deepEqual(ranked.map(source => source.server), ['D2', 'D1', 'ARCHIVE']);
+  assert.equal(cancelled.length, 2);
+});
+
+test('falls back to original source order when datanode probes fail', async () => {
+  const sources = [
+    { server: 'D1', url: 'https://ia600709.us.archive.org/video.mp4' },
+    { server: 'D2', url: 'https://ia800709.us.archive.org/video.mp4' },
+    { server: 'ARCHIVE', url: 'https://archive.org/download/item/video.mp4' },
+  ];
+  const ranked = await rankArchiveDatanodeSources(sources, {
+    fetchImpl: async () => ({ status: 503, body: { cancel: async () => {} } }),
+    timeoutMs: 50,
+  });
+  assert.equal(ranked, sources);
+});
+
+test('falls back to original source order when both datanode probes time out', async () => {
+  const sources = [
+    { server: 'D1', url: 'https://ia600709.us.archive.org/video.mp4' },
+    { server: 'D2', url: 'https://ia800709.us.archive.org/video.mp4' },
+  ];
+  const ranked = await rankArchiveDatanodeSources(sources, {
+    fetchImpl: () => new Promise(() => {}),
+    timeoutMs: 5,
+  });
+  assert.equal(ranked, sources);
+});
+
+test('does not probe when fewer than two Archive datanodes are available', async () => {
+  const sources = [{ server: 'D1', url: 'https://ia600709.us.archive.org/video.mp4' }];
+  const ranked = await rankArchiveDatanodeSources(sources, {
+    fetchImpl: async () => { throw new Error('should not be called'); },
+  });
+  assert.equal(ranked, sources);
 });
