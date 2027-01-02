@@ -182,13 +182,13 @@ test('keeps Adsterra placements isolated and persistent across React remounts', 
   assert.match(app, /<AdBanner className="ad-banner-footer" placement="footer" \/>/);
   assert.match(app, /<AdBanner className="ad-banner-modal" placement="modal" \/>/);
 
-  assert.match(banner, /containerId/);
+  assert.match(banner, /container-58e04f4bf1f5bb00db9df46d9d7008b3/);
   assert.match(banner, /srcDoc=\{srcDoc\}/);
   assert.match(banner, /referrerPolicy="strict-origin-when-cross-origin"/);
   assert.match(banner, /adsterra-native-frame\.js/);
-  assert.match(frame, /containerId|data-reelbox-adsterra-zone/);
+  assert.match(frame, /containerId/);
   assert.match(frame, /script\.onerror/);
-  assert.match(frame, /insertBefore\(script, slot\)/);
+  assert.match(frame, /insertBefore\(script, slots\[0\]\)/);
   assert.doesNotMatch(banner + frame, /document\.write\s*\(|\beval\s*\(/);
 
   assert.match(styles, /z-index: 9000 !important/);
