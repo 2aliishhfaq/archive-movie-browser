@@ -197,7 +197,7 @@ test('player streams MP4 through signed Worker URLs and keeps downloads on the p
 
 test('Archive MP4 playback uses native progressive buffering and first-frame failover', async () => {
   const app = await readFile(new URL('../App.jsx', import.meta.url), 'utf8');
-  assert.match(app, /<video ref=\{videoRef\} key=\{activeVideoSource\.url\} controls autoPlay playsInline preload=\{/);
+  assert.match(app, /<video className="player-video" ref=\{videoRef\} key=\{activeVideoSource\.url\} controls autoPlay playsInline preload=\{/);
   assert.match(app, /navigator\.connection\?\.saveData/);
   assert.match(app, /onCanPlay=\{\(\) => setLoadedSourceKey\(activeSourceKey\)\}/);
   assert.match(app, /onPlaying=\{event => \{/);
