@@ -1,58 +1,71 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 
 const scriptUrl = import.meta.env.VITE_ADSTERRA_DISPLAY_BANNER_SCRIPT_URL;
-const containerId = import.meta.env.VITE_ADSTERRA_DISPLAY_BANNER_CONTAINER_ID || 'reelbox-adsterra-banner-slot';
+const containerId = import.meta.env.VITE_ADSTERRA_DISPLAY_BANNER_CONTAINER_ID;
+const debug = () => new URLSearchParams(window.location.search).get('debug') === '1';
 
-export default function AdBanner({ className = '' }) {
-  const isModalSlot = className.split(/\s+/).includes('ad-banner-modal');
-  const slotId = isModalSlot ? containerId + '-modal' : containerId;
+function escapeAttribute(value) {
+  return String(value).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+}
+
+export default function AdBanner({ className = '', placement = 'footer' }) {
+  const frameRef = useRef(null);
   const [empty, setEmpty] = useState(false);
+  const slotId = 'reelbox-adsterra-' + placement.replace(/[^a-z0-9_-]/gi, '-');
+  const frameHeight = placement === 'modal' ? 90 : 250;
+
+  const srcDoc = useMemo(() => {
+    if (!scriptUrl || !containerId) return '';
+    let parsed;
+    try {
+      parsed = new URL(scriptUrl);
+      if (parsed.protocol !== 'https:') return '';
+    } catch {
+      return '';
+    }
+    return '<!doctype html><html lang="en"><head><meta charset="utf-8">' +
+      '<meta name="viewport" content="width=device-width,initial-scale=1">' +
+      '<meta name="referrer" content="strict-origin-when-cross-origin">' +
+      '<style>html,body{margin:0;padding:0;width:100%;min-height:100%;background:transparent;overflow:hidden}body{display:flex;align-items:flex-start;justify-content:center}#' +
+      escapeAttribute(containerId) + '{width:100%;min-height:' + frameHeight + 'px}</style></head><body>' +
+      '<div id="' + escapeAttribute(containerId) + '" data-reelbox-adsterra-zone="' +
+      escapeAttribute(containerId.replace(/^container-/, '')) + '" data-reelbox-adsterra-script="' +
+      escapeAttribute(parsed.href) + '" data-reelbox-adsterra-slot="' + escapeAttribute(slotId) + '"></div>' +
+      '<script src="/adsterra-native-frame.js" defer></script></body></html>';
+  }, [frameHeight, slotId]);
 
   useEffect(() => {
-    const slot = document.getElementById(slotId);
-    if (!slot || !scriptUrl) return;
-
-    const registry = window.__REELBOX_BANNER_SLOTS__ ||
-      (window.__REELBOX_BANNER_SLOTS__ = new Set());
-    if (registry.has(slotId)) return;
-
-    const existing = document.querySelector(
-      'script[data-reelbox-banner-slot="' + slotId + '"]'
-    );
-    if (existing) {
-      registry.add(slotId);
-      return;
-    }
-
-    // Keep the slot and its script registered for the page lifetime. React
-    // StrictMode and SPA view changes must not remove/reinject an ad placement.
-    registry.add(slotId);
-    const script = document.createElement('script');
-    script.src = scriptUrl;
-    script.async = true;
-    script.defer = true;
-    script.setAttribute('data-cfasync', 'false');
-    script.dataset.reelboxAdsterra = 'display-banner';
-    script.dataset.reelboxBannerSlot = slotId;
-    script.onerror = () => {
-      const hasPayload = slot.childElementCount > 0 ||
-        Boolean(slot.querySelector('iframe, ins, img, a, [data-ad]')) ||
-        Array.from(slot.parentElement?.children || []).some(element =>
-          element !== slot && element !== script &&
-          (element.matches?.('iframe, ins, img, a, [data-ad]') ||
-            element.querySelector?.('iframe, ins, img, a, [data-ad]'))
-        );
-      if (!hasPayload) {
+    const onMessage = event => {
+      if (event.source !== frameRef.current?.contentWindow || event.origin !== window.location.origin) return;
+      const data = event.data;
+      if (!data || data.slotId !== slotId || !String(data.type || '').startsWith('reelbox-adsterra-')) return;
+      if (data.type === 'reelbox-adsterra-script-error') {
         setEmpty(true);
-        const debug = new URLSearchParams(window.location.search).get('debug') === '1';
-        if (debug) console.info('[ReelBox ads] banner collapsed after script error', { slot: slotId });
+        if (debug()) console.warn('[ReelBox ads] native banner blocked/empty', { slot: slotId, status: data.status || 'network/CSP' });
+      } else if (data.type === 'reelbox-adsterra-script-load' && debug()) {
+        console.info('[ReelBox ads] native banner script loaded', { slot: slotId, zone: data.zoneId });
       }
     };
-    slot.parentElement?.insertBefore(script, slot);
-  }, [slotId]);
+    window.addEventListener('message', onMessage);
+    if (!srcDoc) {
+      setEmpty(true);
+      if (debug()) console.warn('[ReelBox ads] native banner skipped: missing or invalid Adsterra config', { slot: slotId });
+    }
+    return () => window.removeEventListener('message', onMessage);
+  }, [slotId, srcDoc]);
 
-  return <aside className={['ad-banner', className, empty ? 'is-empty' : ''].filter(Boolean).join(' ')} aria-label="Advertisement" aria-hidden={empty}>
+  if (empty) return null;
+  return <aside id={slotId} className={['ad-banner', className].filter(Boolean).join(' ')} aria-label="Advertisement">
     <span className="ad-banner-label">ADVERTISEMENT</span>
-    <div id={slotId} className="ad-banner-slot" />
+    <div className="ad-banner-slot">
+      <iframe
+        ref={frameRef}
+        title="Advertisement"
+        srcDoc={srcDoc}
+        loading="lazy"
+        referrerPolicy="strict-origin-when-cross-origin"
+        style={{ width: '100%', height: frameHeight + 'px', minHeight: frameHeight + 'px', border: 0, display: 'block' }}
+      />
+    </div>
   </aside>;
 }
