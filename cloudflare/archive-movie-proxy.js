@@ -568,6 +568,17 @@ function mediaResponseHeaders(upstream, request, env, payload, finalUrl, cacheSt
     if (value) headers.set(name, value);
   }
 
+  // Never forward hop-by-hop or content-coding metadata from Archive. In
+  // particular, a compressed representation cannot safely advertise its raw size.
+  headers.delete('Content-Encoding');
+  headers.delete('Transfer-Encoding');
+  const upstreamLength = upstream?.headers.get('Content-Length') || '';
+  if (/^\d+$/.test(upstreamLength)) headers.set('Content-Length', String(Number(upstreamLength)));
+  else headers.delete('Content-Length');
+
+  const contentEncoding = (upstream?.headers.get('Content-Encoding') || 'identity').trim().toLowerCase();
+  if (contentEncoding !== 'identity') headers.delete('Content-Length');
+
   const contentType = (upstream?.headers.get('Content-Type') || '').split(';')[0].trim().toLowerCase();
   if (upstream?.ok && (!contentType || contentType === 'application/octet-stream' || contentType === 'binary/octet-stream')) {
     headers.set('Content-Type', 'video/mp4');
@@ -777,6 +788,9 @@ async function fetchMediaOrigin(target, headers, method) {
     let response;
     try {
       const requestHeaders = new Headers(stableHeaders);
+      // Archive downloads must stay byte-for-byte identity encoded. A compressed
+      // response can make the edge discard Content-Length after stream forwarding.
+      requestHeaders.set('Accept-Encoding', 'identity');
       if (stableHeaders.has('Range')) requestHeaders.set('Range', stableHeaders.get('Range'));
       response = await fetch(current.toString(), {
         method,
@@ -1036,12 +1050,19 @@ async function handleSignedMedia(request, env, ctx, expectedMode) {
   const cacheableUpstream = cacheKey && cache && upstream.status === 206 && request.method === 'GET'
     ? upstream.clone()
     : null;
-  const streamedUpstream = request.method === 'HEAD' ? null : streamWithIdleTimeout(upstream.body, fetched.controller);
+  const streamedUpstream = request.method === 'HEAD'
+    ? null
+    : payload.mode === 'download'
+      ? upstream.body
+      : streamWithIdleTimeout(upstream.body, fetched.controller);
   const responseHeaders = mediaResponseHeaders(upstream, request, env, payload, finalUrl, cacheKey ? 'MISS' : null);
   if (payload.mode === 'download' && upstream.status === 200 &&
       !responseHeaders.has('Content-Length') && archiveFileLength) {
     responseHeaders.set('Content-Length', String(archiveFileLength));
   }
+  // Preserve the upstream stream directly for downloads. Wrapping it in a
+  // transformed ReadableStream is unnecessary and can cause edge runtimes to
+  // downgrade a known-length attachment to an indeterminate chunked response.
   const response = new Response(streamedUpstream, {
     status: upstream.status,
     statusText: upstream.statusText,

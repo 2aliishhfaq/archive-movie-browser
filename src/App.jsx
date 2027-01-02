@@ -485,7 +485,7 @@ function MoviePlayerModal({
         onClick={() => onSelectEpisode(index)}
       >{link.title || 'Episode ' + (index + 1)}</button>)}
     </div>}
-    <div className="video-frame">
+    <div className="video-frame player-stage">
       {playback.status === 'idle' || playback.status === 'resolving' || !activeVideoSource
         ? <div className="player-loading" role="status"><span className="player-spinner" /><strong>Starting playback…</strong><small>Connecting to your video source. This may take a moment.</small></div>
         : playback.status === 'error'

@@ -423,3 +423,48 @@ textarea:focus {
     margin: 0;
   }
 }
+
+
+/* Stable 16:9 player stage: isolate the video element's intrinsic poster size
+   from flex sizing and legacy WebView replaced-element layout. */
+.player-stage {
+  position: relative;
+  display: block;
+  width: min(100%, calc(75vh * 16 / 9));
+  height: auto;
+  min-width: 0;
+  min-height: 0;
+  max-height: 75vh;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  margin-inline: auto;
+  padding: 0;
+  background: #000;
+  flex: 0 0 auto;
+}
+
+.player-stage > video.player-video {
+  position: absolute !important;
+  inset: 0 !important;
+  display: block !important;
+  width: 100% !important;
+  height: 100% !important;
+  min-width: 0 !important;
+  min-height: 0 !important;
+  max-width: 100% !important;
+  max-height: 100% !important;
+  aspect-ratio: 16 / 9;
+  object-fit: contain;
+  object-position: center;
+  border: 0;
+  background: #000;
+}
+
+@supports not (aspect-ratio: 16 / 9) {
+  .player-stage {
+    width: 100%;
+    height: 0;
+    max-height: none;
+    padding: 0 0 56.25%;
+  }
+}
