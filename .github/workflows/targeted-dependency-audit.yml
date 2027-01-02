@@ -1,0 +1,38 @@
+name: Targeted dependency audit
+on:
+  push:
+    branches:
+      - fix/dependency-security-audit
+  pull_request:
+    branches: [feat/admin-maintenance-mode]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Report exact advisories
+        run: |
+          npm audit --json > audit-report.json || true
+          node --input-type=module -e '
+            import fs from "node:fs";
+            const r = JSON.parse(fs.readFileSync("audit-report.json", "utf8"));
+            console.log(JSON.stringify({
+              metadata: r.metadata?.vulnerabilities,
+              advisories: Object.entries(r.vulnerabilities ?? {}).map(([name, v]) => ({
+                name, severity: v.severity, direct: v.isDirect,
+                range: v.range, fixAvailable: v.fixAvailable,
+                via: v.via.map(x => typeof x === "string" ? x : {
+                  title: x.title, url: x.url, range: x.range, severity: x.severity
+                }),
+                effects: v.effects, nodes: v.nodes
+              }))
+            }, null, 2));
+          '
