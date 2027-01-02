@@ -9,9 +9,10 @@ test('Adsterra native banner uses the exact container in an isolated, referrer-p
   const frame = await read('public/adsterra-native-frame.js');
   assert.match(component, /VITE_ADSTERRA_DISPLAY_BANNER_SCRIPT_URL/);
   assert.match(component, /VITE_ADSTERRA_DISPLAY_BANNER_CONTAINER_ID/);
-  assert.match(component, /VITE_ADSTERRA_NATIVE_BANNER_SHELF_SCRIPT_URL/);
+  assert.match(component, /VITE_ADSTERRA_NATIVE_BANNER_SHELF_ZONES_JSON/);
   assert.match(component, /VITE_ADSTERRA_NATIVE_BANNER_MODAL_SCRIPT_URL/);
-  assert.match(component, /const zoneKind = placement === 'modal' \? 'modal' : placement.startsWith\('shelf-'\) \? 'shelf' : 'footer'/);
+  assert.match(component, /shelfZones\\.find\\(zone => zone\\.placement === placement\\)/);
+  assert.match(component, /bannerZones\\[placement === 'modal' \\? 'modal' : 'footer'\\]/);
   assert.match(component, /srcDoc=\{srcDoc\}/);
   assert.match(component, /referrerPolicy="strict-origin-when-cross-origin"/);
   assert.match(component, /containerId\.replace\(\/\^container-/);
