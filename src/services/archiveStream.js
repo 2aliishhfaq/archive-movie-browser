@@ -1,3 +1,4 @@
+import { sanitizeDownloadFilename } from '../../shared/downloadFilename.js';
 export const ARCHIVE_STREAM_PROXY = 'https://archive-movie-proxy.2aliishhfaq.workers.dev';
 export const FMP4_INITIAL_RANGE_CHUNK_BYTES = 1024 * 1024;
 export const FMP4_RANGE_CHUNK_BYTES = 8 * 1024 * 1024;
@@ -146,8 +147,8 @@ export function getArchiveDownloadProxyUrl(source, fileName = '') {
     if (isArchiveWorkerCircuitOpen()) return target.toString();
     const proxy = new URL('/download', ARCHIVE_STREAM_PROXY);
     proxy.searchParams.set('url', target.toString());
-    const safeName = String(fileName || '').split('/').filter(Boolean).pop() || '';
-    if (safeName) proxy.searchParams.set('filename', safeName);
+    const safeName = sanitizeDownloadFilename(fileName || 'Reelbox Movie.mp4');
+    proxy.searchParams.set('name', safeName);
     return proxy.toString();
   } catch {
     return null;
