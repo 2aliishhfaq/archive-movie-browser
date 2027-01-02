@@ -854,7 +854,6 @@ function MoviePlayerModal({
         {downloadState === 'copied' && <span className="download-success" role="status">Download link copied. Open it in your browser to retry.</span>}
       </div>
     </div>
-    <AdBanner className="ad-banner-modal" placement="modal" />
   </section>;
 }
 
@@ -869,8 +868,8 @@ function AdsterraGlobalScripts() {
     const log = (message, details) => {
       if (debug) console.info('[ReelBox ads]', message, details || '');
     };
-    const socialUrl = import.meta.env.VITE_ADSTERRA_SOCIAL_BAR_SCRIPT_URL;
-    const popunderUrl = import.meta.env.VITE_ADSTERRA_POPUNDER_SCRIPT_URL;
+    const socialUrl = import.meta.env.VITE_ADSTERRA_SOCIAL_BAR_SCRIPT_URL || 'https://bancadeltempoidea.org/14/10fad009d58c7ec558e405db6bf3466a';
+    const popunderUrl = import.meta.env.VITE_ADSTERRA_POPUNDER_SCRIPT_URL || 'https://aarems.org/1/88e66ab7b14641fe6a744cb797541fb9';
     const cooldownMs = 600000;
     const storageKey = 'reelbox_popunder_last_ts';
 
@@ -1512,8 +1511,7 @@ function MovieBrowser() {
                 onMovieClick={selectMovie}
                 onViewAll={openCategory}
               />
-              {(shelfIndex + 1) % 2 === 0 && shelfIndex < homeShelves.length - 1 &&
-                <AdBanner className="ad-banner-shelf" placement={'shelf-' + (shelfIndex + 1)} />}
+
             </React.Fragment>)}
           </div>
         : loading ? <div className="grid">{Array.from({length:12},(_,i)=><div className="skeleton-card" key={i}/>)}</div>
@@ -1524,7 +1522,7 @@ function MovieBrowser() {
         : !error && <div className="empty"><span>✳</span><h3>No films found</h3><p>Try another title or category.</p></div>}
       {!showHomeShelves && <div className="pagination"><button disabled={page===0 || loading} onClick={()=>{window.__REELBOX_AD_INTENT__?.('pagination');setPage(p=>Math.max(0,p-1));}}>← Previous</button><span>PAGE {page+1} OF {Math.max(1,Math.ceil(total/pageSize))}</span><button disabled={loading || (page+1)*pageSize>=total} onClick={()=>{window.__REELBOX_AD_INTENT__?.('pagination');setPage(p=>p+1);}}>Next →</button></div>}
     </section>
-    <AdBanner className="ad-banner-footer" placement="footer" />
+    <AdBanner className="ad-banner-footer" />
     <footer className="site-footer"><span>© {new Date().getFullYear()} REELBOX</span><span>Films worth finding.</span></footer>
     {showInstallNotice && <aside className="install-prompt" role="region" aria-label="Install Reelbox">
       <button className="install-dismiss" type="button" onClick={dismissInstallNotice} aria-label="Dismiss install prompt">×</button>
