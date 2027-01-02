@@ -6,7 +6,7 @@ import { readLocalStorage, writeLocalStorage, removeLocalStorage } from './servi
 import { normalizeCatalogData, getOptimizedPosterUrl } from './services/catalogData.js';
 import { normalizeHomeCatalog } from './services/catalogShelves.js';
 import { CATALOG_EDGE_URL, MOVIE_CHANGE_KEY, fetchCatalogRevision } from './services/catalogClient.js';
-import { buildArchivePlaybackSources, getArchiveFastStartAlternative, getArchiveItemFileName, getArchiveItemIdentifier, getArchiveVideoCandidates, groupArchiveSeasons, getFailoverResumeTime, getStartupFallbackPlan, rankArchiveDatanodeSources } from './services/archivePlayback.js';
+import { buildArchivePlaybackSources, getArchiveFastStartAlternative, getArchiveItemFileName, getArchiveItemIdentifier, getArchiveVideoCandidates, groupArchiveSeasons, getFailoverResumeTime, getStartupFallbackPlan } from './services/archivePlayback.js';
 
 const imageFallback = 'https://placehold.co/480x720/171717/f5f5f5?text=No+Poster';
 const INSTALL_CHECK_INTERVAL = 7 * 24 * 60 * 60 * 1000;
@@ -126,9 +126,7 @@ async function resolveArchivePlaybackSources(source, signal) {
     }
 
     const candidates = getArchiveVideoCandidates(files).slice(0, 3);
-    const sources = await Promise.all(candidates.map(async file =>
-      rankArchiveDatanodeSources(buildArchivePlaybackSources(metadata, identifier, file.name))
-    )).then(groups => groups.flat());
+    const sources = candidates.flatMap(file => buildArchivePlaybackSources(metadata, identifier, file.name));
     if (directSource && !sources.some(item => item.url === directSource)) {
       sources.push({ server: 'DIRECT', url: directSource, fileName: null });
     }
@@ -426,7 +424,6 @@ function MoviePlayerModal({
 
   const handleBufferWait = event => {
     const video = event.currentTarget;
-    if (video.paused || video.readyState >= 3 || !video.dataset.reelboxStarted) return;
     if (stallTimerRef.current) window.clearTimeout(stallTimerRef.current);
     const waitingSource = activeSourceKey;
     stallTimerRef.current = window.setTimeout(() => {
@@ -438,7 +435,7 @@ function MoviePlayerModal({
           ? { ...current, index: current.index + 1, resumeAt }
           : { ...current, status: 'fallback' };
       });
-    }, 5000);
+    }, 8500);
   };
 
   const clearBufferWait = () => {
@@ -496,7 +493,7 @@ function MoviePlayerModal({
             </div>
           : activeVideoSource
             ? <>
-                <video ref={videoRef} key={activeVideoSource.url} controls autoPlay playsInline preload={(typeof navigator !== 'undefined' && (navigator.connection?.saveData || /(?:slow-2g|2g|3g)/.test(navigator.connection?.effectiveType || ''))) ? 'metadata' : 'auto'} poster={selectedPoster}
+                <video ref={videoRef} key={activeVideoSource.url} controls autoPlay playsInline preload="metadata" poster={selectedPoster}
                   onLoadedMetadata={event => {
                     if (playback.resumeAt > 0) {
                       event.currentTarget.currentTime = getFailoverResumeTime(playback.resumeAt, event.currentTarget.duration);
@@ -524,8 +521,7 @@ function MoviePlayerModal({
                     }
                   }}
                   onCanPlay={() => setLoadedSourceKey(activeSourceKey)}
-                  onPlaying={event => {
-                    event.currentTarget.dataset.reelboxStarted = '1';
+                  onPlaying={() => {
                     clearBufferWait();
                     setLoadedSourceKey(activeSourceKey);
                     setManualPlayRequired(false);
@@ -924,7 +920,7 @@ function MovieBrowser() {
           ? { status: 'ready', sources: media.sources, index: 0 }
           : { status: 'fallback', sources: [], index: 0 });
         if (media.metadataPromise && media.identifier) {
-          media.metadataPromise.then(async metadata => {
+          media.metadataPromise.then(metadata => {
             if (!active || !Array.isArray(metadata?.files)) return;
             const seasons = groupArchiveSeasons(metadata.files);
             setArchiveMedia(current => ({
@@ -939,12 +935,12 @@ function MovieBrowser() {
             const fileName = media.sources[0]?.fileName;
             if (!fileName || !metadata.files.some(file => file.name === fileName)) return;
             const fastStartFile = getArchiveFastStartAlternative(metadata.files, fileName);
-            const alternatives = await rankArchiveDatanodeSources([
+            const alternatives = [
               ...(fastStartFile
                 ? buildArchivePlaybackSources(metadata, media.identifier, fastStartFile.name)
                 : []),
               ...buildArchivePlaybackSources(metadata, media.identifier, fileName),
-            ]);
+            ];
             // Keep the immediate URL first. Queue the matching fast-start MP4 and
             // direct Archive storage-host routes next so failover never touches a Worker.
             setPlayback(current => {
