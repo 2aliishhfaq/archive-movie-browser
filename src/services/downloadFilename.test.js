@@ -16,7 +16,7 @@ test('includes season when episode metadata is missing', () => {
 
 test('strips unsafe characters, normalizes whitespace and enforces MP4', () => {
   assert.equal(sanitizeDownloadFilename('  A/B:C*D?E"F<G>H|  Movie   Name.webm  '), 'ABCDEFGH Movie Name.mp4');
-  assert.equal(sanitizeDownloadFilename('   '), 'ReelBox Movie.mp4');
+  assert.equal(sanitizeDownloadFilename('   '), 'Reelbox Movie.mp4');
   assert.ok(sanitizeDownloadFilename('x'.repeat(300)).length <= 164);
 });
 
