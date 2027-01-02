@@ -19,7 +19,12 @@ test('Native Banner uses one canonical exact Adsterra zone and isolated containe
   assert.match(component, /referrerPolicy="strict-origin-when-cross-origin"/);
   assert.equal((app.match(/<AdBanner\b/g) || []).length, 1, 'exactly one React Native Banner mount');
   assert.match(component, /createPortal/);
-  assert.match(component, /target\.appendChild\(host\)/);
+  assert.match(component, /document\.body\.appendChild\(host\)/);
+  assert.match(component, /host\.dataset\.reelboxNativeBannerHost = 'true'/);
+  assert.match(component, /window\.addEventListener\('scroll', updatePosition, true\)/);
+  assert.match(component, /host\.style\.setProperty\('visibility'/);
+  assert.doesNotMatch(component, /target\.appendChild\(host\)/);
+  assert.doesNotMatch(component, /target\.removeChild\(host\)/);
   assert.match(app, /id="adsterra-banner-browse-anchor"/);
   assert.match(app, /id="adsterra-banner-modal-anchor"/);
   assert.match(app, /<AdBanner inModal=\{Boolean\(selected\)\} \/>/);
@@ -33,6 +38,9 @@ test('Native Banner reserves responsive mobile, laptop and TV-safe geometry', as
   assert.match(css, /@media \(min-width: 1920px\)[\s\S]*?min-height: 130px/);
   assert.match(css, /padding: 12px clamp\(16px, 4vw, 64px\)/);
   assert.match(css, /max-width: 100% !important/);
+  assert.match(css, /\.ad-banner-anchor \{[\s\S]*?min-height: 125px/);
+  assert.match(css, /\.ad-banner-anchor \{[\s\S]*?order: 6/);
+  assert.match(css, /data-reelbox-native-banner-host/);
 });
 
 test('Popunder uses the exact singleton and strict 10-minute eligible-click cooldown', async () => {
