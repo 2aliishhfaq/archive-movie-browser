@@ -219,7 +219,7 @@ test('signed download recovers the total size from HEAD when GET is streamed wit
     const response = await state.request('download');
     assert.equal(response.status, 200);
     assert.equal(response.headers.get('Content-Length'), String(TOTAL));
-    assert.match(response.headers.get('Content-Length'), /^\\d+$/);
+    assert.match(response.headers.get('Content-Length'), /^\d+$/);
     assert.equal(response.headers.get('Content-Encoding'), null);
     assert.equal(response.headers.get('Transfer-Encoding'), null);
     assert.match(response.headers.get('Content-Disposition'), /^attachment;/);
