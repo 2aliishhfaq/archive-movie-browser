@@ -1,43 +1,31 @@
-# Adsterra zone setup for ReelBox
+# Adsterra integration for ReelBox
 
-ReelBox mounts Popunder and Social Bar as document-level singletons. Native Banner placements are isolated in their own referrer-preserving frames.
+ReelBox loads Social Bar and Popunder as document-level singletons. The Native Banner uses one isolated, referrer-preserving iframe and one canonical container.
 
-## Existing configured zones
+## Exact configured publisher units
 
-- Popunder: `VITE_ADSTERRA_POPUNDER_SCRIPT_URL`
-- Social Bar: `VITE_ADSTERRA_SOCIAL_BAR_SCRIPT_URL`
-- Existing Native Banner (footer only): `VITE_ADSTERRA_DISPLAY_BANNER_SCRIPT_URL` and `VITE_ADSTERRA_DISPLAY_BANNER_CONTAINER_ID`
+- Popunder: `https://aarems.org/1/88e66ab7b14641fe6a744cb797541fb9`
+- Social Bar: `https://bancadeltempoidea.org/14/10fad009d58c7ec558e405db6bf3466a`
+- Native Banner: `https://bancadeltempoidea.org/21/58e04f4bf1f5bb00db9df46d9d7008b3`
+- Native Banner container: `container-58e04f4bf1f5bb00db9df46d9d7008b3`
 
-The existing NativeBanner_1 code is used once, in the footer slot. Adsterra recommends unique scripts when one ad format is placed more than once; do not reuse this zone in other placements.
+The Native Banner component is mounted exactly once. It moves the same DOM host and iframe between the browse anchor (above the footer) and the player-modal anchor (below Download Video). Moving the host preserves the iframe and provider script; it does not clone the zone or issue a second script request. A duplicate-ID guard stops the Native Banner loader unless exactly one matching container exists inside that isolated document.
 
-## Additional unique Native Banner placements
+## Responsive behaviour
 
-Create a separate Native Banner ad unit for each placement in the Adsterra publisher dashboard, then configure these Vercel environment variables:
+- Mobile (up to 767px): full width, 90px minimum reserved height, 12px side gutters.
+- Tablet/laptop (768–1919px): centered, 64rem max width, 110px minimum reserved height.
+- Desktop/TV (1920px+): centered, 80rem max width (90rem on very wide panels), 130px minimum reserved height and overscan-safe `clamp(16px, 4vw, 64px)` padding.
+- The iframe reports its actual creative height to the parent, capped at 400px, so larger creatives are not clipped by the reserved minimum height.
 
-- Player modal (one unique zone): `VITE_ADSTERRA_NATIVE_BANNER_MODAL_SCRIPT_URL`, `VITE_ADSTERRA_NATIVE_BANNER_MODAL_CONTAINER_ID`
-- Shelf slots: `VITE_ADSTERRA_NATIVE_BANNER_SHELF_ZONES_JSON`
+## Popunder and Social Bar
 
-The shelf variable must be a JSON array with one unique script URL and matching container ID for every rendered shelf placement. For example:
+- Popunder uses `reelbox_popunder_last_ts` with a strict 600000ms cooldown. It is eligible only for browse/navigation controls; player, video, posters, episode controls, close buttons and Download Video are excluded.
+- Social Bar is loaded once for the lifetime of the SPA. Its surface is kept below the player modal and inside TV overscan margins.
+- Debug messages are emitted only when `?debug=1` is present.
 
-```json
-[
-  {
-    "placement": "shelf-2",
-    "scriptUrl": "https://YOUR-ADSTERRA-HOST/YOUR-UNIQUE-ZONE",
-    "containerId": "container-YOUR-UNIQUE-ZONE"
-  },
-  {
-    "placement": "shelf-4",
-    "scriptUrl": "https://YOUR-ADSTERRA-HOST/YOUR-OTHER-UNIQUE-ZONE",
-    "containerId": "container-YOUR-OTHER-UNIQUE-ZONE"
-  }
-]
-```
+## Display Banner
 
-Replace every example with the exact code from Adsterra. Missing zones are intentionally skipped rather than duplicating another zone. Shelf ads are mounted after every second shelf; the modal ad appears below Download Video.
+No separate classic Display Banner unit is configured. Classic Display Banner tags require their own publisher-generated `atOptions`, key, dimensions and invoke script; they cannot be derived from the Native Banner unit. Do not invent or reuse the Native Banner zone for a different format.
 
-## Classic Display Banner
-
-No separate classic Display Banner zone is currently configured. Classic display tags use their own publisher-generated `atOptions` and invoke script; they are not interchangeable with Native Banner tags. Obtain the exact Display Banner code, unique zone key, width, and height from Adsterra before enabling it. Each display zone must be isolated from other `atOptions` globals.
-
-Use only exact generated tags from the Adsterra dashboard and confirm the website/ad unit status is Active/Approved before expecting impressions.
+Confirm the website and each ad unit are Active/Approved in the Adsterra publisher dashboard. A successful script load is not itself proof of a billable impression; impression reporting is controlled by Adsterra.
