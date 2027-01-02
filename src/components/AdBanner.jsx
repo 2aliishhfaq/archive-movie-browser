@@ -7,7 +7,6 @@ const debug = () => new URLSearchParams(window.location.search).get('debug') ===
 export default function AdBanner({ inModal = false }) {
   const frameRef = useRef(null);
   const [host] = useState(() => document.createElement('div'));
-  const [target, setTarget] = useState(null);
   const [blocked, setBlocked] = useState(false);
   const srcDoc = useMemo(() => '<!doctype html><html lang="en"><head><meta charset="utf-8">' +
     '<meta name="viewport" content="width=device-width,initial-scale=1">' +
@@ -18,18 +17,38 @@ export default function AdBanner({ inModal = false }) {
     '<script src="/adsterra-native-frame.js" defer></script></body></html>', []);
 
   useEffect(() => {
-    const anchorId = inModal ? 'adsterra-banner-modal-anchor' : 'adsterra-banner-browse-anchor';
-    const nextTarget = document.getElementById(anchorId);
-    if (nextTarget) setTarget(nextTarget);
-  }, [inModal]);
+    // Keep one stable body host: detaching an iframe reloads the ad creative.
+    host.dataset.reelboxNativeBannerHost = 'true';
+    Object.assign(host.style, { position: 'fixed', left: '0', top: '0', width: '0', display: 'block', visibility: 'hidden', pointerEvents: 'auto' });
+    document.body.appendChild(host);
+    return () => host.remove();
+  }, [host]);
 
   useEffect(() => {
-    if (!target) return undefined;
-    target.appendChild(host);
-    return () => {
-      if (host.parentNode === target) target.removeChild(host);
+    const anchorId = inModal ? 'adsterra-banner-modal-anchor' : 'adsterra-banner-browse-anchor';
+    const updatePosition = () => {
+      const anchor = document.getElementById(anchorId);
+      if (!anchor) { host.style.visibility = 'hidden'; return; }
+      const rect = anchor.getBoundingClientRect();
+      host.style.setProperty('display', 'block', 'important');
+      host.style.left = Math.round(rect.left) + 'px';
+      host.style.top = Math.round(rect.top) + 'px';
+      host.style.width = Math.max(0, Math.round(rect.width)) + 'px';
+      host.style.zIndex = inModal ? '10001' : '1';
+      host.style.setProperty('visibility', rect.width > 0 ? 'visible' : 'hidden', 'important');
     };
-  }, [host, target]);
+    updatePosition();
+    window.addEventListener('scroll', updatePosition, true);
+    window.addEventListener('resize', updatePosition, { passive: true });
+    const anchor = document.getElementById(anchorId);
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(updatePosition);
+    if (anchor && observer) observer.observe(anchor);
+    return () => {
+      window.removeEventListener('scroll', updatePosition, true);
+      window.removeEventListener('resize', updatePosition);
+      observer?.disconnect();
+    };
+  }, [host, inModal]);
 
   useEffect(() => {
     if (debug()) console.info('[ReelBox ads] Native Banner canonical slot mounted', { zone: NATIVE_BANNER_CONTAINER.slice(10) });
