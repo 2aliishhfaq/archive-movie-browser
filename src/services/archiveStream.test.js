@@ -159,9 +159,10 @@ test('keeps the last rendered video frame visible and renders one compact seek/b
 });
 
 
-test('keeps banner slots persistent, social bar singleton, and popunder on an exact 10-minute cooldown', async () => {
+test('keeps Adsterra placements isolated and persistent across React remounts', async () => {
   const app = await readFile(new URL('../App.jsx', import.meta.url), 'utf8');
   const banner = await readFile(new URL('../components/AdBanner.jsx', import.meta.url), 'utf8');
+  const frame = await readFile(new URL('../../public/adsterra-native-frame.js', import.meta.url), 'utf8');
   const styles = await readFile(new URL('../index.css', import.meta.url), 'utf8');
 
   assert.match(app, /window\.__REELBOX_ADS_RUNTIME_STARTED__/);
@@ -174,19 +175,21 @@ test('keeps banner slots persistent, social bar singleton, and popunder on an ex
   assert.match(app, /const cooldownMs = 600000/);
   assert.match(app, /const storageKey = 'reelbox_popunder_last_ts'/);
   assert.match(app, /window\.localStorage\.getItem\(storageKey\)/);
-  assert.match(app, /window\.sessionStorage\.getItem\(storageKey\)/);
+  assert.match(app, /window\.localStorage\.setItem\(storageKey, String\(timestamp\)\)/);
   assert.match(app, /window\.__REELBOX_POPUNDER_LAST_TS__/);
   assert.match(app, /cooldownMs - elapsed/);
   assert.doesNotMatch(app, /15 \* 60 \* 1000|session-count|sessionCount >=/);
-  assert.match(app, /<AdBanner className="ad-banner-footer" \/>/);
-  assert.match(app, /<AdBanner className="ad-banner-modal" \/>/);
+  assert.match(app, /<AdBanner className="ad-banner-footer" placement="footer" \/>/);
+  assert.match(app, /<AdBanner className="ad-banner-modal" placement="modal" \/>/);
 
-  assert.match(banner, /containerId \+ '-modal'/);
-  assert.match(banner, /window\.__REELBOX_BANNER_SLOTS__/);
-  assert.match(banner, /script\.dataset\.reelboxBannerSlot = slotId/);
-  assert.doesNotMatch(banner, /setTimeout|clearTimeout|script\.remove\(\)/);
-  assert.match(banner, /script\.onerror/);
-  assert.match(banner, /if \(!hasPayload\)/);
+  assert.match(banner, /containerId/);
+  assert.match(banner, /srcDoc=\{srcDoc\}/);
+  assert.match(banner, /referrerPolicy="strict-origin-when-cross-origin"/);
+  assert.match(banner, /window\.location\.origin \+ '\/adsterra-native-frame\.js'/);
+  assert.match(frame, /containerId|data-reelbox-adsterra-zone/);
+  assert.match(frame, /script\.onerror/);
+  assert.match(frame, /insertBefore\(script, slot\)/);
+  assert.doesNotMatch(banner + frame, /document\.write\s*\(|\beval\s*\(/);
 
   assert.match(styles, /z-index: 9000 !important/);
   assert.match(styles, /body > \*:not\(#root\):not\(\[data-reelbox-social-surface\]\)/);
@@ -218,18 +221,25 @@ test('429 and Cloudflare 1027 quota errors trip the Worker until the next UTC mi
 });
 
 test('open quota circuit sends playback directly to Archive and re-enables Worker after UTC midnight', () => {
-  clearArchiveWorkerCircuit();
-  const now = Date.UTC(2027, 0, 1, 23, 59, 0);
-  recordArchiveWorkerFailure({ status: 429 }, now);
-  const direct = { server: 'D1', url: 'https://ia801.us.archive.org/12/items/id/movie.mp4' };
-  assert.deepEqual(addArchiveStreamProxyFallbacks([direct]), [direct]);
-  assert.equal(getArchiveDownloadProxyUrl(direct.url, 'movie.mp4'), direct.url);
-  const nextUtcDay = Date.UTC(2027, 0, 2, 0, 0, 0);
-  assert.equal(isArchiveWorkerCircuitOpen(nextUtcDay), false);
-  const recovered = addArchiveStreamProxyFallbacks([direct]);
-  assert.equal(recovered.length, 2);
-  assert.equal(recovered[1].server, 'CLOUDFLARE-WORKER');
-  clearArchiveWorkerCircuit();
+  const originalNow = Date.now;
+  const now = originalNow() + 1000;
+  const nextUtcDay = getNextUtcMidnight(now);
+  try {
+    Date.now = () => now;
+    clearArchiveWorkerCircuit();
+    recordArchiveWorkerFailure({ status: 429 }, now);
+    const direct = { server: 'D1', url: 'https://ia801.us.archive.org/12/items/id/movie.mp4' };
+    assert.deepEqual(addArchiveStreamProxyFallbacks([direct]), [direct]);
+    assert.equal(getArchiveDownloadProxyUrl(direct.url, 'movie.mp4'), direct.url);
+    assert.equal(isArchiveWorkerCircuitOpen(nextUtcDay), false);
+    Date.now = () => nextUtcDay;
+    const recovered = addArchiveStreamProxyFallbacks([direct]);
+    assert.equal(recovered.length, 2);
+    assert.equal(recovered[1].server, 'CLOUDFLARE-WORKER');
+  } finally {
+    Date.now = originalNow;
+    clearArchiveWorkerCircuit();
+  }
 });
 
 test('two consecutive Worker 503/network failures open a short 20-minute cooldown', () => {
