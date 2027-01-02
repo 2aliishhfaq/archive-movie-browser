@@ -6,7 +6,7 @@ import { readLocalStorage, writeLocalStorage, removeLocalStorage } from './servi
 import { normalizeCatalogData, getOptimizedPosterUrl } from './services/catalogData.js';
 import { normalizeHomeCatalog } from './services/catalogShelves.js';
 import { CATALOG_EDGE_URL, MOVIE_CHANGE_KEY, fetchCatalogRevision } from './services/catalogClient.js';
-import { buildArchivePlaybackSources, getArchiveFastStartAlternative, getArchiveItemFileName, getArchiveItemIdentifier, getArchiveVideoCandidates, groupArchiveSeasons, getFailoverResumeTime, getStartupFallbackPlan, rankArchiveDatanodeSources, matchSignedArchivePlaybackSource, shouldRecoverFromBufferWait, shouldRenderArchiveEmbed } from './services/archivePlayback.js';
+import { buildArchivePlaybackSources, getArchiveFastStartAlternative, getArchiveItemFileName, getArchiveItemIdentifier, getArchiveVideoCandidates, groupArchiveSeasons, getFailoverResumeTime, getStartupFallbackPlan, rankArchiveDatanodeSources, matchSignedArchivePlaybackSource, shouldRecoverFromBufferWait, shouldRenderArchiveEmbed, isBrowserPlayableArchiveFileName } from './services/archivePlayback.js';
 
 const imageFallback = 'https://placehold.co/480x720/171717/f5f5f5?text=No+Poster';
 const INSTALL_CHECK_INTERVAL = 7 * 24 * 60 * 60 * 1000;
@@ -561,7 +561,7 @@ function MoviePlayerModal({
                       ? { ...current, index: current.index + 1, resumeAt }
                       : shouldRenderArchiveEmbed([...failedSourceKeys, activeSourceKey], current.sources.length)
                         ? { ...current, status: 'fallback' }
-                        : current);
+                        : { ...current, status: 'error' });
                   }}>
                   <source src={activeVideoSource.url} type="video/mp4" />
                 </video>
@@ -946,11 +946,15 @@ function MovieBrowser() {
           selectedSeason: episode ? String(episode.season) : '',
           selectedEpisodeKey: episode ? String(episode.season) + ':' + episode.episode : '',
         });
+        const selectedFileName = getArchiveItemFileName(selectedVideoLink);
+        const unsupportedNativeFormat = Boolean(selectedFileName) && !isBrowserPlayableArchiveFileName(selectedFileName);
         setPlayback(media.sources.length
           ? { status: 'ready', sources: media.sources, index: 0 }
-          // Metadata/network failure is not a fatal media error. Never open
-          // the Archive iframe when no direct MP4 candidate was even attempted.
-          : { status: 'error', sources: [], index: 0 });
+          // Archive's embed can handle formats the browser's native MP4 element
+          // cannot. Keep MP4 discovery/network failures as a visible error.
+          : unsupportedNativeFormat
+            ? { status: 'fallback', sources: [], index: 0 }
+            : { status: 'error', sources: [], index: 0 });
         if (media.metadataPromise && media.identifier) {
           media.metadataPromise.then(async metadata => {
             if (!active || !Array.isArray(metadata?.files)) return;
