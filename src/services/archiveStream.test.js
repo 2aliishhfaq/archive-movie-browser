@@ -269,6 +269,12 @@ test('signed MP4 modal keeps native video mounted through initial load and seeki
   assert.doesNotMatch(app, /onStalled=\{[^}]*status: 'fallback'/);
 });
 
+test('metadata discovery failure does not select the Archive iframe fallback', async () => {
+  const app = await readFile(new URL('../App.jsx', import.meta.url), 'utf8');
+  assert.match(app, /: \{ status: 'error', sources: \[\], index: 0 \}/);
+  assert.doesNotMatch(app, /: \{ status: 'fallback', sources: \[\], index: 0 \}/);
+});
+
 test('direct Archive download MP4 remains a native playback candidate after D1/D2', async () => {
   const playback = await readFile(new URL('./archivePlayback.js', import.meta.url), 'utf8');
   assert.match(playback, /server: 'ARCHIVE', fileName, url: archiveDownloadUrl\(identifier, fileName\)/);
