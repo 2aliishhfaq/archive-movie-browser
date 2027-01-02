@@ -11,8 +11,8 @@ test('Adsterra native banner uses the exact container in an isolated, referrer-p
   assert.match(component, /VITE_ADSTERRA_DISPLAY_BANNER_CONTAINER_ID/);
   assert.match(component, /VITE_ADSTERRA_NATIVE_BANNER_SHELF_ZONES_JSON/);
   assert.match(component, /VITE_ADSTERRA_NATIVE_BANNER_MODAL_SCRIPT_URL/);
-  assert.match(component, /shelfZones\\.find\\(zone => zone\\.placement === placement\\)/);
-  assert.match(component, /bannerZones\\[placement === 'modal' \\? 'modal' : 'footer'\\]/);
+  assert.ok(component.includes('shelfZones.find(zone => zone.placement === placement)'));
+  assert.ok(component.includes("bannerZones[placement === 'modal' ? 'modal' : 'footer']"));
   assert.match(component, /srcDoc=\{srcDoc\}/);
   assert.match(component, /referrerPolicy="strict-origin-when-cross-origin"/);
   assert.match(component, /containerId\.replace\(\/\^container-/);
