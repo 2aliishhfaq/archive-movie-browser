@@ -205,17 +205,24 @@ test('promotes the fastest successful Archive datanode and retains fallbacks', a
     { server: 'ARCHIVE', url: 'https://archive.org/download/item/video.mp4' },
   ];
   const cancelled = [];
-  const fetchImpl = (url, options) => new Promise(resolve => {
+  const signals = [];
+  const fetchImpl = (url, options) => new Promise((resolve, reject) => {
     const isD2 = url.includes('ia800709');
     assert.equal(options.headers.Range, 'bytes=0-0');
-    setTimeout(() => resolve({
+    signals.push(options.signal);
+    const timer = setTimeout(() => resolve({
       status: 206,
       body: { cancel: () => { cancelled.push(url); } },
     }), isD2 ? 5 : 30);
+    options.signal.addEventListener('abort', () => {
+      clearTimeout(timer);
+      reject(new DOMException('Aborted', 'AbortError'));
+    }, { once: true });
   });
   const ranked = await rankArchiveDatanodeSources(sources, { fetchImpl, timeoutMs: 100 });
   assert.deepEqual(ranked.map(source => source.server), ['D2', 'D1', 'ARCHIVE']);
-  assert.equal(cancelled.length, 2);
+  assert.equal(cancelled.length, 1);
+  assert.equal(signals.every(signal => signal.aborted), true);
 });
 
 test('falls back to original source order when datanode probes fail', async () => {
