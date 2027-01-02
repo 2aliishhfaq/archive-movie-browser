@@ -197,9 +197,11 @@ test('player streams MP4 through signed Worker URLs and keeps downloads on the p
 
 test('Archive MP4 playback uses native progressive buffering and first-frame failover', async () => {
   const app = await readFile(new URL('../App.jsx', import.meta.url), 'utf8');
-  assert.match(app, /<video ref=\{videoRef\} key=\{activeVideoSource\.url\} controls autoPlay playsInline preload="metadata"/);
+  assert.match(app, /<video ref=\{videoRef\} key=\{activeVideoSource\.url\} controls autoPlay playsInline preload=\{/);
+  assert.match(app, /navigator\.connection\?\.saveData/);
   assert.match(app, /onCanPlay=\{\(\) => setLoadedSourceKey\(activeSourceKey\)\}/);
-  assert.match(app, /onPlaying=\{\(\) => \{/);
+  assert.match(app, /onPlaying=\{event => \{/);
+  assert.match(app, /reelboxStarted/);
   assert.match(app, /clearBufferWait\(\);\s*setLoadedSourceKey\(activeSourceKey\);/);
   assert.match(app, /\}, 8_000\);/);
   assert.match(app, /getArchiveFastStartAlternative\(metadata\.files, fileName\)/);
@@ -214,7 +216,7 @@ test('starts playback on the first decoded frame and retries sustained buffer st
   assert.match(app, /const playAttempt = video\.play\(\)/);
   assert.match(app, /onWaiting=\{handleBufferWait\}/);
   assert.match(app, /onStalled=\{handleBufferWait\}/);
-  assert.match(app, /\}, 8500\);/);
+  assert.match(app, /\}, 5000\);/);
   assert.match(app, /getFailoverResumeTime\(video\.currentTime, video\.duration\)/);
   assert.match(app, /current\.index \+ 1 < current\.sources\.length/);
   assert.match(app, /if \(!video\.isConnected \|\| video\.paused \|\| video\.readyState >= 3\) return/);

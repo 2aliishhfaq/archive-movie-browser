@@ -26,3 +26,13 @@ The edge cache is a performance optimization, not a prerequisite: if a range is 
 ## Playback routing
 
 ReelBox's catalogue is MP4-only. The browser streams MP4-family files directly from archive.org / validated Archive.org datanodes using native HTTP byte ranges. The Worker /stream MP4 proxy is an optional diagnostic/optimization route and is deliberately not the default player source: playback must not depend on Cloudflare quota, Worker availability, or edge-cache availability. If the Worker is unavailable or its free allowance is exhausted, the player continues using the direct Archive.org URL. The legacy /hls route is disabled (HTTP 410).
+
+## Workers Builds configuration
+
+Workers Builds runs from the repository root so it can install the root lockfile and run the Vite build. Its deploy commands must explicitly select this Worker's configuration; the repository-root `wrangler.jsonc` belongs to a separate application.
+
+- Production: `npx wrangler deploy --config cloudflare/wrangler.jsonc`
+- Pull request previews: `npx wrangler preview --config cloudflare/wrangler.jsonc`
+- Build runtime: Node.js 24 (the current locked Wrangler/workerd toolchain requires a recent Node 22 release or newer).
+
+The GitHub Actions deployment workflow uses the same explicit config path. The Wrangler file includes an empty `previews` block because this Worker has no preview-specific resource bindings.
