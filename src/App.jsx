@@ -1522,7 +1522,7 @@ function MovieBrowser() {
         : !error && <div className="empty"><span>✳</span><h3>No films found</h3><p>Try another title or category.</p></div>}
       {!showHomeShelves && <div className="pagination"><button disabled={page===0 || loading} onClick={()=>{window.__REELBOX_AD_INTENT__?.('pagination');setPage(p=>Math.max(0,p-1));}}>← Previous</button><span>PAGE {page+1} OF {Math.max(1,Math.ceil(total/pageSize))}</span><button disabled={loading || (page+1)*pageSize>=total} onClick={()=>{window.__REELBOX_AD_INTENT__?.('pagination');setPage(p=>p+1);}}>Next →</button></div>}
     </section>
-    <AdBanner className="ad-banner-footer" />
+    <AdBanner className="ad-banner-footer" placement="footer" />
     <footer className="site-footer"><span>© {new Date().getFullYear()} REELBOX</span><span>Films worth finding.</span></footer>
     {showInstallNotice && <aside className="install-prompt" role="region" aria-label="Install Reelbox">
       <button className="install-dismiss" type="button" onClick={dismissInstallNotice} aria-label="Dismiss install prompt">×</button>
