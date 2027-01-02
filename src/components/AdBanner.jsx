@@ -6,7 +6,7 @@ function parseShelfZones(value) {
     if (!Array.isArray(zones)) return [];
     return zones.filter(zone =>
       typeof zone?.placement === 'string' &&
-      /^shelf-\\d+$/.test(zone.placement) &&
+      /^shelf-\d+$/.test(zone.placement) &&
       typeof zone?.scriptUrl === 'string' &&
       typeof zone?.containerId === 'string'
     );
