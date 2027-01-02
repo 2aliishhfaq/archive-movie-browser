@@ -1,10 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 
 const NATIVE_BANNER_CONTAINER = 'container-58e04f4bf1f5bb00db9df46d9d7008b3';
 const debug = () => new URLSearchParams(window.location.search).get('debug') === '1';
 
-export default function AdBanner({ className = '' }) {
+export default function AdBanner({ inModal = false }) {
   const frameRef = useRef(null);
+  const [host] = useState(() => document.createElement('div'));
+  const [target, setTarget] = useState(null);
   const [blocked, setBlocked] = useState(false);
   const srcDoc = useMemo(() => '<!doctype html><html lang="en"><head><meta charset="utf-8">' +
     '<meta name="viewport" content="width=device-width,initial-scale=1">' +
@@ -13,6 +16,20 @@ export default function AdBanner({ className = '' }) {
     NATIVE_BANNER_CONTAINER + '{width:100%;max-width:100%;min-height:90px;overflow:hidden}iframe,img,ins,div{max-width:100%!important;box-sizing:border-box}</style>' +
     '</head><body><div id="' + NATIVE_BANNER_CONTAINER + '"></div>' +
     '<script src="/adsterra-native-frame.js" defer></script></body></html>', []);
+
+  useEffect(() => {
+    const anchorId = inModal ? 'adsterra-banner-modal-anchor' : 'adsterra-banner-browse-anchor';
+    const nextTarget = document.getElementById(anchorId);
+    if (nextTarget) setTarget(nextTarget);
+  }, [inModal]);
+
+  useEffect(() => {
+    if (!target) return undefined;
+    target.appendChild(host);
+    return () => {
+      if (host.parentNode === target) target.removeChild(host);
+    };
+  }, [host, target]);
 
   useEffect(() => {
     if (debug()) console.info('[ReelBox ads] Native Banner canonical slot mounted', { zone: NATIVE_BANNER_CONTAINER.slice(10) });
@@ -32,7 +49,7 @@ export default function AdBanner({ className = '' }) {
     return () => window.removeEventListener('message', onMessage);
   }, []);
 
-  return <aside className={['ad-banner', className].filter(Boolean).join(' ')} aria-label="Advertisement">
+  return createPortal(<aside className={inModal ? 'ad-banner ad-banner-modal' : 'ad-banner ad-banner-footer'} aria-label="Advertisement">
     <span className="ad-banner-label">ADVERTISEMENT</span>
     <div className="ad-banner-slot" data-adsterra-canonical-slot="true">
       <iframe ref={frameRef} title="Advertisement" srcDoc={srcDoc} loading="eager"
@@ -43,5 +60,5 @@ export default function AdBanner({ className = '' }) {
         }}
         data-ad-blocked={blocked ? 'true' : 'false'} />
     </div>
-  </aside>;
+  </aside>, host);
 }
