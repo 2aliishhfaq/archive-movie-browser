@@ -1,7 +1,20 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 
-const scriptUrl = import.meta.env.VITE_ADSTERRA_DISPLAY_BANNER_SCRIPT_URL;
-const containerId = import.meta.env.VITE_ADSTERRA_DISPLAY_BANNER_CONTAINER_ID;
+const bannerZones = {
+  shelf: {
+    scriptUrl: import.meta.env.VITE_ADSTERRA_NATIVE_BANNER_SHELF_SCRIPT_URL,
+    containerId: import.meta.env.VITE_ADSTERRA_NATIVE_BANNER_SHELF_CONTAINER_ID,
+  },
+  modal: {
+    scriptUrl: import.meta.env.VITE_ADSTERRA_NATIVE_BANNER_MODAL_SCRIPT_URL,
+    containerId: import.meta.env.VITE_ADSTERRA_NATIVE_BANNER_MODAL_CONTAINER_ID,
+  },
+  // Existing NativeBanner_1 zone is retained for one placement only.
+  footer: {
+    scriptUrl: import.meta.env.VITE_ADSTERRA_NATIVE_BANNER_FOOTER_SCRIPT_URL || import.meta.env.VITE_ADSTERRA_DISPLAY_BANNER_SCRIPT_URL,
+    containerId: import.meta.env.VITE_ADSTERRA_NATIVE_BANNER_FOOTER_CONTAINER_ID || import.meta.env.VITE_ADSTERRA_DISPLAY_BANNER_CONTAINER_ID,
+  },
+};
 const debug = () => new URLSearchParams(window.location.search).get('debug') === '1';
 
 function escapeAttribute(value) {
@@ -12,6 +25,8 @@ export default function AdBanner({ className = '', placement = 'footer' }) {
   const frameRef = useRef(null);
   const [empty, setEmpty] = useState(false);
   const slotId = 'reelbox-adsterra-' + placement.replace(/[^a-z0-9_-]/gi, '-');
+  const zoneKind = placement === 'modal' ? 'modal' : placement.startsWith('shelf-') ? 'shelf' : 'footer';
+  const { scriptUrl, containerId } = bannerZones[zoneKind];
   const frameHeight = placement === 'modal' ? 90 : 250;
 
   const srcDoc = useMemo(() => {
@@ -32,7 +47,7 @@ export default function AdBanner({ className = '', placement = 'footer' }) {
       escapeAttribute(containerId.replace(/^container-/, '')) + '" data-reelbox-adsterra-script="' +
       escapeAttribute(parsed.href) + '" data-reelbox-adsterra-slot="' + escapeAttribute(slotId) + '"></div>' +
       '<script src="' + window.location.origin + '/adsterra-native-frame.js" defer></script></body></html>';
-  }, [frameHeight, slotId]);
+  }, [containerId, frameHeight, scriptUrl, slotId]);
 
   useEffect(() => {
     const onMessage = event => {
