@@ -2740,3 +2740,22 @@ html body > [data-reelbox-social-surface] a {
     margin: 14px auto 20px;
   }
 }
+
+
+/* Keep the provider Social Bar inside TV overscan and below player controls. */
+html body > [data-reelbox-social-surface] {
+  z-index: 9000 !important;
+  max-width: calc(100vw - 24px) !important;
+}
+@media (min-width: 1920px) {
+  html body > [data-reelbox-social-surface] {
+    right: clamp(16px, 2vw, 48px) !important;
+    bottom: clamp(16px, 2vh, 48px) !important;
+    max-width: calc(100vw - clamp(32px, 4vw, 96px)) !important;
+  }
+}
+html.reelbox-player-open body > [data-reelbox-social-surface],
+html.reelbox-video-active body > [data-reelbox-social-surface] {
+  z-index: 9000 !important;
+  pointer-events: auto !important;
+}
