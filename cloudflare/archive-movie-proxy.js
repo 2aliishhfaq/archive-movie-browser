@@ -573,7 +573,7 @@ function mediaResponseHeaders(upstream, request, env, payload, finalUrl, cacheSt
   headers.delete('Content-Encoding');
   headers.delete('Transfer-Encoding');
   const upstreamLength = upstream?.headers.get('Content-Length') || '';
-  if (/^\\d+$/.test(upstreamLength)) headers.set('Content-Length', String(Number(upstreamLength)));
+  if (/^\d+$/.test(upstreamLength)) headers.set('Content-Length', String(Number(upstreamLength)));
   else headers.delete('Content-Length');
 
   const contentEncoding = (upstream?.headers.get('Content-Encoding') || 'identity').trim().toLowerCase();
