@@ -325,7 +325,12 @@ function MoviePlayerModal({
   const [signingRetry, setSigningRetry] = useState(0);
   const activeSignedMedia = signedMedia?.key === mediaSigningKey ? signedMedia : null;
   const signedSources = Array.isArray(activeSignedMedia?.streamSources) ? activeSignedMedia.streamSources : [];
-  const activeVideoSource = signedSources[playback?.index] || null;
+  const activePlaybackSource = sources[playback?.index] || null;
+  // D1/D2 probes may reorder unsigned sources after an earlier signing response.
+  // Match signed tickets by their stable source identity, never by array position.
+  const activeVideoSource = activePlaybackSource
+    ? signedSources.find(source => source.server === activePlaybackSource.server && source.fileName === activePlaybackSource.fileName) || null
+    : null;
   const downloadEndpoint = activeSignedMedia?.downloadUrl || '';
   const selectedPoster = getOptimizedPosterUrl(selected?.poster, { compact: compactPosters }) || selected?.poster || undefined;
   const activeSourceKey = activeVideoSource ? activeVideoSource.url : '';
@@ -373,8 +378,10 @@ function MoviePlayerModal({
         if (controller.signal.aborted) return;
         setSignedMedia(current => {
           const existing = current?.key === mediaSigningKey ? current.streamSources || [] : [];
-          const merged = [...existing];
-          for (const source of payload.streamSources) {
+          // Put the latest response first so its order is authoritative; retain
+          // older valid mirrors only as fallback tickets for unchanged identities.
+          const merged = [...payload.streamSources];
+          for (const source of existing) {
             const duplicate = merged.some(item => item.server === source.server && item.fileName === source.fileName);
             if (!duplicate) merged.push(source);
           }
@@ -494,7 +501,7 @@ function MoviePlayerModal({
               <span>{playerError || 'The direct and fallback video sources are unavailable right now.'}</span>
               <button type="button" className="player-retry-button" onClick={retryPlayback}>RETRY PLAYBACK</button>
             </div>
-          : activeVideoSource
+          : activeVideoSource && playback.status !== 'fallback'
             ? <>
                 <video className="player-video" ref={videoRef} key={activeVideoSource.url} controls autoPlay playsInline preload={(typeof navigator !== 'undefined' && (navigator.connection?.saveData || /(?:slow-2g|2g|3g)/.test(navigator.connection?.effectiveType || ''))) ? 'metadata' : 'auto'} poster={selectedPoster}
                   onLoadedMetadata={event => {
