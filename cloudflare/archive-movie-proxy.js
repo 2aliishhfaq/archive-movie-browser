@@ -872,9 +872,11 @@ async function probeArchiveFileLength(target, headers) {
     const head = await fetchMediaOrigin(target, identityHeaders, 'HEAD');
     const encoding = (head.response.headers.get('Content-Encoding') || 'identity').toLowerCase();
     const length = Number(head.response.headers.get('Content-Length'));
+    const headStatus = head.response.status;
     try { await head.response.body?.cancel(); } catch {}
     head.controller.abort();
     if (encoding === 'identity' && Number.isSafeInteger(length) && length > 0) return length;
+    if (headStatus >= 400 && ![405, 501].includes(headStatus)) return null;
   } catch {
     // Some Archive storage nodes omit or do not support HEAD; use a one-byte range probe.
   }
@@ -976,7 +978,7 @@ async function handleSignedMedia(request, env, ctx, expectedMode) {
 
   // Archive storage nodes sometimes stream the full download without Content-Length. Resolve
   // the representation size first so browsers can show a determinate download progress total.
-  const archiveFileLength = payload.mode === 'download'
+  const archiveFileLength = payload.mode === 'download' && !rangeHeader
     ? await probeArchiveFileLength(new URL(payload.url), forwarded)
     : null;
 
