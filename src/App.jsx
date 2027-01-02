@@ -6,7 +6,7 @@ import { readLocalStorage, writeLocalStorage, removeLocalStorage } from './servi
 import { normalizeCatalogData, getOptimizedPosterUrl } from './services/catalogData.js';
 import { normalizeHomeCatalog } from './services/catalogShelves.js';
 import { CATALOG_EDGE_URL, MOVIE_CHANGE_KEY, fetchCatalogRevision } from './services/catalogClient.js';
-import { buildArchivePlaybackSources, getArchiveFastStartAlternative, getArchiveItemFileName, getArchiveItemIdentifier, getArchiveVideoCandidates, groupArchiveSeasons, getFailoverResumeTime, getStartupFallbackPlan, rankArchiveDatanodeSources, matchSignedArchivePlaybackSource } from './services/archivePlayback.js';
+import { buildArchivePlaybackSources, getArchiveFastStartAlternative, getArchiveItemFileName, getArchiveItemIdentifier, getArchiveVideoCandidates, groupArchiveSeasons, getFailoverResumeTime, getStartupFallbackPlan, rankArchiveDatanodeSources, matchSignedArchivePlaybackSource, shouldRecoverFromBufferWait } from './services/archivePlayback.js';
 
 const imageFallback = 'https://placehold.co/480x720/171717/f5f5f5?text=No+Poster';
 const INSTALL_CHECK_INTERVAL = 7 * 24 * 60 * 60 * 1000;
@@ -431,11 +431,11 @@ function MoviePlayerModal({
 
   const handleBufferWait = event => {
     const video = event.currentTarget;
-    if (video.paused || video.readyState >= 3 || !video.dataset.reelboxStarted) return;
+    if (!shouldRecoverFromBufferWait({ seeking: video.seeking, paused: video.paused, readyState: video.readyState, started: Boolean(video.dataset.reelboxStarted) })) return;
     if (stallTimerRef.current) window.clearTimeout(stallTimerRef.current);
     const waitingSource = activeSourceKey;
     stallTimerRef.current = window.setTimeout(() => {
-      if (!video.isConnected || video.paused || video.readyState >= 3) return;
+      if (!video.isConnected || !shouldRecoverFromBufferWait({ seeking: video.seeking, paused: video.paused, readyState: video.readyState, started: Boolean(video.dataset.reelboxStarted) })) return;
       const resumeAt = getFailoverResumeTime(video.currentTime, video.duration);
       setPlayback(current => {
         if (current.sources?.[current.index]?.url !== waitingSource) return current;
@@ -536,6 +536,16 @@ function MoviePlayerModal({
                     setManualPlayRequired(false);
                     setPlayerError('');
                   }}
+                  onSeeking={event => {
+                    // User scrubbing is normal browser activity, not a stalled source.
+                    // Cancel pending mirror failover so it cannot overwrite the seek target.
+                    clearBufferWait();
+                    event.currentTarget.dataset.reelboxSeeking = '1';
+                  }}
+                  onSeeked={event => {
+                    delete event.currentTarget.dataset.reelboxSeeking;
+                    clearBufferWait();
+                  }}
                   onWaiting={handleBufferWait}
                   onStalled={handleBufferWait}
                   onError={event => {
@@ -571,7 +581,10 @@ function MoviePlayerModal({
         </select>
       </label>
     </div>}
-    <div className="player-info"><div><h2>{selected.movie_name}</h2></div><div className="download-action"><a className="download-button" href={downloadEndpoint || undefined} aria-disabled={!downloadEndpoint} aria-label={'Download ' + selected.movie_name}>DOWNLOAD VIDEO ↓</a><strong className="download-instructions">To download dual-audio movies, click DOWNLOAD VIDEO.</strong></div></div>
+    <div className="player-info"><div><h2>{selected.movie_name}</h2></div><div className="download-action"><a className="download-button" href={downloadEndpoint || undefined} aria-disabled={!downloadEndpoint} aria-label={'Download ' + selected.movie_name}>
+        <svg className="download-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3v11m0 0 4-4m-4 4-4-4M4 17v3h16v-3" /></svg>
+        <span>DOWNLOAD VIDEO</span>
+      </a><strong className="download-instructions">To download dual-audio movies, click DOWNLOAD VIDEO.</strong></div></div>
   </section>;
 }
 
