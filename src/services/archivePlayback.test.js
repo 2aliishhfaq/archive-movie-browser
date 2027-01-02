@@ -12,6 +12,7 @@ import {
   getStartupFallbackPlan,
   groupArchiveSeasons,
   rankArchiveDatanodeSources,
+  matchSignedArchivePlaybackSource,
 } from './archivePlayback.js';
 
 test('extracts identifiers only from HTTPS Internet Archive item URLs', () => {
@@ -159,6 +160,20 @@ test('ranks successful D1/D2 byte-range probes by response time', async () => {
     },
   });
   assert.deepEqual(ranked.map(source => source.server), ['D2', 'D1', 'ARCHIVE']);
+});
+
+test('matches signed Worker tickets by D1/D2 identity after source ranking changes order', () => {
+  const unsigned = [
+    { server: 'D2', fileName: 'film.ia.mp4', url: 'https://ia800709.us.archive.org/21/items/item/film.ia.mp4' },
+    { server: 'D1', fileName: 'film.ia.mp4', url: 'https://ia600709.us.archive.org/21/items/item/film.ia.mp4' },
+  ];
+  const signed = [
+    { server: 'D1', fileName: 'film.ia.mp4', url: 'https://worker.example/stream/signed-d1' },
+    { server: 'D2', fileName: 'film.ia.mp4', url: 'https://worker.example/stream/signed-d2' },
+  ];
+  assert.equal(matchSignedArchivePlaybackSource(unsigned[0], signed).url, signed[1].url);
+  assert.equal(matchSignedArchivePlaybackSource(unsigned[1], signed).url, signed[0].url);
+  assert.equal(matchSignedArchivePlaybackSource({ server: 'D3', fileName: 'film.ia.mp4' }, signed), null);
 });
 
 test('preserves original order when probes fail or are unreadable', async () => {
