@@ -453,3 +453,19 @@ test('expired signatures, wrong mode tokens, and non-MP4 signed URLs are rejecte
     state.restore();
   }
 });
+
+
+test('forwards a non-zero native video seek range and returns an accurate 206 response', async () => {
+  const state = setup();
+  try {
+    const response = await state.request('stream', { range: 'bytes=1000-2000' });
+    assert.equal(response.status, 206);
+    assert.equal(state.upstreamCalls.at(-1).range, 'bytes=1000-2000');
+    assert.equal(response.headers.get('Accept-Ranges'), 'bytes');
+    assert.equal(response.headers.get('Content-Range'), 'bytes 1000-1023/' + TOTAL);
+    assert.equal(response.headers.get('Content-Length'), '24');
+    assert.deepEqual(new Uint8Array(await response.arrayBuffer()), bytes(1000, 24));
+  } finally {
+    state.restore();
+  }
+});
