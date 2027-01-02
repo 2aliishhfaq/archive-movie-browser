@@ -319,3 +319,10 @@ export function getStartupFallbackPlan({ hasNextSource = false } = {}) {
 export function shouldRecoverFromBufferWait({ seeking = false, paused = false, readyState = 0, started = false } = {}) {
   return Boolean(started) && !paused && !seeking && readyState < 3;
 }
+
+
+/** The Archive embed is eligible only after every direct MP4 emitted a fatal media error. */
+export function shouldRenderArchiveEmbed(failedSourceKeys = [], sourceCount = 0) {
+  return Number.isInteger(sourceCount) && sourceCount > 0 &&
+    new Set(Array.isArray(failedSourceKeys) ? failedSourceKeys.filter(Boolean) : []).size >= sourceCount;
+}
